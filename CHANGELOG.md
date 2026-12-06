@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.69.0] - 2026-12-06
+
+### Added
+
+- feat(panels): group build and node actions in keyboard-accessible menus in Build Details and Node Details.
+
+### Changed
+
+- feat(panels): keep build numbers visible in narrow headers, label the baseline and target builds in Build Compare, and show the Environment Diagnostics result in the panel header.
+
 ## [1.68.2] - 2026-11-21
 
 ### Fixed
