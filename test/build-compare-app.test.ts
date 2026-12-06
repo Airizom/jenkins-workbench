@@ -106,8 +106,8 @@ describe("BuildCompareApp global loading state", () => {
 
     assert.match(html, /<h1[^>]*title="#1 vs #2"[^>]*>/);
     assert.equal(html.split(">demo<").length - 1, 1);
-    assert.match(html, />#1</);
-    assert.match(html, />#2</);
+    const heading = html.match(/<h1.*?<\/h1>/)?.[0] ?? "";
+    assert.match(heading, />Baseline<.*?>#1<.*?>Target<.*?>#2</);
   });
 
   it("labels each nav chip with its section title and a visible status", () => {

@@ -238,8 +238,8 @@ describe("Build Details outgoing messages", () => {
       assert.equal(update.pipelineStages[0]?.name, "Unit");
       assert.equal(update.testState.summary.totalCount, 5);
       assert.equal(update.canManage, true);
-      assert.ok(!("buildNumber" in update));
-      assert.ok(!("queueId" in update));
+      assert.equal(update.buildNumber, number === 0 ? 0 : undefined);
+      assert.equal(update.queueId, number === 0 ? 12 : undefined);
       assert.equal(state.getRunningFollowTarget(), undefined);
     }
   );

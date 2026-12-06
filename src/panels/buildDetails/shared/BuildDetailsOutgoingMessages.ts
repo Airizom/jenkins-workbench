@@ -212,7 +212,7 @@ function isBuildDetailsUpdateMessage(
     (record.buildNumber === undefined ||
       (typeof record.buildNumber === "number" &&
         Number.isSafeInteger(record.buildNumber) &&
-        record.buildNumber > 0)) &&
+        record.buildNumber >= 0)) &&
     stringFields.every((field) => typeof record[field] === "string") &&
     (typeof record.description === "undefined" || typeof record.description === "string") &&
     booleanFields.every((field) => typeof record[field] === "boolean") &&

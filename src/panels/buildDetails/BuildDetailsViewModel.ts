@@ -119,15 +119,14 @@ export function assembleBuildDetailsSections(input: BuildDetailsSectionsInput) {
     canOpenSource: input.canOpenTestSource
   });
 
-  const followIdentity =
-    details && Number.isSafeInteger(details.number) && details.number > 0
-      ? {
-          buildNumber: details.number,
-          queueId: isBuildQueueId(details.queueId) ? details.queueId : undefined
-        }
+  const buildNumber =
+    details && Number.isSafeInteger(details.number) && details.number >= 0
+      ? details.number
       : undefined;
   return {
-    ...followIdentity,
+    buildNumber,
+    queueId:
+      buildNumber !== undefined && isBuildQueueId(details?.queueId) ? details.queueId : undefined,
     followTargetToken: input.followTargetToken,
     ...buildBuildManagementViewModel(details, {
       buildUrl: input.buildUrl,

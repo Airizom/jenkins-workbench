@@ -68,9 +68,12 @@
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 2px;
 }
+.diagnostics-header {
+  margin-bottom: 20px;
+}
 .diagnostics-overall {
-  margin: 24px 0 16px;
-  padding: 16px;
+  margin: 8px 0 12px;
+  padding: 8px 12px;
   border-left: 3px solid var(--vscode-focusBorder);
   background: var(--vscode-textBlockQuote-background);
 }

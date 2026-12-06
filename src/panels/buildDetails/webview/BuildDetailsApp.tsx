@@ -179,6 +179,8 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
             navigation={state.navigation ?? EMPTY_BUILD_NAVIGATION}
             onNavigateBuild={(direction) => postMessage({ type: "navigateBuild", direction })}
             displayName={state.displayName}
+            buildNumber={state.buildNumber}
+            queueId={state.queueId}
             description={state.description}
             keptForever={state.keptForever}
             canManage={state.canManage}

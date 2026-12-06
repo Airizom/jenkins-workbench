@@ -17,9 +17,12 @@ function BuildReference({
   return (
     // Only a visible job name may shrink (wrapping on narrow panels); "#N" is never clipped.
     <span
-      className={cn("flex items-baseline gap-1", jobName ? "min-w-0" : "shrink-0")}
+      className={cn("flex max-w-full items-baseline gap-1", jobName ? "min-w-0" : "shrink-0")}
       title={build.displayName}
     >
+      <span className="shrink-0 text-caption font-medium text-muted-foreground">
+        {build.roleLabel}
+      </span>
       {jobName ? (
         <span className="min-w-0 font-normal [overflow-wrap:anywhere]">{jobName}</span>
       ) : null}
@@ -58,7 +61,7 @@ export function BuildCompareHeader({
       wrapTitle
       titleTooltip={`${baseline.displayName} vs ${target.displayName}`}
       title={
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className="flex min-w-0 flex-col items-start gap-x-3 gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline">
           {sharedJobName ? (
             // Narrow panels put the job on its own line so it wraps instead of truncating away.
             <span className="min-w-0 basis-full [overflow-wrap:anywhere] sm:basis-auto">
@@ -66,13 +69,6 @@ export function BuildCompareHeader({
             </span>
           ) : null}
           <BuildReference build={baseline} showJob={!sharedJobName} />
-          <span
-            aria-hidden="true"
-            className="shrink-0 self-center rounded-full border border-border bg-muted-strong px-1.5 text-caption font-normal text-muted-foreground"
-          >
-            vs
-          </span>
-          <span className="sr-only">compared to</span>
           <BuildReference build={target} showJob={!sharedJobName} />
         </span>
       }

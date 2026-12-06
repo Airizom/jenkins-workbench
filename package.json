@@ -2441,6 +2441,7 @@
     "esbuild": "^0.28.2",
     "fallow": "^3.35.0",
     "js-yaml": "^5.5.0",
+    "jsdom": "^29.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.0",

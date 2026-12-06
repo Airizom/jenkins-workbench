@@ -169,7 +169,7 @@ export function NodeDetailsHero({
               </div>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <Button
               variant="outline"
               size="sm"
@@ -191,7 +191,7 @@ export function NodeDetailsHero({
               }
             >
               <ExternalLinkIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
+              <span className={canOpenAgentInstructions ? undefined : "hidden sm:inline"}>
                 {canOpenAgentInstructions ? "Launch instructions" : "Open in Jenkins"}
               </span>
             </Button>
@@ -222,14 +222,13 @@ export function NodeDetailsHero({
           </div>
         </div>
 
-        {showOfflineBanner ? (
-          <OfflineBanner
-            statusClass={statusClass}
-            statusLabel={statusLabel}
-            offlineReason={offlineReason}
-            offlineSinceMs={offlineSinceMs}
-          />
-        ) : null}
+        <OfflineBanner
+          showOfflineBanner={showOfflineBanner}
+          statusClass={statusClass}
+          statusLabel={statusLabel}
+          offlineReason={offlineReason}
+          offlineSinceMs={offlineSinceMs}
+        />
 
         <ExecutorUtilizationSummary
           executors={executors}
@@ -264,16 +263,27 @@ function MetaItem({
 }
 
 function OfflineBanner({
+  showOfflineBanner,
   statusClass,
   statusLabel,
   offlineReason,
   offlineSinceMs
-}: Pick<NodeDetailsHeroProps, "statusClass" | "statusLabel" | "offlineReason" | "offlineSinceMs">) {
+}: Pick<
+  NodeDetailsHeroProps,
+  "showOfflineBanner" | "statusClass" | "statusLabel" | "offlineReason" | "offlineSinceMs"
+>) {
   const bannerTone =
     statusClass === "offline" || statusClass === "temporary"
       ? OFFLINE_BANNER_TONES[statusClass]
       : OFFLINE_BANNER_TONES.offline;
   const offlineSince = formatOfflineSince(offlineSinceMs);
+  if (!showOfflineBanner || (!offlineReason?.trim() && !offlineSince)) {
+    return (
+      <div role="status" className="sr-only">
+        {statusLabel}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -295,10 +305,7 @@ function OfflineBanner({
             · {offlineSince.label}
           </span>
         ) : null}
-        .{" "}
-        <span className="text-muted-foreground">
-          {offlineReason ?? "Jenkins reported this node as offline."}
-        </span>
+        {offlineReason?.trim() && <span className="text-muted-foreground">. {offlineReason}</span>}
       </div>
     </div>
   );

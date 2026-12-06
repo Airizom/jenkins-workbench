@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ActionMenu } from "../../../../../shared/webview/components/ActionMenu";
 import { BuildResultStatusIcon } from "../../../../../shared/webview/components/BuildResultStatusIcon";
 import { ResultBadge } from "../../../../../shared/webview/components/ResultBadge";
 import { Badge } from "../../../../../shared/webview/components/ui/badge";
@@ -16,10 +17,7 @@ import {
   EyeIcon,
   LinkIcon,
   LockIcon,
-  PauseCircleIcon,
-  PencilIcon,
-  TrashIcon,
-  UnlockIcon
+  PauseCircleIcon
 } from "../../../../../shared/webview/icons";
 import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
@@ -101,6 +99,7 @@ type HeroMetaProps = {
 
 function HeroIdentity({
   displayName,
+  buildNumber,
   badgeLabel,
   badgeStatus,
   resultClass,
@@ -110,6 +109,7 @@ function HeroIdentity({
   meta
 }: {
   displayName: string;
+  buildNumber?: number;
   badgeLabel: string;
   badgeStatus: string;
   resultClass: string;
@@ -118,17 +118,23 @@ function HeroIdentity({
   keptForever: boolean;
   meta: HeroMetaProps;
 }): React.JSX.Element {
+  // Older models may carry the build number only in the Jenkins display name.
+  const suffix = /(?:^|\s)(#\d+)$/.exec(displayName.trimEnd());
+  const numberLabel = buildNumber === undefined ? suffix?.[1] : `#${buildNumber}`;
+  const name =
+    suffix && suffix[1] === numberLabel ? displayName.slice(0, suffix.index) : displayName;
   return (
-    <div className="flex flex-1 items-center gap-3 min-w-0">
+    <div className="flex min-w-0 flex-[1_1_26rem] items-center gap-3">
       <HeroStatusGlyph resultClass={resultClass} isRunning={isRunning} paused={paused} />
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-x-2.5 gap-y-1 min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <h1
-            className="min-w-0 text-base sm:text-lg font-semibold leading-tight line-clamp-2 wrap-break-word"
+            className="flex min-w-0 max-w-full items-baseline gap-x-1 text-base font-semibold leading-tight sm:text-lg"
             id="detail-title"
             title={displayName}
           >
-            {displayName}
+            {name && <span className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{name}</span>}
+            {numberLabel && <span className="shrink-0 tabular-nums"> {numberLabel}</span>}
           </h1>
           <ResultBadge
             id="detail-result"
@@ -148,7 +154,7 @@ function HeroIdentity({
         <BuildDetailsMetaFields
           {...meta}
           showSeparators={false}
-          className="hidden sm:flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-muted-foreground"
+          className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-muted-foreground"
         />
       </div>
     </div>
@@ -215,42 +221,30 @@ function HeroManagementActions({
   managementBusy,
   onBuildManagement
 }: HeroManagementProps): React.JSX.Element {
-  const unavailable = !canManage || managementBusy;
-  const keepLabel = keptForever ? "Stop keeping this build forever" : "Keep this build forever";
-  const editLabel = "Edit display name or description";
-  const deleteLabel = "Delete build";
   return (
-    <>
-      <HeroIconAction
-        label={keepLabel}
-        tooltip={keepLabel}
-        disabled={unavailable}
-        pressed={keptForever}
-        onClick={() => onBuildManagement({ type: "setKeepForever", keep: !keptForever })}
-      >
-        {keptForever ? (
-          <LockIcon className="h-3.5 w-3.5" />
-        ) : (
-          <UnlockIcon className="h-3.5 w-3.5" />
-        )}
-      </HeroIconAction>
-      <HeroIconAction
-        label={editLabel}
-        tooltip={editLabel}
-        disabled={unavailable}
-        onClick={() => onBuildManagement({ type: "editBuild" })}
-      >
-        <PencilIcon className="h-3.5 w-3.5" />
-      </HeroIconAction>
-      <HeroIconAction
-        label={deleteLabel}
-        tooltip={canManage && !canDelete ? "Running builds can't be deleted" : deleteLabel}
-        disabled={unavailable || !canDelete}
-        onClick={() => onBuildManagement({ type: "deleteBuild" })}
-      >
-        <TrashIcon className="h-3.5 w-3.5" />
-      </HeroIconAction>
-    </>
+    <ActionMenu
+      label="Build actions"
+      disabled={!canManage || managementBusy}
+      actions={[
+        {
+          id: "setKeepForever",
+          label: keptForever ? "Stop keeping this build forever" : "Keep this build forever",
+          run: () => onBuildManagement({ type: "setKeepForever", keep: !keptForever })
+        },
+        {
+          id: "editBuild",
+          label: "Edit display name or description…",
+          run: () => onBuildManagement({ type: "editBuild" })
+        },
+        {
+          id: "deleteBuild",
+          label:
+            canManage && !canDelete ? "Delete build (unavailable while running)" : "Delete build…",
+          disabled: !canDelete,
+          run: () => onBuildManagement({ type: "deleteBuild" })
+        }
+      ]}
+    />
   );
 }
 
@@ -258,6 +252,8 @@ function HeroActions({
   testsSummary,
   stageCount,
   buildUrl,
+  buildNumber,
+  queueId,
   onOpenBuild,
   onCopyLink,
   followAction,
@@ -266,6 +262,8 @@ function HeroActions({
   testsSummary: BuildTestsSummaryViewModel;
   stageCount: number;
   buildUrl?: string;
+  buildNumber?: number;
+  queueId?: number;
   onOpenBuild: () => void;
   onCopyLink: () => void;
   followAction?: BuildStatusHeroProps["followAction"];
@@ -274,7 +272,7 @@ function HeroActions({
   const testsPill = describeTestsPill(testsSummary);
   const followLabel = followAction?.following ? "Stop Following" : "Follow This Build";
   return (
-    <div className="flex items-center gap-2 shrink-0">
+    <div className="flex max-w-full flex-wrap items-center gap-2">
       {testsPill ? (
         <Badge
           variant="outline"
@@ -306,7 +304,10 @@ function HeroActions({
           <span className="hidden lg:inline">{followLabel}</span>
         </HeroIconAction>
       )}
-      <HeroManagementActions {...management} />
+      <HeroManagementActions
+        key={`${buildUrl ?? ""}#${buildNumber ?? ""}:${queueId ?? ""}`}
+        {...management}
+      />
       <HeroIconAction
         label="Copy link"
         tooltip="Copy link…"
@@ -340,6 +341,8 @@ type BuildStatusHeroProps = HeroManagementProps & {
   navigation?: BuildNavigationViewModel;
   onNavigateBuild?: (direction: "back" | "forward") => void;
   displayName: string;
+  buildNumber?: number;
+  queueId?: number;
   /** Plain text; rendered as text, never as HTML. */
   description?: string;
   resultLabel: string;
@@ -384,7 +387,7 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-3">
-      {props.navigation && props.onNavigateBuild ? (
+      {props.onNavigateBuild && (props.navigation?.canGoBack || props.navigation?.canGoForward) ? (
         <nav aria-label="Build history" className="mb-2 flex items-center gap-1">
           <Button
             variant="ghost"
@@ -404,9 +407,10 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           </Button>
         </nav>
       ) : null}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <HeroIdentity
           displayName={props.displayName}
+          buildNumber={props.buildNumber}
           badgeLabel={badge.label}
           badgeStatus={badge.status}
           resultClass={resultClass}
@@ -419,6 +423,8 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           testsSummary={props.testsSummary}
           stageCount={props.stageCount}
           buildUrl={props.buildUrl}
+          buildNumber={props.buildNumber}
+          queueId={props.queueId}
           onOpenBuild={props.onOpenBuild}
           onCopyLink={props.onCopyLink}
           followAction={props.followAction}
@@ -431,12 +437,6 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           }}
         />
       </div>
-      <BuildDetailsMetaFields
-        idSuffix="-sm"
-        {...meta}
-        showSeparators={false}
-        className="sm:hidden flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-2 text-xs text-muted-foreground"
-      />
       {props.description ? (
         <ClampedText
           text={props.description}

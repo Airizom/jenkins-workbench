@@ -127,6 +127,9 @@ const consoleText = [
 ].join("\n");
 
 const failed: BuildDetailsViewModel = {
+  keptForever: false,
+  canManage: true,
+  canDelete: true,
   displayName: "web-app » main #1482",
   buildUrl: "https://jenkins.example.com/job/web-app/job/main/1482/",
   resultLabel: "Failed",
@@ -300,6 +303,7 @@ const failed: BuildDetailsViewModel = {
 
 const running: BuildDetailsViewModel = {
   ...failed,
+  canDelete: false,
   displayName: "web-app » main #1483",
   resultLabel: "Running",
   resultClass: "running",

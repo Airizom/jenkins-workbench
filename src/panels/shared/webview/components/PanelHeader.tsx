@@ -45,11 +45,14 @@ export function PanelHeader({
           maxWidthClassName
         )}
       >
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_14rem]">
           {eyebrow ? (
             <div className="flex items-center gap-1.5 text-caption font-medium uppercase tracking-wider text-muted-foreground">
               {eyebrowIcon}
-              <span className="truncate" title={typeof eyebrow === "string" ? eyebrow : undefined}>
+              <span
+                className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]"
+                title={typeof eyebrow === "string" ? eyebrow : undefined}
+              >
                 {eyebrow}
               </span>
             </div>

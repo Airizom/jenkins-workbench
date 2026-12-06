@@ -154,7 +154,7 @@ describe("node management UI", () => {
     );
   });
 
-  it("dispatches valid management selections and ignores placeholder or unknown values", () => {
+  it("dispatches the corresponding command on activation of each management action", () => {
     const actions: string[] = [];
     const element = NodeDetailsActions({
       disabled: false,
@@ -163,18 +163,9 @@ describe("node management UI", () => {
       onAction: (action) => actions.push(action)
     });
     assert.ok(element);
-    const onChange = (element.props as { onChange: (event: { target: { value: string } }) => void })
-      .onChange;
-    for (const value of [
-      "",
-      "unexpected",
-      "editNodeLabels",
-      "disconnectNodeAgent",
-      "copyNode",
-      "deleteNode"
-    ]) {
-      onChange({ target: { value } });
-    }
+    const items = (element.props as { actions: Array<{ run: () => void }> }).actions;
+    assert.deepEqual(actions, []);
+    for (const item of items) item.run();
     assert.deepEqual(actions, ["editNodeLabels", "disconnectNodeAgent", "copyNode", "deleteNode"]);
   });
 

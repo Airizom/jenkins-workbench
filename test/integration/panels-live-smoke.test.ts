@@ -349,7 +349,11 @@ describe("local Jenkins panel and refresh smoke", () => {
           extensionUri: extension.extensionUri,
           refreshHost
         });
-        assert.equal(NodeDetailsPanel.currentPanel.hasRendered, true);
+        // Revealing the panel can start a newer load before the first request completes.
+        await waitFor(
+          () => NodeDetailsPanel.currentPanel?.hasRendered,
+          "Node Details did not render"
+        );
         assert.ok(NodeDetailsPanel.currentPanel.lastDetails);
         assertPanelAssets(NodeDetailsPanel.currentPanel.panel, "Node Details");
         await container

@@ -86,6 +86,7 @@ function DiagnosticsHeader({
     <header className="diagnostics-header">
       <p className="diagnostics-eyebrow">ENVIRONMENT DIAGNOSTICS</p>
       <h1>{model.environmentLabel}</h1>
+      <DiagnosticsOutcome model={model} />
       <p className="diagnostics-url">{model.url}</p>
       <p className="diagnostics-meta">
         {model.scope === "global" ? "Global environment" : "Workspace environment"}
@@ -160,7 +161,6 @@ export function EnvironmentDiagnosticsApp() {
   return (
     <main className="diagnostics-page" aria-busy={busy}>
       <DiagnosticsHeader model={model} disabled={disabled} />
-      <DiagnosticsOutcome model={model} />
       <div className="diagnostics-checks">
         {model.report?.checks.map((check) => (
           <DiagnosticsCheckCard key={check.id} check={check} disabled={disabled} />

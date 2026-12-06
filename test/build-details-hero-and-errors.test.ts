@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
+import { assembleBuildDetailsSections } from "../src/panels/buildDetails/BuildDetailsViewModel";
 import type {
   BuildDetailsCoverageStateViewModel,
   BuildTestsSummaryViewModel
 } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
+import { parseBuildDetailsOutgoingMessage } from "../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
 import { BuildDetailsErrors } from "../src/panels/buildDetails/webview/components/buildDetails/BuildDetailsErrors";
 import { BuildDetailsMetaFields } from "../src/panels/buildDetails/webview/components/buildDetails/BuildDetailsMetaFields";
 import {
@@ -63,8 +65,47 @@ function renderHero(overrides: Partial<Parameters<typeof BuildStatusHero>[0]> = 
 describe("BuildStatusHero", () => {
   it("keeps the full title available and lets it wrap instead of collapsing", () => {
     const html = renderHero();
-    assert.match(html, /<h1[^>]*class="[^"]*line-clamp-2[^"]*"[^>]*title="web-app » release #212"/);
-    assert.doesNotMatch(html, /<h1[^>]*class="[^"]*\btruncate\b/);
+    assert.match(
+      html,
+      /<h1[^>]*title="web-app » release #212"[^>]*><span[^>]*>web-app » release<\/span><span[^>]*> #212<\/span>/
+    );
+    assert.match(
+      renderHero({ displayName: "Release candidate", buildNumber: 42 }),
+      />Release candidate<\/span><span[^>]*> #42<\/span>/
+    );
+  });
+
+  it("shows the build number once when the display name ends in whitespace", () => {
+    assert.match(
+      renderHero({ displayName: " app #9 ", buildNumber: 9 }),
+      /<h1[^>]*title=" app #9 "[^>]*><span[^>]*> app<\/span><span[^>]*> #9<\/span><\/h1>/
+    );
+  });
+
+  it.each(["Release candidate", "Release candidate #42"])(
+    "preserves build zero when Jenkins names it %s",
+    (displayName) => {
+      const sections = assembleBuildDetailsSections({
+        details: { number: 0, url: "https://jenkins.example/job/demo/0/", displayName, queueId: 7 }
+      });
+      const update = parseBuildDetailsOutgoingMessage({ type: "updateDetails", ...sections });
+      assert.ok(update?.type === "updateDetails");
+      assert.equal(update.buildNumber, 0);
+      assert.equal(update.queueId, 7);
+      assert.match(renderHero(update), new RegExp(`>${displayName}</span><span[^>]*> #0</span>`));
+    }
+  );
+
+  it("shows both history controls once either direction is available", () => {
+    const nav = { canGoBack: false, canGoForward: false, busy: false };
+    const render = (navigation: typeof nav) =>
+      renderHero({ navigation, onNavigateBuild: () => undefined });
+    assert.doesNotMatch(render(nav), /aria-label="Build history"/);
+    for (const direction of ["canGoBack", "canGoForward"]) {
+      const html = render({ ...nav, [direction]: true });
+      assert.match(html, />Back<\/button>/);
+      assert.match(html, />Forward<\/button>/);
+    }
   });
 
   it("shows a waiting-for-input status with a review action", () => {
@@ -116,24 +157,18 @@ function findButton(html: string, label: string): string {
 }
 
 describe("BuildStatusHero build management", () => {
-  it("renders keep, edit, and delete before Open in Jenkins", () => {
+  it("offers keep, edit and delete in the build actions picker", () => {
     const html = renderHero({ isRunning: false, resultClass: "success" });
-
-    const keep = findButton(html, "Keep this build forever");
-    assert.match(keep, /aria-pressed="false"/);
-    assert.doesNotMatch(keep, / disabled=""/);
-    assert.doesNotMatch(findButton(html, "Edit display name or description"), / disabled=""/);
-    assert.doesNotMatch(findButton(html, "Delete build"), / disabled=""/);
-    const order = [
-      "Keep this build forever",
-      "Edit display name or description",
-      "Delete build",
-      "Open in Jenkins"
-    ].map((label) => html.indexOf(`aria-label="${label}"`));
-    assert.deepEqual(
-      [...order].sort((a, b) => a - b),
-      order
+    assert.match(findButton(html, "Build actions"), /aria-haspopup="menu"/);
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Keep this build forever/
     );
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Edit display name or description/
+    );
+    assert.match(html, /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Delete build/);
     assert.doesNotMatch(html, /Kept forever/);
   });
 
@@ -142,27 +177,34 @@ describe("BuildStatusHero build management", () => {
     const copy = findButton(html, "Copy link");
     assert.doesNotMatch(copy, / disabled=""/);
     const copyIndex = html.indexOf('aria-label="Copy link"');
-    assert.ok(html.indexOf('aria-label="Delete build"') < copyIndex);
+    assert.ok(html.indexOf('aria-label="Build actions"') < copyIndex);
     assert.ok(copyIndex < html.indexOf('aria-label="Open in Jenkins"'));
 
     assert.match(findButton(renderHero(), "Copy link"), / disabled=""/);
   });
 
-  it("marks a kept build with a pressed toggle and a badge", () => {
+  it("offers to release a kept build and shows its badge", () => {
     const html = renderHero({ keptForever: true });
 
-    assert.match(findButton(html, "Stop keeping this build forever"), /aria-pressed="true"/);
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Stop keeping this build forever/
+    );
     assert.match(html, /id="detail-kept-forever"[^>]*>.*Kept forever/);
   });
 
   it("disables delete for running builds but keeps the other actions", () => {
     const html = renderHero({ canDelete: false });
 
-    assert.match(findButton(html, "Delete build"), / disabled=""/);
-    assert.doesNotMatch(findButton(html, "Keep this build forever"), / disabled=""/);
-    assert.doesNotMatch(findButton(html, "Edit display name or description"), / disabled=""/);
-    // The wrapper keeps a tab stop so the tooltip can explain the disabled button.
-    assert.match(html, /<span[^>]*tabindex="0"[^>]*><button[^>]*aria-label="Delete build"/);
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]* disabled=)[^>]*aria-disabled="true"[^>]*>Delete build \(unavailable while running\)/
+    );
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Keep this build forever/
+    );
+    assert.match(html, /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Edit display name/);
   });
 
   it.each([
@@ -171,13 +213,7 @@ describe("BuildStatusHero build management", () => {
   ])("disables every management action while %s", (_label, overrides) => {
     const html = renderHero(overrides);
 
-    for (const label of [
-      "Keep this build forever",
-      "Edit display name or description",
-      "Delete build"
-    ]) {
-      assert.match(findButton(html, label), / disabled=""/);
-    }
+    assert.match(findButton(html, "Build actions"), / disabled=""/);
   });
 
   it("renders the description as plain text with preserved line breaks", () => {

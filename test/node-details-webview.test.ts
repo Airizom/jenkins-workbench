@@ -138,6 +138,7 @@ function renderHero(options: {
   canLaunchAgent?: boolean;
   canOpenAgentInstructions?: boolean;
   offlineSinceMs?: number;
+  offlineReason?: string;
 }): string {
   return renderToStaticMarkup(
     createElement(
@@ -160,7 +161,7 @@ function renderHero(options: {
         hasUrl: true,
         showOfflineBanner: options.statusClass !== "online",
         isOffline: options.statusClass !== "online",
-        offlineReason: "Reason",
+        offlineReason: options.offlineReason,
         offlineSinceMs: options.offlineSinceMs,
         executors: [],
         oneOffExecutors: [],
@@ -224,9 +225,25 @@ describe("NodeDetailsHero", () => {
     assert.doesNotMatch(renderHero({ statusClass: "offline" }), / · \d/);
   });
 
+  it("omits the offline banner when Jenkins gives no reason or time", () => {
+    for (const [statusClass, label] of [
+      ["temporary", "Temporarily offline"],
+      ["offline", "Offline"]
+    ] as const) {
+      const html = renderHero({ statusClass });
+      assert.match(html, new RegExp(`<div role="status" class="sr-only">${label}</div>`));
+    }
+  });
+
   it("uses the failure tone for disconnected nodes and warning for temporarily offline", () => {
-    assert.match(renderHero({ statusClass: "offline" }), /border-failure-border bg-failure-soft/);
-    assert.match(renderHero({ statusClass: "temporary" }), /border-warning-border bg-warning-soft/);
+    assert.match(
+      renderHero({ statusClass: "offline", offlineReason: "Disconnected" }),
+      /border-failure-border bg-failure-soft/
+    );
+    assert.match(
+      renderHero({ statusClass: "temporary", offlineReason: "Maintenance" }),
+      /border-warning-border bg-warning-soft/
+    );
   });
 });
 

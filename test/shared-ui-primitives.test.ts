@@ -265,7 +265,7 @@ describe("PanelHeader", () => {
       createElement(PanelHeader, { title: "folder/very-long-job-name", eyebrow: "Production" })
     );
     assert.match(html, /<h1 class="[^"]*truncate[^"]*" title="folder\/very-long-job-name">/);
-    assert.match(html, /<span class="truncate" title="Production">Production<\/span>/);
+    assert.match(html, /<span[^>]*title="Production">Production<\/span>/);
   });
 
   it("wraps long titles anywhere when wrapTitle is set", () => {
