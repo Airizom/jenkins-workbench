@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.69.1] - 2026-12-11
+
+### Fixed
+
+- fix(console): limit memory use when reading the end of large console logs and cancel stale reads.
+- fix(builds): reduce Jenkins requests by polling only for build status while Build Details is hidden and refreshing only the caches affected by watched job changes.
+- fix(history): limit cached test reports to the selected history window and reuse unchanged test rows.
+
 ## [1.69.0] - 2026-12-06
 
 ### Added
