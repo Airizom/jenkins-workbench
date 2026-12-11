@@ -121,11 +121,14 @@ const FALLBACK_STATE: BuildDetailsState = {
 };
 export function buildInitialState(initialState: BuildDetailsViewModel): BuildDetailsState {
   const merged = mergeBuildDetailsDefaults(initialState);
+  const parsed = merged.consoleHtml ? parseConsoleHtml(merged.consoleHtml) : undefined;
+  const consoleHtmlModel = parsed && trimConsoleHtmlModelToTail(parsed, merged.consoleMaxChars);
   return {
     ...merged,
     pipelineNodeLogHtmlModel: parsePipelineNodeLogHtml(merged.pipelineNodeLog),
     consoleHtml: undefined,
-    consoleHtmlModel: merged.consoleHtml ? parseConsoleHtml(merged.consoleHtml) : undefined,
+    consoleHtmlModel,
+    consoleTruncated: merged.consoleTruncated || consoleHtmlModel !== parsed,
     hasLoaded: !merged.loading,
     processingInputActions: Object.create(null),
     managementBusy: false
@@ -153,11 +156,13 @@ export function buildDetailsReducer(
       if (!action.html) {
         return state;
       }
-      const nextModel = appendConsoleHtmlModel(state.consoleHtmlModel, action.html);
+      const appended = appendConsoleHtmlModel(state.consoleHtmlModel, action.html);
+      const nextModel = trimConsoleHtmlModelToTail(appended, state.consoleMaxChars);
       return {
         ...state,
         consoleHtml: undefined,
-        consoleHtmlModel: nextModel
+        consoleHtmlModel: nextModel,
+        consoleTruncated: state.consoleTruncated || nextModel !== appended
       };
     }
     case "setConsole": {
@@ -170,12 +175,13 @@ export function buildDetailsReducer(
       };
     }
     case "setConsoleHtml": {
-      const nextModel = parseConsoleHtml(action.html);
+      const parsed = parseConsoleHtml(action.html);
+      const nextModel = trimConsoleHtmlModelToTail(parsed, state.consoleMaxChars);
       return {
         ...state,
         consoleHtml: undefined,
         consoleHtmlModel: nextModel,
-        consoleTruncated: action.truncated
+        consoleTruncated: action.truncated || nextModel !== parsed
       };
     }
     case "setPipelineNodeLog": {
@@ -307,7 +313,15 @@ export function buildDetailsReducer(
         timestampLabel: payload.timestampLabel,
         culpritsLabel: payload.culpritsLabel,
         pipelineStagesLoading: payload.pipelineStagesLoading,
-        testState: payload.testState,
+        testState:
+          payload.reuseTestItems &&
+          payload.buildNumber === state.buildNumber &&
+          payload.queueId === state.queueId
+            ? {
+                ...payload.testState,
+                results: { ...payload.testState.results, items: state.testState.results.items }
+              }
+            : payload.testState,
         coverageState: payload.coverageState,
         insights: payload.insights,
         pipelineStages: payload.pipelineStages,

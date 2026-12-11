@@ -26,6 +26,8 @@ export interface HistoryWindow {
 interface CachedReport {
   report: HistoryReport;
   expires: number;
+  // A window projection cannot satisfy a baseline or a larger window per-build allowance.
+  caseLimit?: number;
 }
 
 /** One shared scheduler/cache for all history consumers. */
@@ -131,17 +133,58 @@ export class HistoryService implements vscode.Disposable {
     return { builds: [...found.values()].sort((a, b) => b.number - a.number), truncated: true };
   }
 
-  async report(request: HistoryRequest, build: JenkinsBuild): Promise<HistoryReport> {
-    const key = `${this.environmentKey(request.environment)}:${ensureTrailingSlash(build.url)}:history`;
+  report(request: HistoryRequest, build: JenkinsBuild): Promise<HistoryReport> {
+    return this.readReport(request, build);
+  }
+
+  private getCachedReport(key: string, caseLimit?: number): HistoryReport | undefined {
     const cached = this.cache.get(key);
-    if (!request.refresh && cached && cached.expires > Date.now()) return cached.report;
+    if (
+      !cached ||
+      cached.expires <= Date.now() ||
+      (cached.caseLimit !== undefined && (caseLimit === undefined || caseLimit > cached.caseLimit))
+    ) {
+      return undefined;
+    }
+    this.cache.delete(key);
+    this.cache.set(key, cached);
+    return caseLimit === undefined ? cached.report : limitHistoryReport(cached.report, caseLimit);
+  }
+
+  private cacheReport(key: string, report: HistoryReport, caseLimit?: number): void {
+    this.cache.delete(key);
+    if (report.cases.length > 250_000) return;
+    this.cache.set(key, {
+      report,
+      caseLimit: report.truncated ? caseLimit : undefined,
+      expires: Date.now() + (report.status === "available" ? 300_000 : 15_000)
+    });
+    let total = [...this.cache.values()].reduce((sum, value) => sum + value.report.cases.length, 0);
+    for (const [oldKey, old] of this.cache) {
+      if (this.cache.size <= 200 && total <= 250_000) break;
+      total -= old.report.cases.length;
+      this.cache.delete(oldKey);
+    }
+  }
+
+  private async readReport(
+    request: HistoryRequest,
+    build: JenkinsBuild,
+    caseLimit?: number
+  ): Promise<HistoryReport> {
+    const key = `${this.environmentKey(request.environment)}:${ensureTrailingSlash(build.url)}:history`;
+    const cached = request.refresh ? undefined : this.getCachedReport(key, caseLimit);
+    if (cached) return cached;
     const generation = this.generation;
     // A cancelled share yields no report; retry only while this request is still current.
     const settle = (report: HistoryReport | undefined): HistoryReport | Promise<HistoryReport> =>
-      report ??
-      (generation === this.generation && request.active()
-        ? this.report(request, build)
-        : { status: "unavailable", cases: [] });
+      report
+        ? caseLimit === undefined
+          ? report
+          : limitHistoryReport(report, caseLimit)
+        : generation === this.generation && request.active()
+          ? this.readReport(request, build, caseLimit)
+          : { status: "unavailable", cases: [] };
     const pending = this.pending.get(key);
     if (pending) {
       pending.subscribers.push(request.active);
@@ -173,23 +216,12 @@ export class HistoryService implements vscode.Disposable {
         report &&
         generation === this.generation &&
         subscribers.some((active) => active()) &&
-        report.status !== "error" &&
-        report.cases.length <= 250_000
+        report.status !== "error"
       ) {
-        this.cache.delete(key);
-        this.cache.set(key, {
-          report,
-          expires: Date.now() + (report.status === "available" ? 300_000 : 15_000)
-        });
-        let total = [...this.cache.values()].reduce(
-          (sum, value) => sum + value.report.cases.length,
-          0
-        );
-        for (const [oldKey, old] of this.cache) {
-          if (this.cache.size <= 200 && total <= 250_000) break;
-          total -= old.report.cases.length;
-          this.cache.delete(oldKey);
-        }
+        // Share the complete in-flight response. Retain only what this window needs.
+        if (caseLimit !== undefined) report = limitHistoryReport(report, caseLimit);
+        this.cacheReport(key, report, caseLimit);
+        return report;
       }
     } finally {
       if (this.pending.get(key)?.promise === operation) this.pending.delete(key);
@@ -205,6 +237,7 @@ export class HistoryService implements vscode.Disposable {
       request.count
     );
     const builds: HistoryBuild[] = [];
+    const caseLimit = Math.floor(50_000 / request.count);
     // Three workers schedule only while the consumer remains active.
     let cursor = 0;
     await Promise.all(
@@ -213,11 +246,8 @@ export class HistoryService implements vscode.Disposable {
           const index = cursor++;
           const build = selected[index];
           // eslint-disable-next-line react-doctor/async-await-in-loop -- Each of the three workers has one report request in flight.
-          const report = await this.report(request, build);
-          builds[index] = {
-            build,
-            report: limitHistoryReport(report, Math.floor(50_000 / request.count))
-          };
+          const report = await this.readReport(request, build, caseLimit);
+          builds[index] = { build, report };
         }
       })
     );

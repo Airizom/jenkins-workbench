@@ -193,6 +193,16 @@ export function parseBuildDetailsOutgoingMessage(
   }
 }
 
+function hasValidBuildIdentifiers(record: Record<string, unknown>): boolean {
+  const { followTargetToken, queueId, buildNumber } = record;
+  return (
+    (followTargetToken === undefined || isFollowTargetToken(followTargetToken)) &&
+    (queueId === undefined || isBuildQueueId(queueId)) &&
+    (buildNumber === undefined ||
+      (typeof buildNumber === "number" && Number.isSafeInteger(buildNumber) && buildNumber >= 0))
+  );
+}
+
 function isBuildDetailsUpdateMessage(
   record: Record<string, unknown>
 ): record is Record<string, unknown> & BuildDetailsUpdateMessage {
@@ -207,15 +217,11 @@ function isBuildDetailsUpdateMessage(
   const booleanFields = ["pipelineStagesLoading", "keptForever", "canDelete", "canManage"] as const;
   return (
     record.type === "updateDetails" &&
-    (record.followTargetToken === undefined || isFollowTargetToken(record.followTargetToken)) &&
-    (record.queueId === undefined || isBuildQueueId(record.queueId)) &&
-    (record.buildNumber === undefined ||
-      (typeof record.buildNumber === "number" &&
-        Number.isSafeInteger(record.buildNumber) &&
-        record.buildNumber >= 0)) &&
+    hasValidBuildIdentifiers(record) &&
     stringFields.every((field) => typeof record[field] === "string") &&
     (typeof record.description === "undefined" || typeof record.description === "string") &&
     booleanFields.every((field) => typeof record[field] === "boolean") &&
+    (record.reuseTestItems === undefined || record.reuseTestItems === true) &&
     isTestStatePayload(record.testState) &&
     isCoverageStatePayload(record.coverageState) &&
     isInsightsPayload(record.insights) &&

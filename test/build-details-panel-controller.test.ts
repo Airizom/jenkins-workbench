@@ -4,6 +4,12 @@ import { BuildDetailsDiagnosticConsoleSync } from "../src/panels/buildDetails/Bu
 import { buildInitialBuildDetailsViewModel } from "../src/panels/buildDetails/BuildDetailsInitialState";
 import { BuildDetailsPanelController } from "../src/panels/buildDetails/BuildDetailsPanelController";
 import { BuildDetailsPanelState } from "../src/panels/buildDetails/BuildDetailsPanelState";
+import { BuildDetailsPanelView } from "../src/panels/buildDetails/BuildDetailsPanelView";
+import type { BuildDetailsUpdateMessage } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
+import {
+  buildDetailsReducer,
+  buildInitialState
+} from "../src/panels/buildDetails/webview/state/buildDetailsState";
 import { LoadTokenTracker } from "../src/panels/shared/PanelRuntimeHelpers";
 
 vi.mock("../src/panels/buildDetails/BuildDetailsConfig", async (importOriginal) => {
@@ -49,6 +55,53 @@ function createDiagnosticConsoleSync(
 }
 
 describe("BuildDetailsPanelController", () => {
+  it("reuses delivered test rows until the report, source availability, run or document changes", () => {
+    const messages: BuildDetailsUpdateMessage[] = [];
+    const view = new BuildDetailsPanelView(
+      {
+        visible: true,
+        webview: {
+          postMessage: (message: BuildDetailsUpdateMessage) => {
+            messages.push(message);
+            return Promise.resolve(true);
+          }
+        }
+      } as never,
+      {} as never
+    );
+    const state = new BuildDetailsPanelState();
+    state.resetForLoad(environment, buildUrl, "load");
+    state.updateDetails({ number: 1, url: buildUrl, building: false, queueId: 1 });
+    const report = {
+      totalCount: 1,
+      suites: [{ cases: [{ name: "checkout", className: "CheckoutTest", status: "PASSED" }] }]
+    };
+    state.setTestReport(report);
+    const canOpenSource = vi.fn(() => true);
+    const initial = buildInitialState(
+      buildInitialBuildDetailsViewModel(state, { errors: [] }, undefined)
+    );
+    view.postStateUpdate(state, { canOpenSource });
+    const first = buildDetailsReducer(initial, { type: "updateDetails", payload: messages[0] });
+    state.setTestResultsLoading(true);
+    view.postStateUpdate(state, { canOpenSource });
+    assert.equal(messages[1].reuseTestItems, true);
+    assert.deepEqual(messages[1].testState.results.items, []);
+    assert.equal(canOpenSource.mock.calls.length, 1);
+    const next = buildDetailsReducer(first, { type: "updateDetails", payload: messages[1] });
+    assert.equal(next.testState.results.items, first.testState.results.items);
+    assert.equal(next.testState.results.loading, true);
+    view.postStateUpdate(state, { forceFull: true, canOpenSource });
+    view.postStateUpdate(state);
+    state.setTestReport(report, { logsIncluded: true });
+    view.postStateUpdate(state);
+    state.updateDetails({ number: 1, url: buildUrl, building: false, queueId: 2 });
+    state.setTestReport(report, { logsIncluded: true });
+    view.postStateUpdate(state);
+    for (const update of messages.slice(2)) assert.equal(update.testState.results.items.length, 1);
+    assert.equal(messages[3].testState.results.items[0].canOpenSource, false);
+  });
+
   it("renders test cases that finished loading before the initial webview was ready", () => {
     const state = new BuildDetailsPanelState();
     state.setTestReport({

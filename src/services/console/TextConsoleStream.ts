@@ -4,6 +4,7 @@ import type {
   JenkinsConsoleTextTail,
   JenkinsProgressiveConsoleText
 } from "../../jenkins/types";
+import { textTailStart } from "../../shared/stringValues";
 
 const MAX_CONSECUTIVE_PROGRESSIVE_ERRORS = 3;
 const PROGRESSIVE_RETRY_COOLDOWN_MS = 30000;
@@ -49,6 +50,7 @@ export class TextConsoleStream {
   private consoleBuffer = "";
   private consoleTruncated = false;
   private progressiveSupported = false;
+  private nextSnapshotAt = 0;
   private forceSnapshot = false;
   private progressiveErrorCount = 0;
   private progressiveRetryAt: number | undefined;
@@ -70,11 +72,20 @@ export class TextConsoleStream {
     this.consoleTruncated = result.truncated;
     this.consoleOffset = result.nextStart;
     this.progressiveSupported = result.progressiveSupported;
+    this.nextSnapshotAt =
+      result.truncated && !result.progressiveSupported
+        ? Date.now() + PROGRESSIVE_RETRY_COOLDOWN_MS
+        : 0;
     this.progressiveErrorCount = 0;
     this.progressiveRetryAt = undefined;
   }
 
+  snapshotDelayMs(): number {
+    return Math.max(0, this.nextSnapshotAt - Date.now());
+  }
+
   reset(): void {
+    this.nextSnapshotAt = 0;
     this.consoleBuffer = "";
     this.consoleTruncated = false;
     this.consoleOffset = 0;
@@ -140,7 +151,8 @@ export class TextConsoleStream {
     } else {
       this.consoleBuffer = value.text;
       this.consoleTruncated = value.truncated;
-      this.consoleOffset = this.consoleBuffer.length;
+      this.nextSnapshotAt = value.truncated ? Date.now() + PROGRESSIVE_RETRY_COOLDOWN_MS : 0;
+      this.consoleOffset = Buffer.byteLength(this.consoleBuffer);
       this.callbacks.onConsoleSet({
         text: this.consoleBuffer,
         truncated: this.consoleTruncated
@@ -168,7 +180,8 @@ export class TextConsoleStream {
 
     const nextBuffer = this.consoleBuffer + chunk.text;
     if (nextBuffer.length > this.maxConsoleChars) {
-      this.consoleBuffer = nextBuffer.slice(nextBuffer.length - this.maxConsoleChars);
+      const start = textTailStart(nextBuffer, this.maxConsoleChars);
+      this.consoleBuffer = nextBuffer.slice(start);
       this.consoleTruncated = true;
       this.callbacks.onConsoleSet({
         text: this.consoleBuffer,

@@ -15,6 +15,41 @@ const environment: JenkinsEnvironmentRef = {
 };
 
 describe("HtmlConsoleStream", () => {
+  it("continues at the server cursor after a full window and retains the annotator", async () => {
+    const starts: number[] = [];
+    const stream = new HtmlConsoleStream({
+      environment,
+      buildUrl: "https://jenkins.example/job/a/1/",
+      maxConsoleChars: 10,
+      dataService: {
+        async getConsoleHtmlProgressive(_env, _url, start, annotator) {
+          if (starts.length) assert.equal(annotator, "cursor");
+          starts.push(start);
+          return {
+            html: starts.length === 1 ? "<b>abcdefghij</b>" : "x",
+            textSize: 99 + starts.length,
+            textSizeKnown: true,
+            moreData: true,
+            annotator: "cursor"
+          };
+        }
+      },
+      callbacks: {
+        onConsoleHtmlAppend: () => {},
+        onConsoleHtmlSet: () => assert.fail("unexpected reset")
+      }
+    });
+    await stream.tryInitialize({
+      text: "abcdefghij",
+      truncated: true,
+      bytesRead: 10,
+      nextStart: 100,
+      progressiveSupported: true
+    });
+    for (let i = 0; i < 5; ++i) stream.applyResult(await stream.fetchNext());
+    assert.deepEqual(starts, [90, 100, 101, 102, 103, 104]);
+  });
+
   it("tracks markup length without retaining appended HTML", async () => {
     const snapshot: JenkinsProgressiveConsoleHtml = {
       html: "<i>seed</i>",

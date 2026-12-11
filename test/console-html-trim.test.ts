@@ -4,6 +4,12 @@ import type { ConsoleHtmlModel } from "../src/panels/buildDetails/webview/lib/co
 import { trimConsoleHtmlModelToTail } from "../src/panels/buildDetails/webview/lib/consoleHtml";
 
 describe("trimConsoleHtmlModelToTail", () => {
+  it("never leaves a low surrogate at the start of a trimmed log", () => {
+    const text = "123😀ab";
+    const trimmed = trimConsoleHtmlModelToTail({ text, nodes: [{ type: "text", value: text }] }, 3);
+    assert.deepEqual(trimmed, { text: "ab", nodes: [{ type: "text", value: "ab" }] });
+  });
+
   it("trims inside a wrapped console element instead of dropping it", () => {
     const model: ConsoleHtmlModel = {
       nodes: [

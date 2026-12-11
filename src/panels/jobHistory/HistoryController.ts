@@ -13,6 +13,7 @@ import { resolveEnvironmentRef } from "../shared/webview/WebviewPanelState";
 import { chooseHistoryBaseline } from "./HistoryBaselinePicker";
 import {
   emptyHistory,
+  type HistorySelectionUpdate,
   type HistoryUiState,
   type HistoryViewModel,
   isHistoryAction,
@@ -217,8 +218,8 @@ export class HistoryController {
           ? this.model.selectedBuild
           : result.builds[0]?.build.number
       };
-      this.post();
-      await this.select(request);
+      if (this.model.selectedBuild === undefined) this.post();
+      else await this.select(request, true);
     } catch (error) {
       if (request.active()) {
         this.model = { ...this.model, status: "error", message: formatError(error) };
@@ -226,7 +227,20 @@ export class HistoryController {
       }
     }
   }
-  private async select(request: HistoryRequest): Promise<void> {
+  private postSelection(): void {
+    const { jobUrl, revision, selectedBuild, evidence, baseline, baselineOutcomes } = this.model;
+    const message: HistorySelectionUpdate = {
+      type: "historySelection",
+      jobUrl,
+      revision,
+      selectedBuild,
+      evidence,
+      baseline,
+      baselineOutcomes
+    };
+    if (!this.disposed) void this.panel.webview.postMessage(message);
+  }
+  private async select(request: HistoryRequest, full = false): Promise<void> {
     const index = this.model.builds.findIndex(
       (item) => item.build.number === this.model.selectedBuild
     );
@@ -244,7 +258,8 @@ export class HistoryController {
       if (value) evidence[test.key] = value;
     }
     this.model = { ...this.model, evidence, baseline: undefined, baselineOutcomes: undefined };
-    this.post();
+    if (full) this.post();
+    else this.postSelection();
     const baseline = await this.dependencies.baseline.resolve(request, selected.build);
     if (!request.active()) return;
     const { report, ...baselineSummary } = baseline;
@@ -260,7 +275,7 @@ export class HistoryController {
             )
           : undefined
     };
-    this.post();
+    this.postSelection();
   }
   private async handle(message: unknown): Promise<void> {
     if (!isHistoryAction(message)) return;

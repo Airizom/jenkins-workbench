@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import type { WatchedJobChange } from "../jenkins/data/WatchedJobChanges";
 import { EnvironmentSignInRequiredError, JenkinsRequestError } from "../jenkins/errors";
 import type { JenkinsDataService, PendingInputSummary } from "../jenkins/JenkinsDataService";
 import {
@@ -14,14 +15,17 @@ import type {
 } from "../storage/EnvironmentRecordCopy";
 import type { EnvironmentScope, JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsWatchStore, WatchedJobEntry } from "../storage/JenkinsWatchStore";
-import { JenkinsJobStatusEvaluator } from "./JenkinsJobStatusEvaluator";
+import { JenkinsJobStatusEvaluator, type JobStatusEvaluation } from "./JenkinsJobStatusEvaluator";
 import type { StatusNotifier } from "./StatusNotifier";
 import { formatWatchJobLabel } from "./WatchJobLabelFormatter";
 import { WatchRuntimeStateStore } from "./WatchRuntimeStateStore";
 
 export interface JenkinsStatusPollerHost {
-  /** Refreshes one environment, or all of them when `environmentId` is omitted. */
-  fullEnvironmentRefresh(environmentId?: string): void;
+  fullEnvironmentRefresh(): void;
+  refreshWatchedJobs(
+    environment: JenkinsEnvironmentRef,
+    changes: WatchedJobChange[]
+  ): Promise<void>;
 }
 
 const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
@@ -280,7 +284,7 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
     try {
       while (!this.disposed) {
         this.pendingEnvironments.delete(key);
-        let changed = false;
+        const changed: WatchedJobChange[] = [];
         let signInRequired = false;
         for (const entry of entries) {
           if (this.disposed) {
@@ -295,12 +299,12 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
             break;
           }
           if (result) {
-            changed = true;
+            changed.push(result);
           }
         }
         // Watches checked before a sign-in stop may already have persisted a new status.
-        if (changed && !this.disposed) {
-          this.host.fullEnvironmentRefresh(environment.environmentId);
+        if (changed.length && !this.disposed) {
+          await this.host.refreshWatchedJobs(environment, changed);
         }
         if (signInRequired || this.disposed || !this.pendingEnvironments.delete(key)) {
           return;
@@ -373,7 +377,7 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
   private async checkWatchedJob(
     environment: JenkinsEnvironmentRef,
     entry: WatchedJobEntry
-  ): Promise<boolean | "sign-in-required"> {
+  ): Promise<WatchedJobChange | false | "sign-in-required"> {
     try {
       const job = await this.dataService.getJob(environment, entry.jobUrl);
       if (this.disposed) {
@@ -417,21 +421,25 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
         }
       }
 
-      const notification = evaluation.notification;
-      if (notification?.kind === "failure") {
-        this.notifier.notifyFailure(notification.message);
-      } else if (notification?.kind === "recovery") {
-        this.notifier.notifyRecovery(notification.message);
-      } else if (notification?.kind === "completion") {
-        this.notifier.notifyCompletion(notification.details);
-      }
-
-      return shouldUpdateEntry;
+      this.notifyWatchChange(evaluation.notification);
+      return shouldUpdateEntry ? { jobUrl: entry.jobUrl, name: job.name, color: job.color } : false;
     } catch (error) {
       if (error instanceof EnvironmentSignInRequiredError) {
         return "sign-in-required";
       }
-      return await this.handlePollingError(entry, environment, error);
+      return (await this.handlePollingError(entry, environment, error))
+        ? { jobUrl: entry.jobUrl }
+        : false;
+    }
+  }
+
+  private notifyWatchChange(notification: JobStatusEvaluation["notification"]): void {
+    if (notification?.kind === "failure") {
+      this.notifier.notifyFailure(notification.message);
+    } else if (notification?.kind === "recovery") {
+      this.notifier.notifyRecovery(notification.message);
+    } else if (notification?.kind === "completion") {
+      this.notifier.notifyCompletion(notification.details);
     }
   }
 

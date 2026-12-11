@@ -341,13 +341,10 @@ export class BuildDetailsPanel {
     this.historyController = historyDependencies
       ? new HistoryController(panel, historyDependencies)
       : undefined;
-    this.canOpenTestSource = (environment, buildUrl, className) =>
-      Boolean(
-        environment &&
-          this.mutableServices.testSourceResolver?.canResolve(
-            buildTestSourceNavigationContext(environment, buildUrl),
-            className
-          )
+    this.canOpenTestSource = (environment, buildUrl) =>
+      environment &&
+      this.mutableServices.testSourceResolver?.sourcePredicate(
+        buildTestSourceNavigationContext(environment, buildUrl)
       );
     this.controller = new BuildDetailsPanelController(
       panel,

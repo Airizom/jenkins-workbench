@@ -1,3 +1,4 @@
+import type { WatchedJobChanges } from "../jenkins/data/WatchedJobChanges";
 import type { BuildListFetchOptions, JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { PendingInputRefreshCoordinator } from "../services/PendingInputRefreshCoordinator";
@@ -279,6 +280,19 @@ export class JenkinsTreeChildrenLoader {
     this.cacheManager.clearChildrenCacheForEnvironment();
     this.clearEnvironmentIssues();
     this.activityLoader.clearActivityData();
+  }
+
+  invalidateWatchedJobs(environment: JenkinsEnvironmentRef, changes: WatchedJobChanges): void {
+    this.clearWatchCacheForEnvironment(environment.environmentId);
+    this.activityLoader.clearActivityData(environment);
+    const prefix = `${this.childrenCache.buildEnvironmentKey(environment)}:`;
+    this.cacheManager.clearChildrenMatching(
+      (key) => key.startsWith(prefix) && changes.matches(key.slice(prefix.length))
+    );
+  }
+
+  isQueueLoading(environment: JenkinsEnvironmentRef): boolean {
+    return this.cacheManager.isLoading(this.buildChildrenKey("queue", environment));
   }
 
   clearQueueCache(environment: JenkinsEnvironmentRef): void {

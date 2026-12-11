@@ -210,10 +210,11 @@ export class JenkinsBuildDataOperations {
   async getConsoleTextHead(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    maxBytes: number
+    maxBytes: number,
+    signal?: AbortSignal
   ): Promise<ConsoleTextResult> {
     return this.runBuildAction(environment, (client) =>
-      client.getConsoleTextHead(buildUrl, maxBytes)
+      client.getConsoleTextHead(buildUrl, maxBytes, signal)
     );
   }
 
@@ -231,10 +232,11 @@ export class JenkinsBuildDataOperations {
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     start: number,
-    maxBytes?: number
+    maxBytes?: number,
+    signal?: AbortSignal
   ): Promise<ProgressiveConsoleTextResult> {
     return this.runBuildAction(environment, (client) =>
-      client.getConsoleTextProgressive(buildUrl, start, maxBytes)
+      client.getConsoleTextProgressive(buildUrl, start, maxBytes, signal)
     );
   }
 

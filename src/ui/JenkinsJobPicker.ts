@@ -59,6 +59,8 @@ export async function pickJenkinsJob(
   const picksByKey = new Map<string, JobQuickPickItem>();
   const subscriptions: vscode.Disposable[] = [];
   let pending = environments.length + (suggestion ? 1 : 0);
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let hasPublished = false;
   let settled = false;
   let resolveResult: (selection: JenkinsJobSelection | undefined) => void = () => undefined;
   const result = new Promise<JenkinsJobSelection | undefined>((resolve) => {
@@ -70,6 +72,7 @@ export async function pickJenkinsJob(
       return;
     }
     settled = true;
+    clearTimeout(refreshTimer);
     cancellationSource.cancel();
     for (const subscription of subscriptions) {
       subscription.dispose();
@@ -100,6 +103,10 @@ export async function pickJenkinsJob(
   quickPick.show();
 
   const refreshPicks = (): void => {
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
+    if (settled) return;
+    hasPublished = true;
     const active = quickPick.activeItems[0];
     picks.sort(
       (left, right) =>
@@ -108,7 +115,7 @@ export async function pickJenkinsJob(
     );
     quickPick.items = [...picks];
     if (active) {
-      const restored = picks.find((pick) => selectionKey(pick) === selectionKey(active));
+      const restored = picksByKey.get(selectionKey(active));
       if (restored) {
         quickPick.activeItems = [restored];
       }
@@ -156,9 +163,9 @@ export async function pickJenkinsJob(
       picksByKey.set(key, pick);
       changed = true;
     }
-    if (changed) {
-      refreshPicks();
-    }
+    if (!changed) return;
+    if (!hasPublished || suggested) refreshPicks();
+    else refreshTimer ??= setTimeout(refreshPicks, 75);
   };
 
   const onLoadCompleted = (): void => {
@@ -166,6 +173,7 @@ export async function pickJenkinsJob(
     if (settled || pending > 0) {
       return;
     }
+    if (refreshTimer) refreshPicks();
     quickPick.busy = false;
     if (picks.length === 0) {
       void vscode.window.showInformationMessage(

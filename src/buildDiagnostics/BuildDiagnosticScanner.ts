@@ -13,6 +13,8 @@ import { BuildDiagnosticRetention } from "./BuildDiagnosticRetention";
 import type { NormalizedDiagnosticProfile, RawBuildDiagnostic } from "./BuildDiagnosticTypes";
 
 const DEFAULT_CHUNK_BYTES = 256 * 1024;
+// Amortize request latency on completed logs without growing parser/worker messages.
+const FINISHED_BATCH_BYTES = 2 * 1024 * 1024;
 const MAX_DRAIN_REQUESTS = 256;
 const DEFAULT_MAX_DIAGNOSTICS = 2_000;
 // Fallback scans re-read the console head, so running builds refresh them sparingly.
@@ -71,6 +73,7 @@ export class BuildDiagnosticScanSession {
   private readonly profile: NormalizedDiagnosticProfile;
   private readonly maxLogBytes: number;
   private readonly chunkBytes: number;
+  private readonly finishedBatchBytes: number;
   private parser: BuildDiagnosticLogParser;
   private customMatcherRunner: BuildDiagnosticCustomMatcherRunner;
   private readonly retention: BuildDiagnosticRetention;
@@ -84,6 +87,7 @@ export class BuildDiagnosticScanSession {
   private customMatcherWarning: string | undefined;
   private lineTruncationWarning: string | undefined;
   private disposed = false;
+  private readonly cancellation = new AbortController();
   private readonly customMatcherRunnerFactory: BuildDiagnosticScanSessionOptions["customMatcherRunnerFactory"];
   private readonly fallbackRefreshIntervalMs: number;
   private readonly now: () => number;
@@ -101,6 +105,8 @@ export class BuildDiagnosticScanSession {
       () => this.disposed
     );
     this.chunkBytes = Math.max(1024, Math.floor(options.chunkBytes ?? DEFAULT_CHUNK_BYTES));
+    this.finishedBatchBytes =
+      options.chunkBytes === undefined ? FINISHED_BATCH_BYTES : this.chunkBytes;
     this.customMatcherRunnerFactory = options.customMatcherRunnerFactory;
     this.fallbackRefreshIntervalMs = Math.max(
       0,
@@ -151,6 +157,7 @@ export class BuildDiagnosticScanSession {
       return;
     }
     this.disposed = true;
+    this.cancellation.abort();
     this.retention.clearResolvedPaths();
     this.customMatcherRunner.dispose();
   }
@@ -208,7 +215,8 @@ export class BuildDiagnosticScanSession {
       this.environment,
       this.buildUrl,
       previousOffset,
-      Math.min(this.chunkBytes, remaining)
+      Math.min(building ? this.chunkBytes : this.finishedBatchBytes, remaining),
+      this.cancellation.signal
     );
     if (this.disposed) {
       return true;
@@ -235,9 +243,19 @@ export class BuildDiagnosticScanSession {
     if (actualBytes <= 0 && text.length === 0) {
       return;
     }
-    await this.acceptChunk(text);
-    if (!this.disposed) {
-      this.bytesRead += actualBytes;
+    await this.parseBatches(text);
+    if (!this.disposed) this.bytesRead += actualBytes;
+  }
+
+  private async parseBatches(text: string): Promise<void> {
+    // Yield between parser batches so superseded scans can stop mid-response.
+    for (let offset = 0; offset < text.length; ) {
+      let end = Math.min(text.length, offset + this.chunkBytes);
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      await this.acceptChunk(text.slice(offset, end));
+      offset = end;
+      if (offset < text.length) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (this.disposed) return;
     }
   }
 
@@ -263,18 +281,24 @@ export class BuildDiagnosticScanSession {
 
   private async scanFallback(building: boolean): Promise<void> {
     this.lastFallbackScanAt = this.now();
-    const result = await this.dataService.getConsoleTextHead(
-      this.environment,
-      this.buildUrl,
-      this.maxLogBytes
-    );
-    if (this.disposed) {
+    const result = await this.dataService
+      .getConsoleTextHead(
+        this.environment,
+        this.buildUrl,
+        this.maxLogBytes,
+        this.cancellation.signal
+      )
+      .catch((error) => {
+        if (this.disposed) return undefined;
+        throw error;
+      });
+    if (this.disposed || !result) {
       return;
     }
     this.fallbackUsed = true;
     this.resetParsers();
     this.retention.reset();
-    await this.acceptChunk(result.text);
+    await this.parseBatches(result.text);
     if (this.disposed) {
       return;
     }

@@ -89,6 +89,7 @@ export interface BuildDetailsTestReportFetchResult {
 }
 
 const WORKFLOW_REFRESH_MULTIPLIER = 3;
+const TERMINAL_WORKFLOW_RETRY_MS = [15000, 30000, 60000];
 const MIN_WORKFLOW_REFRESH_MS = 5000;
 
 export class BuildDetailsPollingController {
@@ -111,6 +112,7 @@ export class BuildDetailsPollingController {
   private disposed = false;
   private pollGeneration = 0;
   private lastWorkflowFetchAt = 0;
+  private terminalRetries = 0;
   private workflowRetryPending = false;
   private lastPendingInputsCount = 0;
 
@@ -197,7 +199,6 @@ export class BuildDetailsPollingController {
     return options ?? this.testReportOptions;
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through BuildDetailsPanelRuntime's polling-controller lookup
   async fetchWorkflowRunWithCallbacks(isCurrent: () => boolean): Promise<void> {
     if (this.disposed || !isCurrent()) {
       return;
@@ -335,6 +336,8 @@ export class BuildDetailsPollingController {
 
   stop(): void {
     this.pollGeneration += 1;
+    this.terminalRetries = 0;
+    this.workflowRetryPending = false;
     this.pollingActive = false;
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
@@ -352,18 +355,34 @@ export class BuildDetailsPollingController {
     this.runConsole.dispose();
   }
 
+  private shouldRetryWorkflowOnly(): boolean {
+    return (
+      this.workflowRetryPending &&
+      this.callbacks.getBuilding() === false &&
+      !this.runConsole.stream?.shouldContinuePolling()
+    );
+  }
+
   private scheduleNextPoll(): void {
     if (!this.pollingActive || this.pollTimer || this.disposed) {
       return;
     }
-    const delay = this.getRefreshIntervalMs();
+    const workflowOnly = this.shouldRetryWorkflowOnly();
+    const delay = workflowOnly
+      ? TERMINAL_WORKFLOW_RETRY_MS[this.terminalRetries]
+      : this.getRefreshIntervalMs();
+    if (delay === undefined) {
+      this.stop();
+      return;
+    }
+    const retryTarget = workflowOnly ? this.callbacks.getRunTarget() : undefined;
     this.pollTimer = setTimeout(() => {
       this.pollTimer = undefined;
-      void this.poll();
+      void this.poll(retryTarget);
     }, delay);
   }
 
-  private async poll(): Promise<void> {
+  private async poll(retryTarget?: PanelRunTarget): Promise<void> {
     if (!this.pollingActive || this.disposed) {
       return;
     }
@@ -378,6 +397,36 @@ export class BuildDetailsPollingController {
     const pollGeneration = this.pollGeneration;
 
     try {
+      if (
+        retryTarget &&
+        !this.workflowRetryPending &&
+        this.callbacks.getBuilding() === false &&
+        !this.runConsole.stream?.shouldContinuePolling()
+      ) {
+        // A manual refresh already recovered this workflow.
+        this.stop();
+        return;
+      }
+      if (this.shouldRetryWorkflowOnly()) {
+        const target = this.callbacks.getRunTarget();
+        if (!target || (retryTarget && retryTarget !== target)) {
+          this.stop();
+          return;
+        }
+        this.terminalRetries++;
+        await this.fetchWorkflowRunWithCallbacks(
+          () => this.isPollCurrent(pollGeneration) && this.callbacks.getBuilding() === false
+        );
+        if (this.isPollCurrent(pollGeneration)) {
+          if (
+            this.callbacks.getBuilding() !== false ||
+            (target === this.callbacks.getRunTarget() && this.workflowRetryPending)
+          )
+            this.scheduleNextPoll();
+          else this.stop();
+        }
+        return;
+      }
       const stream = this.consoleReady ? this.runConsole.stream : undefined;
       this.pollingStream = stream;
       const [detailsResult, consoleFetchResult] = await Promise.allSettled([
@@ -485,7 +534,10 @@ export class BuildDetailsPollingController {
         }
       }
 
-      const currentConsoleRead = stream !== undefined && stream === this.runConsole.stream;
+      const currentConsoleRead =
+        stream !== undefined &&
+        stream === this.runConsole.stream &&
+        Boolean(consoleResult?.value || consoleFailure);
       const errors = this.buildRequestErrors({
         detailsError,
         consoleError: currentConsoleRead ? consoleFailure : undefined,

@@ -31,6 +31,7 @@ export interface BuildTestsSummaryOptions {
 }
 
 export interface BuildTestStateOptions extends BuildTestsSummaryOptions {
+  reuseTestItems?: boolean;
   loading?: boolean;
   canOpenSource?: (className?: string) => boolean;
 }
@@ -81,7 +82,7 @@ export function buildTestStateViewModel(
   options?: BuildTestStateOptions
 ): BuildDetailsTestStateViewModel {
   const summary = buildTestsSummary(details, testReport, options);
-  const results = buildTestResultsViewModel(testReport, {
+  const results = buildTestResultsViewModel(options?.reuseTestItems ? undefined : testReport, {
     buildNumber: details?.number,
     canOpenSource: options?.canOpenSource,
     loading: options?.loading

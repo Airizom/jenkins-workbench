@@ -124,6 +124,18 @@ async function loadWithPendingConsole() {
 describe("BuildComparePanelController.refresh", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("aborts both console requests on disposal and posts no stale result", async () => {
+    const { controller, backend, posted, completeConsole } = await loadWithPendingConsole();
+    const calls = vi.mocked(backend.console.getConsoleTextProgressive).mock.calls;
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][4]?.aborted, false);
+    controller.dispose();
+    assert.equal(calls[0][4]?.aborted, true);
+    assert.equal(calls[1][4]?.aborted, true);
+    await completeConsole();
+    assert.equal(posted.length, 0);
+  });
+
   it.each(["before", "after"])(
     "keeps the initial console result when it finishes %s refresh failure",
     async (completionOrder) => {

@@ -3,6 +3,15 @@ import { describe, it } from "vitest";
 import { JenkinsDataCache } from "../src/jenkins/data/JenkinsDataCache";
 
 describe("JenkinsDataCache", () => {
+  it("promotes getOrLoad hits before evicting the oldest entry", async () => {
+    const cache = new JenkinsDataCache(undefined, 2);
+    cache.set("hot", 1);
+    cache.set("cold", 2);
+    assert.equal(await cache.getOrLoad("hot", async () => 0), 1);
+    cache.set("new", 3);
+    assert.deepEqual(cache.keys(), ["hot", "new"]);
+  });
+
   it.each(["clear", "environment", "delete", "set", "load"])(
     "invalidates all guarded writes on %s without affecting another environment",
     async (invalidation) => {

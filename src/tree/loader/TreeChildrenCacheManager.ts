@@ -130,6 +130,11 @@ export class TreeChildrenCacheManager {
     this.artifactCache.clearForEnvironment(environmentId);
   }
 
+  clearChildrenMatching(matches: (key: string) => boolean): void {
+    this.clearPendingAndLoadTokensWhere(matches);
+    this.childrenCache.clearMatching(matches);
+  }
+
   clearChildrenCacheForKind(environment: JenkinsEnvironmentRef, kind: string): void {
     const prefix = `${this.childrenCache.buildEnvironmentKey(environment)}:${kind}:`;
     this.clearPendingAndLoadTokensByPrefix(prefix);
@@ -199,6 +204,10 @@ export class TreeChildrenCacheManager {
         this.loadTokens.delete(key);
       }
     }
+  }
+
+  isLoading(key: string): boolean {
+    return this.pendingLoads.has(key);
   }
 
   clearChildrenCache(key: string): void {

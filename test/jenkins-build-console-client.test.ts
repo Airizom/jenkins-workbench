@@ -5,6 +5,12 @@ import { JenkinsBuildConsoleClient } from "../src/jenkins/client/JenkinsBuildCon
 import { JenkinsRequestError } from "../src/jenkins/errors";
 import { createJenkinsClientContext } from "./helpers/jenkinsClientContext";
 
+function streamResponse(text: string) {
+  const bytes = Buffer.from(text);
+  const stream = Readable.from([bytes.subarray(0, -1), bytes.subarray(-1)]);
+  return { stream, headers: {}, abort: () => stream.destroy() };
+}
+
 describe("JenkinsBuildConsoleClient", () => {
   it.each(["é", "😀"])(
     "advances a one-byte progressive read past an initial %s",
@@ -90,14 +96,53 @@ describe("JenkinsBuildConsoleClient", () => {
     }
   );
 
+  it.each([1, 7, 50, 1024])("retains the same Unicode suffix with %i-byte chunks", async (size) => {
+    const input = "123é😀界".repeat(50);
+    const bytes = Buffer.from(input);
+    const stream = Readable.from(
+      Array.from({ length: Math.ceil(bytes.length / size) }, (_, i) =>
+        bytes.subarray(i * size, (i + 1) * size)
+      )
+    );
+    const client = new JenkinsBuildConsoleClient(
+      createJenkinsClientContext({
+        requestHeaders: async () => ({}),
+        requestStream: async () => ({ stream, headers: {}, abort: () => stream.destroy() })
+      })
+    );
+    const result = await client.getConsoleTextTail("https://jenkins.example/job/a/1/", 17);
+    assert.equal(result.text, Array.from(input).slice(-17).join(""));
+    assert.equal(result.nextStart, bytes.length);
+    assert.equal(result.bytesRead, Buffer.byteLength(result.text));
+  });
+
+  it("bounds an ignored offset and preserves the server cursor and split emoji", async () => {
+    const client = new JenkinsBuildConsoleClient(
+      createJenkinsClientContext({
+        requestHeaders: async () => ({ "x-text-size": "1000" }),
+        requestStream: async () => ({
+          ...streamResponse(`${"a".repeat(1000)}é😀`),
+          headers: { "x-text-size": "1006" }
+        })
+      })
+    );
+    assert.deepEqual(await client.getConsoleTextTail("https://jenkins.example/job/a/1/", 2), {
+      text: "é😀",
+      nextStart: 1006,
+      truncated: true,
+      progressiveSupported: true,
+      bytesRead: 6
+    });
+  });
+
   it.each([404, 405])("falls back when progressive HEAD returns %s", async (statusCode) => {
-    const requestText = vi.fn(async () => "complete console text");
+    const requestStream = vi.fn(async () => streamResponse("complete console text"));
     const client = new JenkinsBuildConsoleClient(
       createJenkinsClientContext({
         requestHeaders: async () => {
           throw new JenkinsRequestError("Progressive HEAD unsupported", statusCode);
         },
-        requestText
+        requestStream
       })
     );
 
@@ -105,7 +150,7 @@ describe("JenkinsBuildConsoleClient", () => {
 
     assert.equal(result.text, "text");
     assert.equal(result.progressiveSupported, false);
-    assert.equal(requestText.mock.calls.length, 1);
+    assert.equal(requestStream.mock.calls.length, 1);
   });
 
   it("uses UTF-8 offsets and code-point boundaries in the console text fallback", async () => {
@@ -114,7 +159,7 @@ describe("JenkinsBuildConsoleClient", () => {
         requestHeaders: async () => {
           throw new JenkinsRequestError("Progressive HEAD unsupported", 405);
         },
-        requestText: async () => "é😀"
+        requestStream: async () => streamResponse("é😀")
       })
     );
 
@@ -148,13 +193,13 @@ describe("JenkinsBuildConsoleClient", () => {
     ["authentication failure", new JenkinsRequestError("Unauthorized", 401)],
     ["server failure", new JenkinsRequestError("Internal Server Error", 500)]
   ])("propagates a %s without downloading the complete log", async (_name, error) => {
-    const requestText = vi.fn(async () => "complete console text");
+    const requestStream = vi.fn(async () => streamResponse("complete console text"));
     const client = new JenkinsBuildConsoleClient(
       createJenkinsClientContext({
         requestHeaders: async () => {
           throw error;
         },
-        requestText
+        requestStream
       })
     );
 
@@ -162,6 +207,6 @@ describe("JenkinsBuildConsoleClient", () => {
       client.getConsoleTextTail("https://jenkins.example.com/job/test/1/", 4),
       (thrown) => thrown === error
     );
-    assert.equal(requestText.mock.calls.length, 0);
+    assert.equal(requestStream.mock.calls.length, 0);
   });
 });

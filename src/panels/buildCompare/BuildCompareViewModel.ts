@@ -71,13 +71,14 @@ export async function loadBuildCompareViewModel(
 
 export function loadBuildCompareConsoleViewModel(
   backend: BuildCompareBackend,
-  options: BuildCompareLoadOptions
+  options: BuildCompareLoadOptions & { signal?: AbortSignal }
 ): Promise<BuildCompareViewModel["console"]> {
   return buildConsoleComparisonSection(
     backend,
     options.compareOptions.console,
     options.environment,
     options.baselineBuildUrl,
-    options.targetBuildUrl
+    options.targetBuildUrl,
+    options.signal
   );
 }

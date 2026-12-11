@@ -1,7 +1,4 @@
-import type {
-  NodeQueuedWorkViewModel,
-  QueueWorkItemViewModel
-} from "../queueWork/QueueWorkContracts";
+import type { QueueWorkItemViewModel } from "../queueWork/QueueWorkContracts";
 
 export type NodeCapacitySeverity = "critical" | "warning" | "normal";
 
@@ -15,7 +12,7 @@ export interface NodeCapacityExecutorViewModel {
   workUrl?: string;
 }
 
-export interface NodeCapacityNodeViewModel extends NodeQueuedWorkViewModel {
+export interface NodeCapacityNodeViewModel {
   displayName: string;
   name: string;
   nodeUrl?: string;

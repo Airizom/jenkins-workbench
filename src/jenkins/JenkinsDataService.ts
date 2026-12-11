@@ -41,6 +41,7 @@ import type { NodeLaunchResult, NodeOfflineToggleResult } from "./data/JenkinsNo
 import { JenkinsNodeDataOperations } from "./data/JenkinsNodeDataOperations";
 import { JenkinsPendingInputDataOperations } from "./data/JenkinsPendingInputDataOperations";
 import { JenkinsQueueAndJobManagementOperations } from "./data/JenkinsQueueAndJobManagementOperations";
+import type { WatchedJobChanges } from "./data/WatchedJobChanges";
 import type {
   JenkinsArtifact,
   JenkinsBuild,
@@ -169,6 +170,17 @@ export class JenkinsDataService
 
   clearCache(): void {
     this.runtimeContext.clearCache();
+  }
+
+  async invalidateWatchedJobs(
+    environment: JenkinsEnvironmentRef,
+    changes: WatchedJobChanges
+  ): Promise<void> {
+    const prefix = await this.runtimeContext.cachePrefix(environment);
+    this.runtimeContext
+      .getCache()
+      .clearMatching((key) => key.startsWith(prefix) && changes.matches(key.slice(prefix.length)));
+    this.jobIndex.updateWatchedJobs(`${prefix}job-index:`, changes);
   }
 
   clearCacheForEnvironment(environmentId: string): void {
@@ -399,9 +411,10 @@ export class JenkinsDataService
   async getConsoleTextHead(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    maxBytes: number
+    maxBytes: number,
+    signal?: AbortSignal
   ): Promise<ConsoleTextResult> {
-    return this.buildOperations.getConsoleTextHead(environment, buildUrl, maxBytes);
+    return this.buildOperations.getConsoleTextHead(environment, buildUrl, maxBytes, signal);
   }
 
   async getConsoleTextTail(
@@ -416,9 +429,16 @@ export class JenkinsDataService
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     start: number,
-    maxBytes?: number
+    maxBytes?: number,
+    signal?: AbortSignal
   ): Promise<ProgressiveConsoleTextResult> {
-    return this.buildOperations.getConsoleTextProgressive(environment, buildUrl, start, maxBytes);
+    return this.buildOperations.getConsoleTextProgressive(
+      environment,
+      buildUrl,
+      start,
+      maxBytes,
+      signal
+    );
   }
 
   async getConsoleHtmlProgressive(

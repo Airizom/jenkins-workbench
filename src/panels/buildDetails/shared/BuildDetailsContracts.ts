@@ -357,7 +357,7 @@ export interface BuildDetailsViewModel {
   loading?: boolean;
 }
 
-export type BuildDetailsUpdateMessage = { type: "updateDetails" } & Pick<
+export type BuildDetailsUpdateMessage = { type: "updateDetails"; reuseTestItems?: true } & Pick<
   BuildDetailsViewModel,
   | "followTargetToken"
   | "buildNumber"

@@ -32,6 +32,10 @@ export function buildTestSourceNavigationContext(
   };
 }
 
+function hasClassName(className?: string): boolean {
+  return Boolean(normalizeClassName(className));
+}
+
 export class TestSourceResolver {
   private readonly gitApiPromise: Promise<GitApi | undefined>;
   private gitApi: GitApi | undefined;
@@ -60,10 +64,13 @@ export class TestSourceResolver {
     await this.gitApiPromise;
   }
 
+  // Stable predicate identity lets the panel reuse rows while availability is unchanged.
+  sourcePredicate(context: TestSourceNavigationContext): typeof hasClassName | undefined {
+    return this.collectRepositoryRoots(context).length ? hasClassName : undefined;
+  }
+
   canResolve(context: TestSourceNavigationContext, className?: string): boolean {
-    return (
-      Boolean(normalizeClassName(className)) && this.collectRepositoryRoots(context).length > 0
-    );
+    return this.sourcePredicate(context)?.(className) ?? false;
   }
 
   async resolve(

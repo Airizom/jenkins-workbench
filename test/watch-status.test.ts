@@ -1380,6 +1380,14 @@ function createPollerFixture(options: PollerFixtureOptions = {}): {
       fixture.getPendingInputSummary(environment, buildUrl)
   };
   const host = {
+    refreshWatchedJobs: async (
+      environment: { environmentId: string },
+      changes: { jobUrl: string }[]
+    ) => {
+      assert.ok(changes.length && changes.every((change) => change.jobUrl));
+      fixture.hostRefreshes += 1;
+      fixture.refreshedEnvironmentIds.push(environment.environmentId);
+    },
     fullEnvironmentRefresh: (environmentId?: string) => {
       fixture.hostRefreshes += 1;
       fixture.refreshedEnvironmentIds.push(environmentId);

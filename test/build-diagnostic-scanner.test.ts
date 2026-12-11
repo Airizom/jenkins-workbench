@@ -26,6 +26,38 @@ function profile(definition: unknown = {}) {
 }
 
 describe("BuildDiagnosticScanSession", () => {
+  it("batches completed log reads while preserving lines across parser slices", async () => {
+    const text = `${`${`${" ".repeat(255)}\n`.repeat(1023) + " ".repeat(247)}\n`}src/a.ts:2:1: error: across slices\n${" ".repeat(2 * 1024 * 1024)}`;
+    const reads: number[] = [];
+    const session = new BuildDiagnosticScanSession({
+      dataService: {
+        getConsoleTextProgressive: async (_env, _url, start, limit) => {
+          reads.push(start);
+          const chunk = text.slice(start, start + (limit ?? 0));
+          return {
+            text: chunk,
+            textSize: start + chunk.length,
+            bytesRead: chunk.length,
+            moreData: start + chunk.length < text.length
+          };
+        },
+        getConsoleTextHead: async () => {
+          throw new Error("unexpected fallback");
+        }
+      },
+      environment,
+      buildUrl: environment.url,
+      profile: profile(),
+      maxLogBytes: text.length
+    });
+    const result = await session.scan(false);
+    assert.deepEqual(reads, [0, 2 * 1024 * 1024]);
+    assert.equal(result.complete, true);
+    assert.equal(result.bytesRead, text.length);
+    assert.equal(result.diagnostics[0]?.message, "across slices");
+    session.dispose();
+  });
+
   it("keeps scanning after a path resolution failure", async () => {
     const log = "src/blocked.ts:1:1: error: blocked\nsrc/a.ts:2:1: error: valid\n";
     const session = new BuildDiagnosticScanSession({
@@ -299,11 +331,13 @@ describe("BuildDiagnosticScanSession", () => {
   });
 
   it("falls back to a bounded console prefix when progressive output is unsupported", async () => {
-    const head = vi.fn(async () => ({
-      text: "src/a.go:4:2: broken\n",
-      bytesRead: 23,
-      truncated: true
-    }));
+    const head = vi.fn(
+      async (_env: JenkinsEnvironmentRef, _url: string, _max: number, _signal?: AbortSignal) => ({
+        text: "src/a.go:4:2: broken\n",
+        bytesRead: 23,
+        truncated: true
+      })
+    );
     const session = new BuildDiagnosticScanSession({
       dataService: {
         getConsoleTextProgressive: async () => {
@@ -323,7 +357,9 @@ describe("BuildDiagnosticScanSession", () => {
     assert.equal(result.truncated, true);
     assert.equal(result.complete, true);
     assert.equal(result.diagnostics[0].parserId, "go");
-    assert.deepEqual(head.mock.calls[0].slice(1), ["https://jenkins.example/job/app/8/", 23]);
+    assert.deepEqual(head.mock.calls[0].slice(1, 3), ["https://jenkins.example/job/app/8/", 23]);
+    session.dispose();
+    assert.equal(head.mock.calls[0][3]?.aborted, true);
   });
 
   it("throttles fallback rescans while the build is running", async () => {

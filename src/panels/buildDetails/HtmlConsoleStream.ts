@@ -79,6 +79,7 @@ export class HtmlConsoleStream {
   private consoleHtmlOffset = 0;
   private consoleHtmlStart = 0;
   private consoleHtmlBufferLength = 0;
+  private snapshotLength = 0;
   private consoleHtmlSupported = false;
   private consoleAnnotator: string | undefined;
   private consoleHtmlNeedsReset = false;
@@ -110,7 +111,10 @@ export class HtmlConsoleStream {
 
   getTextByteRange(): ConsoleTextByteRange {
     return {
-      start: this.consoleHtmlStart,
+      start:
+        this.maxConsoleChars > 0
+          ? Math.max(this.consoleHtmlStart, this.consoleHtmlOffset - 4 * this.maxConsoleChars)
+          : this.consoleHtmlStart,
       end: this.consoleHtmlOffset
     };
   }
@@ -129,7 +133,8 @@ export class HtmlConsoleStream {
         this.handleError();
         return undefined;
       }
-      this.consoleHtmlBufferLength = snapshot.html.length;
+      this.snapshotLength = snapshot.html.length;
+      this.consoleHtmlBufferLength = this.snapshotLength;
       this.consoleHtmlOffset = snapshot.textSize;
       this.consoleHtmlStart = snapshot.start;
       this.consoleHtmlSupported = true;
@@ -156,7 +161,6 @@ export class HtmlConsoleStream {
   }
 
   fetchNext(): Promise<JenkinsProgressiveConsoleHtml> {
-    this.ensureConsoleHtmlWindow(this.consoleHtmlOffset);
     return this.dataService.getConsoleHtmlProgressive(
       this.environment,
       this.buildUrl,
@@ -184,7 +188,15 @@ export class HtmlConsoleStream {
       this.handleResetChunk(chunk);
       return true;
     }
-    if (this.shouldResetConsoleHtmlWindow(chunk.textSize)) {
+    // Normal growth is trimmed by the renderer. Only rewind on discontinuities
+    // or excessive markup since the last snapshot, never for a full seed alone.
+    if (
+      chunk.textSize < previousOffset ||
+      (!chunk.html &&
+        chunk.textSize > previousOffset &&
+        this.maxConsoleChars > 0 &&
+        chunk.textSize - this.consoleHtmlStart > this.maxConsoleChars)
+    ) {
       this.resetConsoleHtmlWindow(Math.max(0, chunk.textSize - this.maxConsoleChars));
       return true;
     }
@@ -217,7 +229,8 @@ export class HtmlConsoleStream {
       }
       return;
     }
-    this.consoleHtmlBufferLength = chunk.html.length;
+    this.snapshotLength = chunk.html.length;
+    this.consoleHtmlBufferLength = this.snapshotLength;
     this.consoleHtmlNeedsReset = false;
     this.callbacks.onConsoleHtmlSet({
       html: chunk.html,
@@ -226,28 +239,11 @@ export class HtmlConsoleStream {
     });
   }
 
-  private ensureConsoleHtmlWindow(nextTextSize: number): void {
-    if (!this.shouldResetConsoleHtmlWindow(nextTextSize)) {
-      return;
-    }
-    this.resetConsoleHtmlWindow(Math.max(0, nextTextSize - this.maxConsoleChars));
-  }
-
-  private shouldResetConsoleHtmlWindow(nextTextSize: number): boolean {
-    if (!Number.isFinite(this.maxConsoleChars) || this.maxConsoleChars <= 0) {
-      return false;
-    }
-    if (nextTextSize <= this.consoleHtmlStart) {
-      return false;
-    }
-    return nextTextSize - this.consoleHtmlStart > this.maxConsoleChars;
-  }
-
   private shouldResetForMarkup(nextBufferLength: number, nextTextSize: number): boolean {
     if (!Number.isFinite(this.maxHtmlBufferChars) || this.maxHtmlBufferChars <= 0) {
       return false;
     }
-    if (nextBufferLength <= this.maxHtmlBufferChars) {
+    if (nextBufferLength - this.snapshotLength <= this.maxHtmlBufferChars) {
       return false;
     }
     const desiredStart = Math.max(0, nextTextSize - this.maxConsoleChars);

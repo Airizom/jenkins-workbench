@@ -120,14 +120,12 @@ describe("NodeCapacityViewModelBuilder", () => {
     assert.equal(expressionPool.queuedCount, 1);
     assert.notEqual(expressionPool.statusLabel, "No idle executors");
 
-    const matchingNode = viewModel.pools
-      .find((pool) => pool.kind === "any")
-      ?.nodes.find((node) => node.name === "linux-x86");
-    assert.equal(matchingNode?.matchingQueueItems.length, 1);
-    const otherNode = viewModel.pools
-      .find((pool) => pool.kind === "any")
-      ?.nodes.find((node) => node.name === "linux-arm");
-    assert.equal(otherNode?.matchingQueueItems.length, 0);
+    assert.deepEqual(
+      expressionPool.queueItems.map((item) => item.id),
+      [7]
+    );
+    // Each agent also belongs to other pools. Never multiply queued job data by agent count.
+    assert.equal(JSON.stringify(viewModel).split("queued-expression-job").length - 1, 1);
   });
 
   it.each(["linux", "(linux)", "((linux))"])(
@@ -154,16 +152,9 @@ describe("NodeCapacityViewModelBuilder", () => {
       assert.equal(pool.queuedCount, 1);
       assert.equal(pool.statusLabel, "Queue pressure");
 
-      const anyPool = model.pools.find((pool) => pool.kind === "any");
       assert.deepEqual(
-        anyPool?.nodes
-          .find((node) => node.name === "agent")
-          ?.matchingQueueItems.map((item) => item.id),
+        pool.queueItems.map((item) => item.id),
         [7]
-      );
-      assert.deepEqual(
-        anyPool?.nodes.find((node) => node.name === "windows-agent")?.matchingQueueItems,
-        []
       );
     }
   );
@@ -182,7 +173,7 @@ describe("NodeCapacityViewModelBuilder", () => {
       assert.ok(linuxPool);
       assert.equal(linuxPool.idleExecutors, 1);
       assert.equal(linuxPool.queuedCount, 0);
-      assert.deepEqual(linuxPool.nodes[0]?.matchingQueueItems, []);
+      assert.deepEqual(linuxPool.queueItems, []);
 
       const queuedPool = model.pools.find((pool) => pool.label === assignedLabelName);
       assert.ok(queuedPool);
@@ -233,12 +224,13 @@ describe("NodeCapacityViewModelBuilder", () => {
         assert.equal(parse.mock.calls.length, 5);
         const anyPool = model.pools.find((pool) => pool.kind === "any");
         assert.ok(anyPool);
-        for (const [index, node] of anyPool.nodes.entries()) {
-          assert.deepEqual(
-            node.matchingQueueItems.map((item) => item.id),
-            index % 2 === 0 ? [1, 3, 5] : [1]
-          );
-        }
+        assert.equal(anyPool.nodes.length, nodeCount);
+        assert.deepEqual(
+          model.pools
+            .find((pool) => pool.label === "linux && x86")
+            ?.queueItems.map((item) => item.id),
+          [3, 5]
+        );
         assert.equal(model.pools.find((pool) => pool.label === "linux")?.nodes.length, nodeCount);
         assert.equal(
           model.pools.find((pool) => pool.label === "linux && x86")?.nodes.length,

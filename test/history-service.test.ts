@@ -165,6 +165,24 @@ describe("bounded history service", () => {
       vi.useRealTimers();
     }
   });
+  it("reuses bounded history without serving a partial report for a baseline", async () => {
+    const cases = Array.from({ length: 1100 }, (_, i) => ({
+      name: String(i),
+      className: "A",
+      status: "PASSED"
+    }));
+    const getTestReport = vi.fn(async () => ({ suites: [{ cases }] }));
+    const service = new HistoryService(
+      dataService({ getTestReport, getBuildsForJob: async () => [build(1)] })
+    );
+    const input = request({ count: 50 });
+    const first = await service.load(input);
+    expect(first.builds[0].report.cases).toHaveLength(1000);
+    expect((await service.load(input)).builds[0].report.truncated).toBe(true);
+    expect(getTestReport).toHaveBeenCalledTimes(1);
+    expect((await service.report(input, build(1))).cases).toHaveLength(1100);
+    expect(getTestReport).toHaveBeenCalledTimes(2);
+  });
   it("evicts oldest reports after the 200-report bound", async () => {
     const getTestReport = vi.fn().mockResolvedValue({ suites: [] });
     const service = new HistoryService(dataService({ getTestReport }));

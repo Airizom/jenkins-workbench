@@ -403,6 +403,35 @@ describe("JenkinsSharedLibraryIndex", () => {
     index.dispose();
   });
 
+  it("bounds simultaneous groovy and documentation reads across roots", async () => {
+    setWorkspaceFolders("/ws/a", "/ws/b", "/ws/c");
+    for (const root of ["a", "b", "c"])
+      for (let i = 0; i < 30; i++) {
+        addFile(`/ws/${root}/vars/v${i}.groovy`, "def call() {}");
+        addFile(`/ws/${root}/vars/v${i}.txt`, "docs");
+      }
+    const original = workspace.fs.readFile;
+    let active = 0,
+      peak = 0;
+    const spy = vi.spyOn(workspace.fs, "readFile").mockImplementation(async (uri) => {
+      peak = Math.max(peak, ++active);
+      try {
+        return await original(uri);
+      } finally {
+        active--;
+      }
+    });
+    const index = createIndex();
+    try {
+      assert.equal((await index.getLibraries()).length, 3);
+      assert.equal(calls.readFile, 180);
+      assert.ok(peak <= 16);
+    } finally {
+      index.dispose();
+      spy.mockRestore();
+    }
+  });
+
   it("reloads after watcher events and invalidate()", async () => {
     setWorkspaceFolders("/ws/acme");
     addFile("/ws/acme/vars/deploy.groovy", "def call() {}");
@@ -413,6 +442,7 @@ describe("JenkinsSharedLibraryIndex", () => {
     fire(watchers[0], "create", "/ws/acme/vars/notify.groovy");
     assert.deepEqual((await index.getLibraries())[0].varNames, ["deploy", "notify"]);
 
+    assert.equal(calls.readFile, 2);
     files.delete("/ws/acme/vars/deploy.groovy");
     fire(watchers[0], "delete", "/ws/acme/vars/deploy.groovy");
     assert.deepEqual((await index.getLibraries())[0].varNames, ["notify"]);
@@ -427,8 +457,28 @@ describe("JenkinsSharedLibraryIndex", () => {
     addFile("/ws/acme/vars/third.groovy", "def call() {}");
     index.invalidate();
     assert.deepEqual((await index.getLibraries())[0].varNames, ["notify", "third"]);
+    assert.equal(calls.readFile, 5);
     assert.equal(calls.readDirectory, 5);
     assert.equal(calls.watchers, 3);
+    index.dispose();
+  });
+
+  it("stops obsolete definition reads when a newer load replaces an in-flight scan", async () => {
+    setWorkspaceFolders("/ws/acme");
+    addFile("/ws/acme/vars/deploy.groovy", "def call() {}");
+    const index = createIndex();
+    let release!: () => void;
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const stale = index.getLibraries();
+    await Promise.resolve();
+    index.invalidate();
+    gate = undefined;
+    const fresh = await index.getLibraries();
+    release();
+    assert.equal(await stale, fresh);
+    assert.equal(calls.readFile, 1);
     index.dispose();
   });
 

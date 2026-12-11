@@ -1452,6 +1452,10 @@ describe("BuildDetailsPanelRuntime", () => {
         )
         .mockResolvedValueOnce(partial)
         .mockResolvedValue(terminal);
+      // Hidden running builds probe status first. An uncertain observation also
+      // needs a full read before it can replace the displayed details.
+      if (phase === "hidden" && initial === "running")
+        getBuildDetails.mockResolvedValueOnce(partial);
       const report = { totalCount: 5, passCount: 5 };
       const getTestReport = vi.fn(async () => report);
       let release: ((value: typeof report) => void) | undefined;
@@ -1543,6 +1547,10 @@ describe("BuildDetailsPanelRuntime", () => {
         await controller.load(backend as never, environment, url);
         if (initial !== "completed") {
           await next();
+          if (phase === "hidden" && initial === "running") {
+            assert.deepEqual(getBuildDetails.mock.calls[1]?.[2], { statusOnly: true });
+            assert.equal(getBuildDetails.mock.calls[2]?.[2], undefined);
+          }
           assert.equal(changed.mock.lastCall?.[0]?.building, undefined);
           assert.equal(
             controller.getCurrentDetails()?.building,

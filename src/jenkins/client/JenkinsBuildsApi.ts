@@ -176,8 +176,12 @@ export class JenkinsBuildsApi {
     return this.consoleClient.getConsoleText(buildUrl, maxChars);
   }
 
-  async getConsoleTextHead(buildUrl: string, maxBytes: number): Promise<JenkinsConsoleText> {
-    return this.consoleClient.getConsoleTextHead(buildUrl, maxBytes);
+  async getConsoleTextHead(
+    buildUrl: string,
+    maxBytes: number,
+    signal?: AbortSignal
+  ): Promise<JenkinsConsoleText> {
+    return this.consoleClient.getConsoleTextHead(buildUrl, maxBytes, signal);
   }
 
   async getConsoleTextTail(buildUrl: string, maxChars: number): Promise<JenkinsConsoleTextTail> {
@@ -187,9 +191,10 @@ export class JenkinsBuildsApi {
   async getConsoleTextProgressive(
     buildUrl: string,
     start: number,
-    maxBytes?: number
+    maxBytes?: number,
+    signal?: AbortSignal
   ): Promise<JenkinsProgressiveConsoleText> {
-    return this.consoleClient.getConsoleTextProgressive(buildUrl, start, maxBytes);
+    return this.consoleClient.getConsoleTextProgressive(buildUrl, start, maxBytes, signal);
   }
 
   async getConsoleHtmlProgressive(

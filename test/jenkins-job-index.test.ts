@@ -6,6 +6,7 @@ import type { JenkinsClientProvider } from "../src/jenkins/JenkinsClientProvider
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import { CancellationError } from "../src/jenkins/errors";
 import { JenkinsDataCache } from "../src/jenkins/data/JenkinsDataCache";
+import { WatchedJobChanges } from "../src/jenkins/data/WatchedJobChanges";
 import { JenkinsJobIndex } from "../src/jenkins/data/JenkinsJobIndex";
 import { JenkinsDataService } from "../src/jenkins/JenkinsDataService";
 
@@ -24,6 +25,43 @@ const job = (name: string, url: string, kind: JenkinsJobKind): TestJob => ({
 });
 
 describe("JenkinsJobIndex", () => {
+  it("patches indexed colors and invalidates affected folders and views without another traversal", async () => {
+    const a = "https://jenkins.example.com/job/a/";
+    const b = "https://jenkins.example.com/job/b/";
+    const jobUrl = new URL("job/leaf/", a).href;
+    const getRootJobs = vi.fn(async () => [job("leaf", jobUrl, "job")]);
+    const getFolderJobs = vi.fn(async (_url: string) => []);
+    const client = { getRootJobs, getFolderJobs, classifyJob: () => "job" };
+    const data = new JenkinsDataService(
+      {
+        getClient: async () => client,
+        getAuthSignature: async () => "auth:signature"
+      } as unknown as JenkinsClientProvider,
+      {
+        cacheTtlMs: 60000,
+        buildParameterRequestPreparer: {
+          prepareBuildParameters: async () => ({ hasParameters: false })
+        }
+      }
+    );
+    await data.getAllJobsForEnvironment(environment);
+    await data.getJobsForFolder(environment, a);
+    await data.getJobsForFolder(environment, b);
+    const changes = new WatchedJobChanges(environment, [{ jobUrl, name: "leaf", color: "red" }]);
+    assert.ok(changes.matches(`folder-in-view:https://jenkins.example.com/view/one/::${a}`));
+    assert.ok(changes.matches(`build-status:${jobUrl}lastBuild/`));
+    assert.ok(!changes.matches(`builds-summary-20:${b}`));
+    await data.invalidateWatchedJobs(environment, changes);
+    assert.equal((await data.getAllJobsForEnvironment(environment))[0].color, "red");
+    assert.equal(getRootJobs.mock.calls.length, 1);
+    await data.getJobsForFolder(environment, a);
+    await data.getJobsForFolder(environment, b);
+    assert.deepEqual(getFolderJobs.mock.calls, [[a], [b], [a]]);
+    await data.invalidateWatchedJobs(environment, new WatchedJobChanges(environment, [{ jobUrl }]));
+    await data.getAllJobsForEnvironment(environment);
+    assert.equal(getRootJobs.mock.calls.length, 2);
+  });
+
   it.each([true, false])(
     "does not cache an invalidated traversal with empty=%s results",
     async (empty) => {

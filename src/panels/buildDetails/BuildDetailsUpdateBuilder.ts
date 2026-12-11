@@ -7,6 +7,7 @@ import type { BuildDetailsOutgoingMessage } from "./shared/BuildDetailsPanelMess
 
 export interface BuildDetailsUpdateOptions {
   coverageEnabled?: boolean;
+  reuseTestItems?: boolean;
   canOpenSource?: (className?: string) => boolean;
 }
 
@@ -46,6 +47,10 @@ export function buildUpdateMessageFromState(
 ): BuildDetailsOutgoingMessage {
   return {
     type: "updateDetails",
-    ...assembleBuildDetailsSections(buildSectionsInputFromPanelState(state, options))
+    ...(options?.reuseTestItems ? { reuseTestItems: true as const } : {}),
+    ...assembleBuildDetailsSections(
+      buildSectionsInputFromPanelState(state, options),
+      options?.reuseTestItems
+    )
   };
 }

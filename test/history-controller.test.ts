@@ -4,7 +4,12 @@ import {
   HistoryController,
   type HistoryDependencies
 } from "../src/panels/jobHistory/HistoryController";
-import type { HistoryViewModel } from "../src/panels/jobHistory/shared/HistoryContracts";
+import { historyReducer } from "../src/panels/jobHistory/webview/historyModel";
+import {
+  emptyHistory,
+  type HistoryViewModel,
+  type HistorySelectionUpdate
+} from "../src/panels/jobHistory/shared/HistoryContracts";
 
 const environment = {
   environmentId: "e",
@@ -25,12 +30,14 @@ function harness() {
   const visibility = new vscode.EventEmitter<void>();
   const environmentChange = new vscode.EventEmitter<void>();
   const posted: HistoryViewModel[] = [];
+  const updates: (HistoryViewModel | HistorySelectionUpdate)[] = [];
   const panel = {
     visible: true,
     webview: {
       onDidReceiveMessage: messages.event,
-      postMessage: (model: HistoryViewModel) => {
-        posted.push(structuredClone(model));
+      postMessage: (model: HistoryViewModel | HistorySelectionUpdate) => {
+        updates.push(model);
+        posted.push(historyReducer(posted.at(-1) ?? emptyHistory(), structuredClone(model)));
         return Promise.resolve(true);
       }
     },
@@ -62,6 +69,7 @@ function harness() {
     openBuild,
     compare,
     posted,
+    updates,
     latest: () => posted[posted.length - 1]
   };
 }
@@ -83,6 +91,8 @@ describe("history panel coordination", () => {
     await vi.waitFor(() => expect(h.latest().evidence.t4999?.kind).toBe("continuing"));
     expect(h.latest().builds[0].report).not.toHaveProperty("cases");
     expect(h.latest().tests).toHaveLength(5000);
+    expect(h.updates.filter((update) => "tests" in update && update.tests.length)).toHaveLength(1);
+    expect(h.updates.at(-1)).not.toHaveProperty("tests");
     h.controller.dispose();
   });
   it("resumes explicit analysis of a non-failing build after hiding", async () => {

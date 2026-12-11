@@ -59,7 +59,7 @@ export class BuildDetailsPanelRuntime {
     );
     this.completionPoller = new BuildDetailsCompletionPoller({
       getRefreshIntervalMs: () => getBuildDetailsRefreshIntervalMs(),
-      fetchBuildDetails: (token) => this.fetchBuildDetails(token),
+      fetchBuildDetails: (token) => this.fetchBuildDetails(token, true),
       isTokenCurrent: (token) => this.options.isTokenCurrent(token),
       shouldPoll: () => this.options.state.needsStatusPolling,
       onDetailsUpdate: (details) => this.applyDetailsUpdate(details, false)
@@ -422,13 +422,37 @@ export class BuildDetailsPanelRuntime {
     this.completionPoller.stop();
   }
 
-  private async fetchBuildDetails(token: number): Promise<JenkinsBuildDetails | undefined> {
+  private async fetchBuildDetails(
+    token: number,
+    hidden = false
+  ): Promise<JenkinsBuildDetails | undefined> {
     const statusBackend = this.options.getBackend()?.status;
     const { environment, currentBuildUrl, currentDetails } = this.options.state;
     if (!statusBackend || !environment || !currentBuildUrl) {
       return undefined;
     }
     try {
+      if (hidden && currentDetails?.building === true) {
+        const status = await statusBackend.getBuildDetails(environment, currentBuildUrl, {
+          statusOnly: true
+        });
+        if (
+          !this.options.isTokenCurrent(token) ||
+          this.options.view.isVisible() ||
+          currentDetails !== this.options.state.currentDetails
+        )
+          return undefined;
+        // Never replace the full model with a status projection. Hydrate transitions
+        // and uncertain identities through the ordered details path below.
+        if (
+          status.building === true &&
+          status.number === currentDetails.number &&
+          status.queueId === currentDetails.queueId &&
+          status.url === currentDetails.url &&
+          status.result === currentDetails.result
+        )
+          return undefined;
+      }
       const details = await this.readBuildDetails(token, () =>
         statusBackend.getBuildDetails(
           environment,
@@ -459,15 +483,16 @@ export class BuildDetailsPanelRuntime {
     return change;
   }
 
-  postStateUpdate(): void {
+  postStateUpdate(forceFull = false): void {
     this.options.view.postStateUpdate(this.options.state, {
       coverageEnabled: getBuildDetailsCoverageEnabled(),
-      canOpenSource: (className) =>
+      forceFull,
+      canOpenSource:
+        this.options.state.currentTestReport &&
         this.options.canOpenTestSource?.(
           this.options.state.environment,
-          this.options.state.currentBuildUrl,
-          className
-        ) ?? false
+          this.options.state.currentBuildUrl
+        )
     });
   }
 }

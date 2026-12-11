@@ -47,9 +47,6 @@ function node(
     executorSummary: "0/2 busy",
     executorsLoaded: false,
     executors: [],
-    matchingQueueItems: [],
-    anyQueueItems: [],
-    selfLabelQueueItems: [],
     ...overrides
   };
 }

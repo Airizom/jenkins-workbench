@@ -43,6 +43,7 @@ import { JenkinsStatusRefreshService } from "../../services/JenkinsStatusRefresh
 import { MultibranchScanLogViewer } from "../../services/multibranchScan/MultibranchScanLogViewer";
 import { completeMultibranchScan } from "../../services/multibranchScan/MultibranchScanNotifications";
 import { MultibranchScanService } from "../../services/multibranchScan/MultibranchScanService";
+import type { JenkinsWorkbenchTreeDataProvider } from "../../tree/TreeDataProvider";
 import { JenkinsfileHoverProvider } from "../../validation/editor/JenkinsfileHoverProvider";
 import { JenkinsfileQuickFixProvider } from "../../validation/editor/JenkinsfileQuickFixProvider";
 import { JenkinsfileValidationCodeLensProvider } from "../../validation/editor/JenkinsfileValidationCodeLensProvider";
@@ -355,10 +356,18 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         container.get("watchStore"),
         container.get("statusNotifier"),
         {
-          fullEnvironmentRefresh: (environmentId) => {
-            container
-              .get("refreshHost")
-              .fullEnvironmentRefresh({ trigger: "system", environmentId });
+          refreshWatchedJobs: async (environment, changes) => {
+            if (
+              container
+                .get("environmentStore")
+                .isCurrentController(environment.scope, environment.environmentId, environment.url)
+            ) {
+              const tree: JenkinsWorkbenchTreeDataProvider = container.get("treeDataProvider");
+              await tree.refreshWatchedJobs(environment, changes);
+            }
+          },
+          fullEnvironmentRefresh: () => {
+            container.get("refreshHost").fullEnvironmentRefresh({ trigger: "system" });
           }
         },
         options.watchErrorThreshold

@@ -26,12 +26,7 @@ import {
   normalizeLabelKey
 } from "./NodeLabelClassification";
 import { evaluateLabelExpression, parseCompoundLabelExpression } from "./NodeLabelExpression";
-import {
-  buildNodeQueuedWorkViewModel,
-  buildQueueWorkItems,
-  prepareQueueLabelExpressions,
-  type QueueLabelExpressions
-} from "./QueueWorkViewModel";
+import { buildQueueWorkItems, prepareQueueLabelExpressions } from "./QueueWorkViewModel";
 
 const ANY_POOL_ID = "pool:any";
 const ANY_POOL_LABEL = "Any node";
@@ -54,7 +49,7 @@ export function buildNodeCapacityViewModel(
   const hiddenLabelKeys = buildHiddenLabelKeySet(classifiedNodes);
   const poolLabels = collectPoolLabels(classifiedNodes, queueViewModels, hiddenLabelKeys);
   const nodeViewModels = classifiedNodes.map(({ node, labels }) =>
-    buildNodeViewModel(node, labels, queueViewModels, queueLabelExpressions)
+    buildNodeViewModel(node, labels)
   );
   const nodeViewModelsByLabel = buildNodeViewModelsByLabel(nodeViewModels);
   const queueItemsByLabel = groupQueueItemsByLabel(queueViewModels, hiddenLabelKeys);
@@ -108,9 +103,7 @@ export function buildNodeCapacityExecutorViewModels(
 
 function buildNodeViewModel(
   node: JenkinsNodeInfo,
-  labels: NodeLabelClassification,
-  queueItems: QueueWorkItemViewModel[],
-  queueLabelExpressions: QueueLabelExpressions
+  labels: NodeLabelClassification
 ): NodeCapacityNodeViewModel {
   const totalExecutors = toNonNegativeInteger(node.numExecutors);
   const busyExecutors = resolveBusyExecutors(node, totalExecutors);
@@ -142,8 +135,7 @@ function buildNodeViewModel(
           { suffix: " busy" }
         ) ?? "Online"),
     executorsLoaded: false,
-    executors: [],
-    ...buildNodeQueuedWorkViewModel(queueItems, labels, queueLabelExpressions)
+    executors: []
   };
 }
 

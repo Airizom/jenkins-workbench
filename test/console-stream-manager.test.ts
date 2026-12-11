@@ -105,6 +105,22 @@ function createManager(dataService: ConsoleStreamDataService): ConsoleStreamMana
 }
 
 describe("ConsoleStreamManager", () => {
+  it("defers repeated whole-log reads after a truncated non-progressive snapshot", async () => {
+    const data = new FakeConsoleDataService();
+    data.getConsoleTextTail = async () => ({
+      text: "tail",
+      truncated: true,
+      bytesRead: 4,
+      nextStart: 500,
+      progressiveSupported: false
+    });
+    data.failNextHtmlProgressive = true;
+    const manager = createManager(data);
+    await manager.loadInitialConsole();
+    assert.deepEqual(await manager.fetchNext(), { mode: "text" });
+    assert.equal(data.textSnapshotCalls, 0);
+  });
+
   it("returns an immediate text snapshot when active HTML streaming fails", async () => {
     const dataService = new FakeConsoleDataService();
     const manager = createManager(dataService);

@@ -80,6 +80,8 @@ describe("BuildDetailsPollingCallbacks", () => {
     callbacks.onWorkflowRun(undefined);
     callbacks.onWorkflowError(new Error("boom"));
     callbacks.onPendingInputs([]);
+    assert.equal(postStateUpdate.mock.calls.length, 3);
+    callbacks.onPendingInputs([{ id: "input", message: "Approve?", parameters: [] }]);
     currentToken = 4;
     callbacks.onDetails(details);
 

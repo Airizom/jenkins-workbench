@@ -110,12 +110,16 @@ export function buildBuildManagementViewModel(
   };
 }
 
-export function assembleBuildDetailsSections(input: BuildDetailsSectionsInput) {
+export function assembleBuildDetailsSections(
+  input: BuildDetailsSectionsInput,
+  reuseTestItems = false
+) {
   const details = input.details;
   const testState = buildTestStateViewModel(details, input.testReport, {
     testReportFetched: input.testReportFetched,
     logsIncluded: input.testReportLogsIncluded,
     loading: input.testResultsLoading,
+    reuseTestItems,
     canOpenSource: input.canOpenTestSource
   });
 

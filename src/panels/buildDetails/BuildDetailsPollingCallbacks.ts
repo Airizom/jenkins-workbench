@@ -123,6 +123,7 @@ export function createBuildDetailsPollingCallbacks(
       if (!hooks.isTokenCurrent(token)) {
         return;
       }
+      if (!pendingInputs.length && !state.currentPendingInputs.length) return;
       state.setPendingInputs(pendingInputs);
       hooks.postStateUpdate();
     },

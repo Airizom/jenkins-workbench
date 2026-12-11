@@ -246,7 +246,10 @@ export class BuildLogTailer implements vscode.Disposable {
     return session;
   }
 
-  private schedulePoll(session: TailSession, delayMs = this.pollIntervalMs): void {
+  private schedulePoll(
+    session: TailSession,
+    delayMs = Math.max(this.pollIntervalMs, session.stream.snapshotDelayMs())
+  ): void {
     if (session.stopped) {
       return;
     }

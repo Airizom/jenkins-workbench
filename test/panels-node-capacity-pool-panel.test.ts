@@ -35,10 +35,7 @@ function drainingNode(): NodeCapacityNodeViewModel {
         workUrl: "https://jenkins.example/job/api/job/main/7/"
       },
       { id: "#1", statusLabel: "Idle", isIdle: true }
-    ],
-    matchingQueueItems: [],
-    anyQueueItems: [],
-    selfLabelQueueItems: []
+    ]
   };
 }
 

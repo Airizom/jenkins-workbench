@@ -89,6 +89,26 @@ async function fixture(
 }
 
 describe("Jenkins job picker", () => {
+  it("publishes the first batch immediately and flushes a burst once at completion", async () => {
+    const f = await fixture(async function* () {
+      for (let i = 0; i < 40; i++) yield [entry(String(i))];
+    });
+    const sizes: number[] = [];
+    let items: JenkinsJobSelection[] = [];
+    Object.defineProperty(f.picker, "items", {
+      get: () => items,
+      set: (next: JenkinsJobSelection[]) => {
+        items = next;
+        sizes.push(next.length);
+      }
+    });
+    const selection = f.pickJenkinsJob(f.data, f.store);
+    await vi.waitFor(() => expect(f.picker.items).toHaveLength(40));
+    expect(sizes).toEqual([1, 40]);
+    f.picker.hide();
+    await selection;
+  });
+
   it("filters pipeline targets, displays their full path, and resolves an accepted selection", async () => {
     const f = await fixture(async function* () {
       yield [entry("freestyle", "job"), entry("folder", "folder"), entry("pipeline")];

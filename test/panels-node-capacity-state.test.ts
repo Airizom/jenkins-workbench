@@ -36,9 +36,6 @@ function buildNode(
     executorSummary: "1/2 busy",
     executorsLoaded: false,
     executors: [],
-    matchingQueueItems: [],
-    anyQueueItems: [],
-    selfLabelQueueItems: [],
     ...overrides
   };
 }

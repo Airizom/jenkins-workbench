@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { type WatchedJobChange, WatchedJobChanges } from "../jenkins/data/WatchedJobChanges";
 import type {
   BuildListFetchOptions,
   JenkinsDataService,
@@ -221,8 +222,12 @@ export class JenkinsWorkbenchTreeDataProvider
     return this.childrenLoader.isSignInRequired(environment);
   }
 
-  refreshQueueOnly(environment: JenkinsEnvironmentRef): void {
-    if (this.isSignInRequired(environment)) {
+  refreshQueueOnly(environment: JenkinsEnvironmentRef, periodic = false): void {
+    // Let a slow read publish rows and badges. Explicit refreshes still supersede it.
+    if (
+      this.isSignInRequired(environment) ||
+      (periodic && this.childrenLoader.isQueueLoading(environment))
+    ) {
       return;
     }
     this.childrenLoader.clearQueueCache(environment);
@@ -305,6 +310,23 @@ export class JenkinsWorkbenchTreeDataProvider
   updateActivityOptions(options: TreeActivityOptions): void {
     this.childrenLoader.updateActivityOptions(options);
     this.childrenLoader.clearViewCache();
+  }
+
+  async refreshWatchedJobs(
+    environment: JenkinsEnvironmentRef,
+    updates: readonly WatchedJobChange[]
+  ): Promise<void> {
+    const changes = new WatchedJobChanges(environment, updates);
+    try {
+      await this.dataService.invalidateWatchedJobs(environment, changes);
+    } catch {
+      // The account may have changed while polling. Never retain its old rows.
+      this.onEnvironmentChanged(environment.environmentId);
+      return;
+    }
+    this.childrenLoader.invalidateWatchedJobs(environment, changes);
+    this.refreshCoordinator.scheduleRefresh(undefined, REFRESH_DEBOUNCE_MS);
+    this.emitSummary();
   }
 
   onEnvironmentChanged(environmentId?: string, refreshToken?: number): void {

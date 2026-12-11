@@ -1,6 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { runWithConcurrency } from "../../shared/concurrency";
 import type {
   JenkinsfileSharedLibrarySource,
   JenkinsfileSharedLibrarySummary,
@@ -54,6 +55,8 @@ export class JenkinsSharedLibraryIndex
   implements JenkinsfileSharedLibrarySource, vscode.Disposable
 {
   private snapshot: IndexSnapshot | undefined;
+  private reusable?: IndexSnapshot;
+  private readonly changedVars = new Set<string>();
   private pending: PendingLoad | undefined;
   private generation = 0;
   private workspaceWatchers: vscode.Disposable[] | undefined;
@@ -121,6 +124,23 @@ export class JenkinsSharedLibraryIndex
 
   /** Drops cached libraries; the next query reloads them. */
   invalidate(): void {
+    this.reusable = undefined;
+    this.changedVars.clear();
+    this.markStale();
+  }
+
+  private invalidateVar(uri: vscode.Uri): void {
+    const match = /^(.*)\/vars\/([A-Za-z_$][\w$]*)\.(?:groovy|txt)$/.exec(uri.path);
+    if (!match || (!this.snapshot && !this.reusable)) {
+      this.invalidate();
+      return;
+    }
+    this.reusable ??= this.snapshot;
+    this.changedVars.add(`${toRootKey(uri.with({ path: match[1] }))}/${match[2]}`);
+    this.markStale();
+  }
+
+  private markStale(): void {
     this.generation += 1;
     this.snapshot = undefined;
     this.pending = undefined;
@@ -172,9 +192,20 @@ export class JenkinsSharedLibraryIndex
       ];
     }
     const generation = this.generation;
-    const promise = this.readSnapshot().then((snapshot) => {
+    let retired = false;
+    const superseded = () => {
+      if (generation !== this.generation && (this.pending || this.snapshot)) retired = true;
+      return this.disposed || retired;
+    };
+    const promise = this.readSnapshot(superseded).then((snapshot) => {
+      if (superseded() && !this.disposed) {
+        // A newer load can serve these callers. Retire queued reads from the old one.
+        return this.load();
+      }
       // An invalidation during the read leaves this result uncached; callers still get it.
       if (generation === this.generation && !this.disposed) {
+        this.reusable = undefined;
+        this.changedVars.clear();
         this.snapshot = snapshot;
         this.syncRootWatchers(snapshot);
       }
@@ -258,7 +289,8 @@ export class JenkinsSharedLibraryIndex
       !events.change,
       !events.delete
     );
-    const invalidate = () => this.invalidate();
+    const invalidate = (uri: vscode.Uri) =>
+      events === ALL_EVENTS ? this.invalidateVar(uri) : this.invalidate();
     const subscriptions: vscode.Disposable[] = [];
     if (events.create) {
       subscriptions.push(watcher.onDidCreate(invalidate));
@@ -288,7 +320,7 @@ export class JenkinsSharedLibraryIndex
     };
   }
 
-  private async readSnapshot(): Promise<IndexSnapshot> {
+  private async readSnapshot(superseded: () => boolean): Promise<IndexSnapshot> {
     const roots = this.resolveCandidateRoots();
     const folderKeys = (vscode.workspace.workspaceFolders ?? []).map((folder) =>
       toRootKey(folder.uri)
@@ -297,7 +329,19 @@ export class JenkinsSharedLibraryIndex
       const key = toRootKey(root.rootUri);
       return root.configured && !folderKeys.some((folderKey) => isSameOrInside(key, folderKey));
     });
-    const loaded = await Promise.all(roots.map((root) => readLibrary(root)));
+    // Two libraries, four definitions each, at most two files per definition.
+    const previous = this.reusable;
+    const changed = new Set(this.changedVars);
+    const loaded = await runWithConcurrency(roots, 2, async (root) => {
+      if (superseded()) return undefined;
+      const key = toRootKey(root.rootUri);
+      const library = previous?.byRootKey.get(key);
+      return readLibrary(root, superseded, (name) =>
+        library?.name === root.name && !changed.has(`${key}/${name}`)
+          ? library.vars.get(name)
+          : undefined
+      );
+    });
     const libraries = selectWinningLibraries(loaded);
     const byName = new Map(libraries.map((library) => [library.name, library]));
     const byRootKey = new Map(libraries.map((library) => [toRootKey(library.rootUri), library]));
@@ -410,7 +454,9 @@ function toGlobLiteral(value: string): string {
 }
 
 async function readLibrary(
-  root: JenkinsSharedLibraryRoot
+  root: JenkinsSharedLibraryRoot,
+  superseded: () => boolean,
+  reuse: (name: string) => JenkinsfileStepDefinition | undefined
 ): Promise<JenkinsSharedLibrary | undefined> {
   const varsUri = vscode.Uri.joinPath(root.rootUri, "vars");
   let entries: [string, vscode.FileType][];
@@ -435,8 +481,10 @@ async function readLibrary(
     .filter((name) => VAR_NAME.test(name))
     .sort();
 
-  const definitions = await Promise.all(
-    varNames.map((name) => readVar(root.name, varsUri, name, files.has(`${name}.txt`)))
+  const definitions = await runWithConcurrency(varNames, 4, async (name) =>
+    superseded()
+      ? undefined
+      : (reuse(name) ?? readVar(root.name, varsUri, name, files.has(`${name}.txt`)))
   );
   const vars = new Map<string, JenkinsfileStepDefinition>();
   for (const definition of definitions) {

@@ -87,7 +87,11 @@ interface ProviderHarness {
   createRefreshWaiter(): TreeRefreshWaiter;
   refresh(refreshToken?: number): boolean;
   refreshViewOnly(): void;
-  refreshQueueOnly(environment: EnvironmentRef): void;
+  refreshQueueOnly(environment: EnvironmentRef, periodic?: boolean): void;
+  refreshWatchedJobs(
+    environment: EnvironmentRef,
+    changes: { jobUrl: string; name?: string; color?: string }[]
+  ): Promise<void>;
   refreshActivity(environment: EnvironmentRef): void;
   invalidateBuildArtifacts(request: {
     environment: EnvironmentRef;
@@ -244,6 +248,7 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
     ]
   };
   const dataService = {
+    invalidateWatchedJobs: async () => {},
     clearCache: () => undefined,
     clearCacheForEnvironment: () => {
       fixture.cacheClearsForEnvironment += 1;
@@ -556,6 +561,21 @@ describe("JenkinsWorkbenchTreeDataProvider queue and activity refresh", () => {
       fixture.provider.dispose();
       vi.useRealTimers();
     }
+  });
+
+  it("lets a slow queue read publish across multiple periodic ticks", async () => {
+    const fixture = createProviderFixture();
+    fixture.queueResponses.push([{ id: 7, name: "slow", position: 1 }]);
+    const { queueFolder } = await expandToFolders(fixture);
+    await fixture.provider.getChildren(queueFolder);
+    fixture.events.length = 0;
+    for (let i = 0; i < 5; i++) fixture.provider.refreshQueueOnly(fixture.environmentRef, true);
+    assert.equal(fixture.events.length, 0);
+    await delay(30);
+    assert.equal(fixture.queueLoads, 1);
+    assert.equal(fixture.summaryEvents.at(-1)?.queue, 1);
+    assert.ok(fixture.events.includes(queueFolder));
+    fixture.provider.dispose();
   });
 
   it("re-triggers a queue load after a refresh clears an in-flight load", async () => {
@@ -978,6 +998,33 @@ describe("JenkinsWorkbenchTreeDataProvider presentation", () => {
       duration: 1000
     }));
   }
+
+  it("updates a watched job and running badge while preserving unrelated builds, queue and node rows", async () => {
+    const fixture = createProviderFixture();
+    const jobs = ["a", "b"].map((name) => ({
+      name,
+      url: new URL(`job/${name}/`, fixture.environmentRef.url).href,
+      kind: "job",
+      color: "blue"
+    }));
+    fixture.jobCollections.set("", jobs);
+    const { jobsFolder, nodesFolder, queueFolder } = await expandToFolders(fixture);
+    const rows = await loadChildren(fixture, jobsFolder);
+    await Promise.all([...rows, nodesFolder, queueFolder].map((row) => loadChildren(fixture, row)));
+    assert.equal(fixture.buildRequests.length, 2);
+    jobs[0].color = "blue_anime";
+    await fixture.provider.refreshWatchedJobs(fixture.environmentRef, [
+      { jobUrl: jobs[0].url, name: "a", color: jobs[0].color }
+    ]);
+    const next = await loadChildren(fixture, jobsFolder);
+    await Promise.all([...next, nodesFolder, queueFolder].map((row) => loadChildren(fixture, row)));
+    assert.equal(fixture.buildRequests.length, 3);
+    assert.equal(fixture.queueLoads, 1);
+    assert.equal(fixture.nodeLoads, 1);
+    assert.equal(fixture.cacheClearsForEnvironment, 0);
+    assert.equal(fixture.summaryEvents.at(-1)?.running, 1);
+    fixture.provider.dispose();
+  });
 
   it("lists builds before the workspace and offers to load more builds", async () => {
     const fixture = createProviderFixture();

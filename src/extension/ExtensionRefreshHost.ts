@@ -68,7 +68,7 @@ export function createExtensionRefreshHost(
         queuePoller.clearEnvironment(environment);
         return;
       }
-      treeDataProvider.refreshQueueOnly(environment);
+      treeDataProvider.refreshQueueOnly(environment, true);
     },
     invalidateBuildArtifacts: (request) => {
       treeDataProvider.invalidateBuildArtifacts(request);

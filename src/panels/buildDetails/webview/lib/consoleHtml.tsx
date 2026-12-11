@@ -1,4 +1,5 @@
 import * as React from "react";
+import { textTailStart } from "../../../../shared/stringValues";
 import type { BuildDiagnosticConsoleReference } from "../../shared/BuildDetailsContracts";
 import { normalizeConsoleSourceReferences } from "../hooks/consoleSearch/buildConsoleSegments";
 import type { ConsoleMatch } from "../hooks/useConsoleSearch";
@@ -49,7 +50,7 @@ export function trimConsoleHtmlModelToTail(
   if (maxChars <= 0 || model.text.length <= maxChars) {
     return model;
   }
-  const target = model.text.length - maxChars;
+  const target = textTailStart(model.text, maxChars);
   return {
     nodes: trimConsoleHtmlNodesFromStart(model.nodes, target),
     text: model.text.slice(target)

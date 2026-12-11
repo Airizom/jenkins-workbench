@@ -115,8 +115,11 @@ export class ConsoleStreamManager {
 
   async fetchNext(): Promise<ConsoleFetchResult> {
     let usingHtml = this.htmlConsoleStream.isSupported();
+    if (!usingHtml && this.textConsoleStream.snapshotDelayMs() > 0) return { mode: "text" };
     if (!usingHtml && this.htmlConsoleStream.shouldProbe()) {
-      usingHtml = await this.tryProbeHtmlStream();
+      const probe = await this.tryProbeHtmlStream();
+      if (typeof probe === "object") return { mode: "text", value: probe };
+      usingHtml = probe;
     }
     if (usingHtml) {
       try {
@@ -155,7 +158,7 @@ export class ConsoleStreamManager {
     this.textConsoleStream.applyResult(result.value);
   }
 
-  private async tryProbeHtmlStream(): Promise<boolean> {
+  private async tryProbeHtmlStream(): Promise<boolean | JenkinsConsoleTextTail> {
     try {
       const consoleTextResult = await this.dataService.getConsoleTextTail(
         this.environment,
@@ -164,7 +167,7 @@ export class ConsoleStreamManager {
       );
       const htmlResult = await this.htmlConsoleStream.tryInitialize(consoleTextResult);
       if (!htmlResult) {
-        return false;
+        return consoleTextResult;
       }
       this.callbacks.onConsoleHtmlSet({
         html: htmlResult.html,

@@ -20,6 +20,7 @@ import {
 } from "./JobSearchBackoff";
 import { isCancellationRequested } from "./JobSearchCancellation";
 import { normalizeJobSearchOptions } from "./JobSearchConfig";
+import type { WatchedJobChanges } from "./WatchedJobChanges";
 
 interface JobIndexCacheEntry {
   entries: JobSearchEntry[];
@@ -57,6 +58,24 @@ export class JenkinsJobIndex {
     private readonly clientProvider: JenkinsClientProvider,
     private readonly getCacheTtlMs: () => number | undefined = () => JOB_INDEX_TTL_MS
   ) {}
+
+  updateWatchedJobs(key: string, changes: WatchedJobChanges): void {
+    this.cache.updateCached<JobIndexCacheEntry>(key, (index) => {
+      let entries: JobSearchEntry[] | undefined;
+      for (const [i, entry] of index.entries.entries()) {
+        const change = changes.get(entry.url);
+        if (!change) continue;
+        if (change.name !== entry.name) {
+          // A deletion or rename also affects membership, paths and ordering.
+          return undefined;
+        }
+        if (change.color === entry.color) continue;
+        entries ??= index.entries.slice();
+        entries[i] = { ...entry, color: change.color };
+      }
+      return entries ? { ...index, entries } : index;
+    });
+  }
 
   async getAllJobsForEnvironment(
     environment: JenkinsEnvironmentRef,

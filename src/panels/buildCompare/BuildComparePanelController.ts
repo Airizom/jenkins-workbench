@@ -33,6 +33,7 @@ export class BuildComparePanelController {
   private readonly view: BuildComparePanelView;
   private readonly loadTokenTracker = new LoadTokenTracker();
   private consoleLoadToken?: number;
+  private consoleRead?: AbortController;
   private loadedConsoleSection?: BuildCompareConsoleSectionViewModel;
   private hasRenderedComparison = false;
 
@@ -43,6 +44,7 @@ export class BuildComparePanelController {
   /** Invalidates in-flight loads so they stop posting to a disposed webview. */
   dispose(): void {
     this.loadTokenTracker.next();
+    this.consoleRead?.abort();
     this.consoleLoadToken = undefined;
     this.loadedConsoleSection = undefined;
     this.hasRenderedComparison = false;
@@ -77,6 +79,7 @@ export class BuildComparePanelController {
     options?: BuildComparePanelLoadOptions
   ): Promise<BuildComparePanelLoadResult> {
     const token = this.loadTokenTracker.next();
+    this.consoleRead?.abort();
     this.consoleLoadToken = undefined;
     this.loadedConsoleSection = undefined;
     this.hasRenderedComparison = false;
@@ -170,6 +173,7 @@ export class BuildComparePanelController {
     }
 
     // Keep the displayed comparison's console load until its replacement succeeds.
+    this.consoleRead?.abort();
     this.consoleLoadToken = token;
     this.loadedConsoleSection = undefined;
     this.view.setTitle(
@@ -199,12 +203,19 @@ export class BuildComparePanelController {
     baselineBuildUrl: string,
     targetBuildUrl: string
   ): Promise<void> {
+    if (this.consoleLoadToken !== token) return;
+    const read = new AbortController();
+    this.consoleRead = read;
     const console = await loadBuildCompareConsoleViewModel(backend, {
       compareOptions,
       environment,
       baselineBuildUrl,
-      targetBuildUrl
+      targetBuildUrl,
+      signal: read.signal
     });
+    // If one reader failed early, cancel its sibling as well.
+    if (console.status === "error") read.abort();
+    if (this.consoleRead === read) this.consoleRead = undefined;
     if (this.consoleLoadToken !== token) {
       return;
     }

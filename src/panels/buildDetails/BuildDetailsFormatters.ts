@@ -1,5 +1,6 @@
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import { formatBuildHeaderLabels } from "../../shared/build/BuildHeaderLabels";
+import { textTailStart } from "../../shared/stringValues";
 
 export function formatBuildDetailsHeaderLabels(details?: JenkinsBuildDetails): {
   resultLabel: string;
@@ -28,8 +29,9 @@ export function truncateConsoleText(
   if (text.length <= maxChars) {
     return { text, truncated: false };
   }
+  const start = textTailStart(text, maxChars);
   return {
-    text: text.slice(text.length - maxChars),
+    text: text.slice(start),
     truncated: true
   };
 }

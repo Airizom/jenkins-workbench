@@ -73,6 +73,37 @@ async function nextTurn(): Promise<void> {
 }
 
 describe("BuildDetailsPollingController concurrent fetches", () => {
+  it("backs off terminal workflow failures without polling details or the console", async () => {
+    vi.useFakeTimers();
+    const state = new BuildDetailsPanelState();
+    const fetchDetails = vi.fn(async () => details);
+    const workflow = vi.fn(async () => {
+      throw new Error("503");
+    });
+    const consoleRead = vi.spyOn(ConsoleStreamManager.prototype, "fetchNext");
+    const controller = createController(fetchDetails, workflow, undefined, undefined, state);
+    try {
+      await controller.loadInitial();
+      state.updateDetails(details);
+      controller.start();
+      await vi.advanceTimersByTimeAsync(14999);
+      assert.equal(workflow.mock.calls.length, 1);
+      await vi.advanceTimersByTimeAsync(300000);
+      assert.equal(workflow.mock.calls.length, 4);
+      assert.equal(fetchDetails.mock.calls.length, 1);
+      assert.equal(consoleRead.mock.calls.length, 0);
+      assert.equal(vi.getTimerCount(), 0);
+      await controller.fetchWorkflowRunWithCallbacks(() => true);
+      controller.stop();
+      await vi.advanceTimersByTimeAsync(60000);
+      assert.equal(workflow.mock.calls.length, 5);
+    } finally {
+      controller.dispose();
+      consoleRead.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for the identified initial Run and reports a workflow rejection", async () => {
     const pending = deferredDetails();
     const failure = new Error("workflow failed");

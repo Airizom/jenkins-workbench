@@ -422,7 +422,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     const recreated = this.readyDocuments.size > 0;
     this.readyDocuments.add(documentId);
     const generation = this.readyDocuments.size;
-    this.runtime.postStateUpdate();
+    this.runtime.postStateUpdate(true);
     this.view.postErrors(this.state.currentErrors);
     // React starts each new document from the HTML's original model. Re-seed a
     // recreated document and its progressive cursors together, even on the same load.

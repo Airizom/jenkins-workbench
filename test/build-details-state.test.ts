@@ -116,7 +116,13 @@ describe("buildInitialState", () => {
     globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1 } as unknown as typeof Node;
     let state: ReturnType<typeof buildInitialState>;
     try {
-      state = buildInitialState({ consoleHtml: "hello" } as BuildDetailsViewModel);
+      state = buildInitialState({
+        consoleHtml: "hello",
+        consoleMaxChars: 6
+      } as BuildDetailsViewModel);
+      const appended = buildDetailsReducer(state, { type: "appendConsoleHtml", html: "hello" });
+      assert.equal(appended.consoleHtmlModel?.text, "ohello");
+      assert.equal(appended.consoleTruncated, true);
     } finally {
       globalThis.DOMParser = originalDOMParser;
       globalThis.Node = originalNode;

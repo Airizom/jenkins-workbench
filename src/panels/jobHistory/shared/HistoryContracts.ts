@@ -27,6 +27,13 @@ export function isHistoryWindowSize(value: unknown): value is HistoryWindowSize 
   return (HISTORY_WINDOW_SIZES as readonly unknown[]).includes(value);
 }
 
+export type HistorySelectionUpdate = Pick<
+  HistoryViewModel,
+  "jobUrl" | "revision" | "selectedBuild" | "evidence" | "baseline" | "baselineOutcomes"
+> & {
+  type: "historySelection";
+};
+
 export interface HistoryViewModel {
   type: "historyUpdate";
   revision: number;

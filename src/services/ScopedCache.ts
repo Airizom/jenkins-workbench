@@ -51,6 +51,10 @@ export class ScopedCache {
     this.cache.clearByPrefix(`${this.buildEnvironmentKey(environment)}:${kind}:`);
   }
 
+  clearMatching(matches: (key: string) => boolean): void {
+    this.cache.clearMatching(matches);
+  }
+
   clearByPrefix(prefix: string): void {
     this.cache.clearByPrefix(prefix);
   }

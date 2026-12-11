@@ -94,6 +94,6 @@ describe("createExtensionRefreshHost", () => {
     host.refreshQueueOnly(signedIn as never);
 
     assert.deepEqual(clearEnvironment.mock.calls, [[signedOut]]);
-    assert.deepEqual(refreshQueueOnly.mock.calls, [[signedIn]]);
+    assert.deepEqual(refreshQueueOnly.mock.calls, [[signedIn, true]]);
   });
 });

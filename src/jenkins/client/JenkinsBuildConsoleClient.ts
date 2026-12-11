@@ -17,6 +17,15 @@ import {
 const UTF8_BOUNDARY_SLACK_BYTES = 3;
 const MAX_UTF8_BYTES_PER_CHARACTER = 4;
 
+function findTailStart(text: string, maxChars: number): number {
+  let index = text.length;
+  for (let remaining = maxChars; remaining > 0 && index > 0; remaining--) {
+    const code = text.charCodeAt(--index);
+    if (index > 0 && code >= 0xdc00 && code <= 0xdfff) index--;
+  }
+  return index;
+}
+
 export class JenkinsBuildConsoleClient {
   constructor(private readonly context: JenkinsClientContext) {}
 
@@ -29,13 +38,17 @@ export class JenkinsBuildConsoleClient {
     };
   }
 
-  async getConsoleTextHead(buildUrl: string, maxBytes: number): Promise<JenkinsConsoleText> {
+  async getConsoleTextHead(
+    buildUrl: string,
+    maxBytes: number,
+    signal?: AbortSignal
+  ): Promise<JenkinsConsoleText> {
     if (maxBytes <= 0) {
       return { text: "", truncated: false, bytesRead: 0 };
     }
 
     const url = buildActionUrl(buildUrl, "consoleText");
-    const response = await this.context.requestStream(url);
+    const response = await this.context.requestStream(url, signal ? { signal } : undefined);
     const prefix = await readTextPrefixFromStream(response, maxBytes);
     return {
       text: prefix.text,
@@ -58,26 +71,16 @@ export class JenkinsBuildConsoleClient {
       };
     }
 
+    if (!Number.isFinite(maxChars)) throw new RangeError("Invalid console tail size");
+    const limit = Math.max(1, Math.floor(maxChars));
     const headUrl = this.buildProgressiveTextUrl(buildUrl, 0);
     try {
       const headers = await this.context.requestHeaders(headUrl);
       const textSize = parseHeaderInteger(headers["x-text-size"]);
       if (Number.isFinite(textSize) && textSize >= 0) {
-        const start = Math.max(0, textSize - this.getTailFetchBytes(maxChars));
+        const start = Math.max(0, textSize - this.getTailFetchBytes(limit));
         const tailUrl = this.buildProgressiveTextUrl(buildUrl, start);
-        const response = await this.context.requestTextWithHeaders(tailUrl);
-        const responseSize = parseHeaderInteger(response.headers["x-text-size"]);
-        const nextStart = Number.isFinite(responseSize)
-          ? responseSize
-          : start + Buffer.byteLength(response.text, "utf8");
-        const tailText = this.trimTailText(response.text, maxChars);
-        return {
-          text: tailText,
-          truncated: start > 0 || response.text !== tailText,
-          nextStart,
-          progressiveSupported: true,
-          bytesRead: Buffer.byteLength(tailText, "utf8")
-        };
+        return await this.readTail(tailUrl, limit, start);
       }
     } catch (error) {
       if (!this.isUnsupportedProgressiveHeadError(error)) {
@@ -87,26 +90,67 @@ export class JenkinsBuildConsoleClient {
     }
 
     const url = buildActionUrl(buildUrl, "consoleText");
-    const text = await this.context.requestText(url);
-    const tailText = this.trimTailText(text, maxChars);
+    return this.readTail(url, limit);
+  }
+
+  private async readTail(
+    url: string,
+    maxChars: number,
+    start?: number
+  ): Promise<JenkinsConsoleTextTail> {
+    const response = await this.context.requestStream(url);
+    // Even progressive endpoints can ignore start. Retain only the suffix, including
+    // enough slack to discard a partial UTF-8 character at the left boundary.
+    const capacity = this.getTailFetchBytes(maxChars);
+    let total = 0;
+    // Grow only as needed for small logs, then overwrite the oldest bytes in place.
+    let ring = Buffer.alloc(0);
+    try {
+      for await (const chunk of response.stream) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const needed = Math.min(capacity, total + bytes.length);
+        if (needed > ring.length) {
+          const next = Buffer.allocUnsafe(Math.min(capacity, Math.max(needed, 2 * ring.length)));
+          ring.copy(next);
+          ring = next;
+        }
+        total += bytes.length;
+        const tail = bytes.subarray(-capacity);
+        const offset = (total - tail.length) % capacity;
+        const copied = tail.copy(ring, offset);
+        if (copied < tail.length) tail.copy(ring, 0, copied);
+      }
+    } catch (error) {
+      response.abort();
+      throw error;
+    }
+    const end = total % capacity;
+    const suffix =
+      total <= capacity
+        ? ring.toString("utf8", 0, total)
+        : Buffer.concat([ring.subarray(end), ring.subarray(0, end)]).toString("utf8");
+    const index = findTailStart(suffix, maxChars);
+    const text = suffix.slice(index);
+    const serverSize = parseHeaderInteger(response.headers["x-text-size"]);
     return {
-      text: tailText,
-      truncated: text !== tailText,
-      nextStart: Buffer.byteLength(text, "utf8"),
-      progressiveSupported: false,
-      bytesRead: Buffer.byteLength(tailText, "utf8")
+      text,
+      truncated: Boolean(start) || total > capacity || index > 0,
+      nextStart: start !== undefined && serverSize >= 0 ? serverSize : (start ?? 0) + total,
+      progressiveSupported: start !== undefined,
+      bytesRead: Buffer.byteLength(text)
     };
   }
 
   async getConsoleTextProgressive(
     buildUrl: string,
     start: number,
-    maxBytes?: number
+    maxBytes?: number,
+    signal?: AbortSignal
   ): Promise<JenkinsProgressiveConsoleText> {
     const safeStart = Math.max(0, Math.floor(start));
     const url = this.buildProgressiveTextUrl(buildUrl, safeStart);
     if (maxBytes !== undefined && maxBytes > 0) {
-      const response = await this.context.requestStream(url);
+      const response = await this.context.requestStream(url, signal ? { signal } : undefined);
       // A smaller budget can end inside the first UTF-8 character and leave
       // the resume offset unchanged on every subsequent read.
       const prefix = await readTextPrefixFromStream(
@@ -171,13 +215,6 @@ export class JenkinsBuildConsoleClient {
 
   private getTailFetchBytes(maxChars: number): number {
     return maxChars * MAX_UTF8_BYTES_PER_CHARACTER + UTF8_BOUNDARY_SLACK_BYTES;
-  }
-
-  private trimTailText(text: string, maxChars: number): string {
-    const characters = Array.from(text);
-    return characters.length > maxChars
-      ? characters.slice(characters.length - maxChars).join("")
-      : text;
   }
 
   private isUnsupportedProgressiveHeadError(error: unknown): boolean {

@@ -12,6 +12,15 @@ import type { BuildDetailsOutgoingMessage } from "./shared/BuildDetailsPanelMess
 export type BuildDetailsPanelRenderOptions = EnvironmentPanelRenderOptions;
 
 export class BuildDetailsPanelView extends EnvironmentPanelView<BuildDetailsViewModel> {
+  private sentRows?: {
+    report: BuildDetailsPanelState["currentTestReport"];
+    run: BuildDetailsPanelState["runTarget"];
+    buildNumber?: number;
+    queueId?: number;
+    logs: boolean;
+    source?: (className?: string) => boolean;
+  };
+
   constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri) {
     super(panel, extensionUri, "buildDetails", "build", "Build Details", renderBuildDetailsHtml);
   }
@@ -21,6 +30,7 @@ export class BuildDetailsPanelView extends EnvironmentPanelView<BuildDetailsView
     assets: NonNullable<ReturnType<BuildDetailsPanelView["resolveAssets"]>>,
     options: BuildDetailsPanelRenderOptions
   ): void {
+    this.sentRows = undefined;
     this.renderModel(model, assets, options);
   }
 
@@ -34,9 +44,43 @@ export class BuildDetailsPanelView extends EnvironmentPanelView<BuildDetailsView
 
   postStateUpdate(
     state: BuildDetailsPanelState,
-    options?: { canOpenSource?: (className?: string) => boolean; coverageEnabled?: boolean }
+    options?: {
+      canOpenSource?: (className?: string) => boolean;
+      coverageEnabled?: boolean;
+      forceFull?: boolean;
+    }
   ): void {
-    this.postMessage(buildUpdateMessageFromState(state, options));
+    const rows = {
+      report: state.currentTestReport,
+      run: state.runTarget,
+      buildNumber: state.currentDetails?.number,
+      queueId: state.currentDetails?.queueId,
+      logs: state.testReportLogsIncluded,
+      source: options?.canOpenSource
+    };
+    const previous = this.sentRows;
+    const reuseTestItems = Boolean(
+      !options?.forceFull &&
+        this.isVisible() &&
+        rows.report &&
+        previous &&
+        rows.report === previous.report &&
+        rows.run === previous.run &&
+        rows.buildNumber === previous.buildNumber &&
+        rows.queueId === previous.queueId &&
+        rows.logs === previous.logs &&
+        rows.source === previous.source
+    );
+    const message = buildUpdateMessageFromState(state, { ...options, reuseTestItems });
+    // Associate all partial messages with the full snapshot they rely on.
+    if (!reuseTestItems) this.sentRows = this.isVisible() && rows.report ? rows : undefined;
+    const snapshot = this.sentRows;
+    const invalidate = () => {
+      if (this.sentRows === snapshot) this.sentRows = undefined;
+    };
+    void Promise.resolve(this.panel.webview.postMessage(message)).then((delivered) => {
+      if (!delivered) invalidate();
+    }, invalidate);
   }
 
   postErrors(errors: string[]): void {

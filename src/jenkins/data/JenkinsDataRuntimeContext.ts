@@ -60,6 +60,13 @@ export class JenkinsDataRuntimeContext {
     return this.clientProvider.createEnvironmentDiagnosticsClient(environment);
   }
 
+  async cachePrefix(environment: JenkinsEnvironmentRef): Promise<string> {
+    return this.cache.environmentPrefix(
+      environment,
+      await this.clientProvider.getAuthSignature(environment)
+    );
+  }
+
   async buildCacheKey(
     environment: JenkinsEnvironmentRef,
     kind: string,

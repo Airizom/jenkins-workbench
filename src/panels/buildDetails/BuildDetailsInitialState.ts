@@ -50,8 +50,8 @@ export function buildInitialBuildDetailsViewModel(
     coverageLoading: state.coverageLoading,
     coverageError: state.currentCoverageError,
     coverageEnabled: getBuildDetailsCoverageEnabled(),
-    canOpenTestSource: (className) =>
-      canOpenTestSource?.(state.environment, state.currentBuildUrl, className) ?? false
+    canOpenTestSource:
+      state.currentTestReport && canOpenTestSource?.(state.environment, state.currentBuildUrl)
   });
 }
 

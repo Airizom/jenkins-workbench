@@ -44,7 +44,8 @@ class ConsoleComparisonReader {
     private readonly buildUrl: string,
     private readonly maxBytes: number,
     public buffer: string,
-    public moreData: boolean
+    public moreData: boolean,
+    private readonly signal?: AbortSignal
   ) {
     this.buffer = this.notes.append(buffer);
     if (!moreData) {
@@ -56,14 +57,16 @@ class ConsoleComparisonReader {
     backend: BuildCompareBackend,
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    maxBytes: number
+    maxBytes: number,
+    signal?: AbortSignal
   ): Promise<ConsoleComparisonReader> {
     try {
       const initial = await backend.console.getConsoleTextProgressive(
         environment,
         buildUrl,
         0,
-        maxBytes
+        maxBytes,
+        signal
       );
       const reader = new ConsoleComparisonReader(
         backend,
@@ -71,24 +74,32 @@ class ConsoleComparisonReader {
         buildUrl,
         maxBytes,
         initial.text,
-        Boolean(initial.moreData)
+        Boolean(initial.moreData),
+        signal
       );
       reader.loadedBytes = initial.bytesRead;
       reader.nextStart = initial.textSize;
       return reader;
     } catch (error) {
+      signal?.throwIfAborted();
       console.debug(
         `Build Compare progressive console fetch failed for ${buildUrl}; falling back to consoleText.`,
         error
       );
-      const full = await backend.console.getConsoleTextHead(environment, buildUrl, maxBytes);
+      const full = await backend.console.getConsoleTextHead(
+        environment,
+        buildUrl,
+        maxBytes,
+        signal
+      );
       const reader = new ConsoleComparisonReader(
         backend,
         environment,
         buildUrl,
         maxBytes,
         full.text,
-        false
+        false,
+        signal
       );
       reader.loadedBytes = full.bytesRead;
       reader.truncatedByLimit = Boolean(full.truncated);
@@ -134,11 +145,13 @@ class ConsoleComparisonReader {
     if (!this.moreData) {
       return 0;
     }
+    this.signal?.throwIfAborted();
     const next = await this.backend.console.getConsoleTextProgressive(
       this.environment,
       this.buildUrl,
       this.nextStart,
-      maxBytes
+      maxBytes,
+      this.signal
     );
     this.nextStart = next.textSize;
     this.buffer += this.notes.append(next.text);
@@ -157,21 +170,21 @@ export async function buildConsoleComparisonSection(
   options: BuildCompareConsoleOptions,
   environment: JenkinsEnvironmentRef,
   baselineBuildUrl: string,
-  targetBuildUrl: string
+  targetBuildUrl: string,
+  signal?: AbortSignal
 ): Promise<BuildCompareConsoleSectionViewModel> {
   try {
-    const baselineReader = await ConsoleComparisonReader.create(
-      backend,
-      environment,
-      baselineBuildUrl,
-      options.maxBytes
-    );
-    const targetReader = await ConsoleComparisonReader.create(
-      backend,
-      environment,
-      targetBuildUrl,
-      options.maxBytes
-    );
+    const [baselineReader, targetReader] = await Promise.all([
+      ConsoleComparisonReader.create(
+        backend,
+        environment,
+        baselineBuildUrl,
+        options.maxBytes,
+        signal
+      ),
+      ConsoleComparisonReader.create(backend, environment, targetBuildUrl, options.maxBytes, signal)
+    ]);
+    signal?.throwIfAborted();
     return await compareConsoleReaders(baselineReader, targetReader, options);
   } catch (error) {
     return {
@@ -304,8 +317,10 @@ async function finalizeConsoleDivergence(
   divergenceLine: number,
   options: BuildCompareConsoleOptions
 ): Promise<ConsoleComparisonResult> {
-  await baselineReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES);
-  await targetReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES);
+  await Promise.all([
+    baselineReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES),
+    targetReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES)
+  ]);
   const baselineSnippet = takeFirstLines(
     leadingContext + baselineReader.buffer,
     LEADING_CONTEXT_LINES + TRAILING_CONTEXT_LINES
