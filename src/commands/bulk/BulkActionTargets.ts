@@ -1,4 +1,7 @@
-import { canonicalizeJobUrlForEnvironment, resolveBuildMutationTarget } from "../../jenkins/urls";
+import { resolveBuildMutationTarget, resolveExactJobUrlForEnvironment } from "../../jenkins/urls";
+import type { FollowedQueueItem } from "../../services/buildFollow/BuildFollowTypes";
+import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
+import { resolveTreeItemLabel } from "../../tree/TreeItemLabels";
 import {
   BuildTreeItem,
   JobTreeItem,
@@ -6,7 +9,11 @@ import {
   StalePinnedJobTreeItem,
   type WorkbenchTreeElement
 } from "../../tree/TreeItems";
-import { type BuildActionTarget, treeBuildActionTarget } from "../build/BuildCommandTargets";
+import {
+  type BuildActionTarget,
+  type JenkinsJobTarget,
+  treeBuildActionTarget
+} from "../build/BuildCommandTargets";
 
 export type BulkAction =
   | "stop"
@@ -18,12 +25,28 @@ export type BulkAction =
   | "pin"
   | "unpin";
 
+export type QueueSelection = FollowedQueueItem & { inQueueSince?: number };
+type JobSelection = JenkinsJobTarget & { jobKind?: "job" | "pipeline"; aliases?: string[] };
+export type BulkSelection =
+  | { picked: "build"; item: BuildActionTarget }
+  | { picked: "queue"; item: QueueSelection }
+  | { picked: "job"; item: JobSelection };
+export type BulkItem = WorkbenchTreeElement | BulkSelection;
+
 export type BulkActionTarget =
   | { kind: "build"; item: BuildActionTarget; url: string }
-  | { kind: "queue"; item: QueueItemTreeItem }
-  | { kind: "job"; item: JobTreeItem | StalePinnedJobTreeItem; url: string; aliases: string[] };
+  | { kind: "queue"; item: QueueSelection }
+  | { kind: "job"; item: JobSelection; url: string; aliases: string[] };
 
-export function isBulkActionEligible(action: BulkAction, item: WorkbenchTreeElement): boolean {
+export function isBulkActionEligible(action: BulkAction, item: BulkItem): boolean {
+  if ("picked" in item) {
+    if (item.picked === "build")
+      return (
+        (action === "stop" || action === "terminate" || action === "kill") && !!item.item.isBuilding
+      );
+    if (item.picked === "queue") return action === "cancel";
+    return action === "watch" || action === "unwatch" || action === "pin" || action === "unpin";
+  }
   switch (action) {
     case "stop":
     case "terminate":
@@ -38,22 +61,16 @@ export function isBulkActionEligible(action: BulkAction, item: WorkbenchTreeElem
   }
 }
 
-export function resolveBulkActionTargets(
-  action: BulkAction,
-  items: readonly WorkbenchTreeElement[]
-) {
-  const targets: BulkActionTarget[] = [];
-  const incompatible: WorkbenchTreeElement[] = [];
-  const duplicates: WorkbenchTreeElement[] = [];
-  const seen = new Map<string, BulkActionTarget>();
+export function resolveBulkActionTargets(action: BulkAction, items: readonly BulkItem[]) {
+  const incompatible: BulkReportItem[] = [];
+  const duplicates: BulkReportItem[] = [];
+  // A conflicting identity stays excluded even if a third alias is selected.
+  const seen = new Map<string, BulkActionTarget | null>();
   for (const item of items) {
-    if (!isBulkActionEligible(action, item)) {
-      incompatible.push(item);
-      continue;
-    }
-    const resolved = resolveTarget(item);
+    const report = "picked" in item ? item.item : item;
+    const resolved = isBulkActionEligible(action, item) ? resolveTarget(item) : undefined;
     if (!resolved) {
-      incompatible.push(item);
+      incompatible.push(report);
       continue;
     }
     const { target, identity } = resolved;
@@ -64,17 +81,31 @@ export function resolveBulkActionTargets(
       identity
     ]);
     const existing = seen.get(key);
-    if (existing) {
-      duplicates.push(item);
-      if (existing.kind === "job" && target.kind === "job") {
-        existing.aliases = [...new Set([...existing.aliases, ...target.aliases])];
+    if (existing !== undefined) {
+      duplicates.push(report);
+      if (existing && !mergeDuplicate(existing, target)) {
+        incompatible.push(existing.item);
+        seen.set(key, null);
       }
       continue;
     }
     seen.set(key, target);
-    targets.push(target);
   }
+  const targets = [...seen.values()].filter((target) => target !== null);
   return { targets, incompatible, duplicates };
+}
+
+/** Merge stronger queue evidence or job aliases. Conflicting runs cannot be combined. */
+function mergeDuplicate(existing: BulkActionTarget, target: BulkActionTarget): boolean {
+  if (existing.kind === "build" && target.kind === "build" && isBuildQueueId(target.item.queueId)) {
+    const queueId = target.item.queueId;
+    if (isBuildQueueId(existing.item.queueId)) return existing.item.queueId === queueId;
+    existing.item = { ...existing.item, queueId };
+  }
+  if (existing.kind === "job" && target.kind === "job") {
+    existing.aliases = [...new Set([...existing.aliases, ...target.aliases])];
+  }
+  return true;
 }
 
 export function resolveStopTarget(item: BuildActionTarget) {
@@ -89,23 +120,56 @@ export function resolveStopTarget(item: BuildActionTarget) {
   return { target: { kind: "build" as const, item, url: run.url }, identity: run.identity };
 }
 
+export type BulkReportItem = WorkbenchTreeElement | BulkActionTarget["item"];
+
 function resolveTarget(
-  item: WorkbenchTreeElement
+  source: BulkItem
 ): { target: BulkActionTarget; identity: string } | undefined {
-  let target: BulkActionTarget;
-  let identity: string;
+  const picked = "picked" in source ? source : toSelection(source);
+  if (!picked) return;
+  if (picked.picked === "build") {
+    return resolveStopTarget(picked.item);
+  }
+  if (picked.picked === "queue")
+    return {
+      target: { kind: "queue", item: picked.item },
+      identity: String(picked.item.queueId)
+    };
+  const item = picked.item;
+  const url =
+    resolveExactJobUrlForEnvironment(item.environment.url, item.jobUrl, "comparison") ??
+    item.jobUrl;
+  return {
+    target: {
+      kind: "job",
+      item,
+      url,
+      aliases: [...new Set([item.jobUrl, url, ...(item.aliases ?? [])])]
+    },
+    identity: url
+  };
+}
+
+function toSelection(item: WorkbenchTreeElement): BulkSelection | undefined {
   if (item instanceof BuildTreeItem) {
     const build = treeBuildActionTarget(item);
-    return build && resolveStopTarget(build);
-  } else if (item instanceof QueueItemTreeItem) {
-    target = { kind: "queue", item };
-    identity = String(item.queueId);
-  } else if (item instanceof JobTreeItem || item instanceof StalePinnedJobTreeItem) {
-    const url = canonicalizeJobUrlForEnvironment(item.environment.url, item.jobUrl) ?? item.jobUrl;
-    target = { kind: "job", item, url, aliases: [...new Set([item.jobUrl, url])] };
-    identity = url;
-  } else {
-    return undefined;
+    return build && { picked: "build", item: build };
   }
-  return { target, identity };
+  const label = resolveTreeItemLabel(item) ?? "item";
+  if (item instanceof QueueItemTreeItem) {
+    const { environment, queueId, taskUrl } = item;
+    return { picked: "queue", item: { environment, queueId, label, taskUrl } };
+  }
+  if (item instanceof JobTreeItem || item instanceof StalePinnedJobTreeItem) {
+    return {
+      picked: "job",
+      item: {
+        environment: item.environment,
+        jobUrl: item.jobUrl,
+        label,
+        jobKind: "presentation" in item ? item.presentation : item.jobKind
+      }
+    };
+  }
+  return undefined;
 }

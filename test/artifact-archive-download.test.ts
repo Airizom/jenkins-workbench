@@ -71,6 +71,13 @@ function response(
   };
 }
 
+it("keeps the hash and bounds the directory name for deeply nested builds", () => {
+  const url = "https://example.org/job/demo/4/";
+  const segment = buildArtifactJobSegment(url, `${"folder / ".repeat(60)}project`);
+  assert.equal(Buffer.byteLength(segment), 255);
+  assert.ok(segment.startsWith(`${buildArtifactJobSegment(url)}__`));
+});
+
 describe("ArtifactStorageService archive downloads", () => {
   it("saves an unchanged ZIP beside the individual-artifact folder and forwards limits and cancellation", async () => {
     const { request, target } = await fixture();

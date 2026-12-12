@@ -13,6 +13,8 @@ export type NodeActionTarget = {
   label: string;
   /** Busy executor count when known, so the offline prompt can mention running builds. */
   busyExecutors?: number;
+  /** Recheck the chosen controller after interactive prompts. */
+  assertCurrent?: () => void;
 };
 
 export interface NodeActionRefreshHost extends EnvironmentScopedRefreshHost {}
@@ -96,6 +98,7 @@ export class NodeActionService {
     const reason = input.reason;
 
     try {
+      target.assertCurrent?.();
       const result = await this.dataService.setNodeTemporarilyOffline(
         target.environment,
         target.nodeUrl,
@@ -129,6 +132,7 @@ export class NodeActionService {
     refreshHost?: NodeActionRefreshHost
   ): Promise<boolean> {
     try {
+      target.assertCurrent?.();
       const result = await this.dataService.setNodeTemporarilyOffline(
         target.environment,
         target.nodeUrl,
@@ -159,12 +163,12 @@ export class NodeActionService {
     }
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through node action handlers
   async launchNodeAgent(
     target: NodeActionTarget,
     refreshHost?: NodeActionRefreshHost
   ): Promise<boolean> {
     try {
+      target.assertCurrent?.();
       const result = await this.dataService.launchNodeAgent(target.environment, target.nodeUrl);
       if (result.status === "launched") {
         return this.handleSuccessfulOnlineAction(target, result.details, refreshHost, {

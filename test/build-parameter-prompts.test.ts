@@ -185,6 +185,27 @@ describe("choosePreset quick picks", () => {
     );
   });
 
+  it("uses the original alias for a preset selected through a canonical job", async () => {
+    const options = createOptions([]);
+    const alias = "https://ci.example/view/all/job/demo/";
+    const preset = { ...presets[0], values: { BRANCH: "main" } };
+    const getPreset = vi.fn(async () => preset);
+    options.presetJobUrls = [alias];
+    options.presetStore = {
+      listPresets: async (_scope: string, _env: string, url: string) =>
+        url === alias ? presets : [],
+      getPreset
+    } as never;
+    quickPickActions = ["preset"];
+    assert.deepEqual(await choosePreset(options), { preset, presetJobUrl: alias });
+    assert.deepEqual(getPreset.mock.calls[0], [
+      options.environment.scope,
+      options.environment.environmentId,
+      alias,
+      preset.id
+    ]);
+  });
+
   it("returns the selected preset as the sole preset identity", async () => {
     const preset = { ...presets[0], values: { BRANCH: "main" } };
     const options = createOptions([]);

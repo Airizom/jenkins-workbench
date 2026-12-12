@@ -142,6 +142,27 @@ function resetMessages(): void {
 }
 
 describe("DefaultArtifactActionHandler.handle", () => {
+  it.each(["download", "downloadAll"] as const)(
+    "rechecks the controller after choosing a workspace for %s",
+    async (action) => {
+      resetMessages();
+      workspaceFolders = [createFolder("first"), createFolder("second")];
+      workspaceFolderPickResult = workspaceFolders[1];
+      const { handler, downloadCalls, archiveCalls } = createHandler();
+      await handler.handle({
+        action,
+        environment,
+        buildUrl: "https://jenkins.example/job/a/42/",
+        relativePath: "artifact.txt",
+        assertCurrent: () => {
+          throw new Error("environment changed");
+        }
+      });
+      assert.match(errorMessages[0], /environment changed/);
+      assert.equal(downloadCalls.length + archiveCalls.length, 0);
+    }
+  );
+
   it("delegates preview requests to the previewer", async () => {
     resetMessages();
     const { handler, previewRequests } = createHandler();

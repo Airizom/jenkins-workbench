@@ -6,10 +6,12 @@ import type {
   CurrentBranchWorkflowService
 } from "../../currentBranch/CurrentBranchWorkflowService";
 import { formatEnvironmentDisplayName } from "../../jenkins/EnvironmentLabels";
+import type { PickerFlow } from "../../ui/PickerFlow";
 
 export async function pickRepository(
   workflowService: CurrentBranchWorkflowService,
-  placeHolder: string
+  placeHolder: string,
+  flow?: PickerFlow
 ): Promise<CurrentBranchRepositoryInfo | undefined> {
   const repositories = workflowService.listRepositories();
   if (!repositories) {
@@ -22,23 +24,22 @@ export async function pickRepository(
     return undefined;
   }
 
-  if (repositories.length === 1) {
+  if (!flow && repositories.length === 1) {
     return repositories[0];
   }
 
-  const pick = await vscode.window.showQuickPick(
-    repositories.map((repository) => ({
-      label: repository.repositoryLabel,
-      description: repository.repositoryPath,
-      repository
-    })),
-    {
-      placeHolder,
-      matchOnDescription: true,
-      ignoreFocusOut: true
-    }
-  );
-  return pick?.repository;
+  const choices = repositories.map((repository) => ({
+    label: repository.repositoryLabel,
+    description: repository.repositoryPath,
+    value: repository
+  }));
+  if (flow) return flow.pick("repository", placeHolder, async () => choices);
+  const pick = await vscode.window.showQuickPick(choices, {
+    placeHolder,
+    matchOnDescription: true,
+    ignoreFocusOut: true
+  });
+  return pick?.value;
 }
 
 export async function pickMultibranchTarget(

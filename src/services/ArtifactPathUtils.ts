@@ -7,7 +7,8 @@ export function buildArtifactJobSegment(buildUrl: string, jobNameHint?: string):
   const hash = createHash("sha256").update(buildUrl).digest("hex").slice(0, HASH_LENGTH);
   const hint = jobNameHint ? sanitizePathSegment(jobNameHint, "") : "";
   if (hint) {
-    return `${hash}__${hint}`;
+    // Sanitized hints are ASCII. Nested job paths can exceed one filesystem component.
+    return `${hash}__${hint.slice(0, 255 - HASH_LENGTH - 2)}`;
   }
   return hash;
 }

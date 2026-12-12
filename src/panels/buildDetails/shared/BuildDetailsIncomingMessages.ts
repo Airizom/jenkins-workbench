@@ -58,14 +58,18 @@ export interface ArtifactActionMessage {
   fileName?: string;
 }
 
-export interface ApproveInputMessage {
-  type: "approveInput";
+interface PendingInputRequest {
   inputId: string;
+  loadToken: number;
+  targetToken: number;
+  inputRevision: number;
 }
 
-export interface RejectInputMessage {
+export interface ApproveInputMessage extends PendingInputRequest {
+  type: "approveInput";
+}
+export interface RejectInputMessage extends PendingInputRequest {
   type: "rejectInput";
-  inputId: string;
 }
 
 /** The extension builds the input page URL from the panel's build; the webview only names the input. */
@@ -232,20 +236,20 @@ export function isArtifactActionMessage(message: unknown): message is ArtifactAc
   return typeof relativePath === "string" && relativePath.length > 0;
 }
 
-export function isApproveInputMessage(message: unknown): message is ApproveInputMessage {
-  if (!hasMessageType(message, "approveInput")) {
-    return false;
-  }
-  const { inputId } = message;
-  return typeof inputId === "string" && inputId.length > 0;
+function hasInputTarget(message: Record<string, unknown>) {
+  return (
+    typeof message.inputId === "string" &&
+    message.inputId.length > 0 &&
+    Number.isSafeInteger(message.loadToken) &&
+    Number.isSafeInteger(message.targetToken) &&
+    Number.isSafeInteger(message.inputRevision)
+  );
 }
-
+export function isApproveInputMessage(message: unknown): message is ApproveInputMessage {
+  return hasMessageType(message, "approveInput") && hasInputTarget(message);
+}
 export function isRejectInputMessage(message: unknown): message is RejectInputMessage {
-  if (!hasMessageType(message, "rejectInput")) {
-    return false;
-  }
-  const { inputId } = message;
-  return typeof inputId === "string" && inputId.length > 0;
+  return hasMessageType(message, "rejectInput") && hasInputTarget(message);
 }
 
 export function isOpenPendingInputInJenkinsMessage(

@@ -5,7 +5,7 @@ import type { JenkinsClientContext } from "./JenkinsClientContext";
 import { JenkinsNodeLogClient } from "./JenkinsNodeLogClient";
 
 const NODE_EXECUTABLE_FIELDS =
-  "number,url,fullDisplayName,displayName,result,timestamp,duration,estimatedDuration,building";
+  "_class,queueId,number,url,fullDisplayName,displayName,result,timestamp,duration,estimatedDuration,building";
 const NODE_EXECUTOR_FIELDS = [
   "number",
   "progress",
@@ -17,7 +17,7 @@ const NODE_EXECUTORS_FIELD = `executors[${NODE_EXECUTOR_FIELDS}]`;
 const NODE_LIST_TREE = [
   "computer[displayName,name,url,assignedLabels[name],offline,temporarilyOffline,",
   "offlineCauseReason,offlineCause[description,shortDescription,name,timestamp],",
-  `numExecutors,busyExecutors,${NODE_EXECUTORS_FIELD},jnlpAgent,launchSupported,manualLaunchAllowed]`
+  `numExecutors,busyExecutors,${NODE_EXECUTORS_FIELD},oneOffExecutors[${NODE_EXECUTOR_FIELDS}],jnlpAgent,launchSupported,manualLaunchAllowed]`
 ].join("");
 
 const NODE_DETAILS_BASE_FIELDS = [

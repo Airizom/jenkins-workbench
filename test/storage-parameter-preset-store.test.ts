@@ -28,6 +28,51 @@ function savePresetWithToken(
 }
 
 describe("JenkinsParameterPresetStore secret handling", () => {
+  it("skips stale queued mutations and rolls back prepared secrets after a controller change", async () => {
+    const { store, secrets } = createStore();
+    const stale = () => {
+      throw new Error("controller changed");
+    };
+    const args = ["workspace", "env-1", JOB_URL] as const;
+    const input = { name: "demo", values: {}, secretValues: { TOKEN: "private" } };
+    await assert.rejects(store.savePreset(...args, input, stale), /controller changed/);
+    let prepared = false;
+    await assert.rejects(
+      store.savePreset(...args, input, () => {
+        if (prepared) stale();
+        prepared = true;
+      }),
+      /controller changed/
+    );
+    assert.equal(secrets.values.size, 0);
+    const saved = await store.savePreset(...args, input);
+    await assert.rejects(
+      store.renamePreset(...args, saved.id, "other", stale),
+      /controller changed/
+    );
+    await assert.rejects(store.deletePreset(...args, saved.id, stale), /controller changed/);
+    assert.equal((await store.listPresets(...args))[0].name, "demo");
+  });
+  it("resolves scoped view aliases without reading any secret values", async () => {
+    const { store, secrets } = createStore();
+    const alias = "https://jenkins.example/view/all/job/demo/";
+    await store.savePreset("workspace", "env-1", alias, {
+      name: "view",
+      values: {},
+      secretValues: { TOKEN: "private" }
+    });
+    const environment = {
+      scope: "workspace" as const,
+      environmentId: "env-1",
+      url: "https://jenkins.example/"
+    };
+    secrets.get = async () => {
+      throw new Error("No secrets should be read");
+    };
+    assert.deepEqual(store.jobAliases(environment, JOB_URL), [alias]);
+    assert.deepEqual(store.jobAliases({ ...environment, scope: "global" }, JOB_URL), []);
+    assert.deepEqual(store.jobAliases({ ...environment, environmentId: "other" }, JOB_URL), []);
+  });
   it("reads a complete revision while a concurrent save removes a later secret", async () => {
     const { store, secrets } = createStore();
     const saved = await store.savePreset("workspace", "env-1", JOB_URL, {

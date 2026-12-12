@@ -197,7 +197,9 @@ describe("JenkinsEnvironmentStore with settings declarations", () => {
     await store.addEnvironment("global", { id: "uuid-1", url: "https://ci.example/" });
     await store.addEnvironment("global", { id: "uuid-2", url: "https://other.example/" });
 
+    expect(store.isCurrentController("global", "uuid-1", ci.url)).toBe(true);
     await state.hideStored("global", "uuid-1");
+    expect(store.isCurrentController("global", "uuid-1", ci.url)).toBe(false);
 
     expect((await store.getEnvironments("global")).map((entry) => entry.id)).toEqual(["uuid-2"]);
     expect((await store.getEnvironments("workspace")).map((entry) => entry.id)).toEqual([

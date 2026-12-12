@@ -97,6 +97,7 @@ export async function handlePresetSave(
     }
   }
 
+  options.assertCurrent?.();
   await options.presetStore.savePreset(
     options.environment.scope,
     options.environment.environmentId,
@@ -107,7 +108,8 @@ export async function handlePresetSave(
       values: nonSecretValues,
       secretValues,
       keepSecretNames
-    }
+    },
+    options.assertCurrent
   );
 
   const actionText = targetId ? "Updated" : "Saved";

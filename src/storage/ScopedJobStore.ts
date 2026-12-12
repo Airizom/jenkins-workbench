@@ -66,9 +66,11 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
   protected addOrUpdate(
     scope: EnvironmentScope,
     entry: TEntry,
-    merge: (existing: TEntry, incoming: TEntry) => TEntry
+    merge: (existing: TEntry, incoming: TEntry) => TEntry,
+    assertCurrent?: () => void
   ): Promise<void> {
     return this.mutationQueue(async () => {
+      assertCurrent?.();
       const entries = this.readEntries(scope);
       const index = entries.findIndex((item) => this.isSameJob(item, entry));
 
@@ -122,9 +124,11 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
   protected remove(
     scope: EnvironmentScope,
     environmentId: string,
-    jobUrl: string
+    jobUrl: string,
+    assertCurrent?: () => void
   ): Promise<boolean> {
     return this.mutationQueue(async () => {
+      assertCurrent?.();
       const removed = await this.removeMatchingEntries(scope, (entry) =>
         this.isSameJob(entry, { environmentId, jobUrl })
       );

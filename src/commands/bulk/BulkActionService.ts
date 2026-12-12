@@ -16,7 +16,7 @@ import {
 import { createLazyOutputChannel } from "../../shared/LazyOutputChannel";
 import type { JenkinsPinStore } from "../../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../../storage/JenkinsWatchStore";
-import type { WorkbenchTreeElement } from "../../tree/TreeItems";
+
 import type { BuildActionTarget } from "../build/BuildCommandTargets";
 import { getTreeItemLabel } from "../CommandUtils";
 import {
@@ -27,9 +27,18 @@ import {
 import {
   type BulkAction,
   type BulkActionTarget,
+  type BulkItem,
+  type BulkReportItem,
   resolveBulkActionTargets,
   resolveStopTarget
 } from "./BulkActionTargets";
+
+interface JobChange {
+  target: Extract<BulkActionTarget, { kind: "job" }>;
+  watching: boolean;
+  refresh: Set<string>;
+  assertCurrent: () => void;
+}
 
 interface BulkActionDependencies {
   isCurrentController?: BuildStopEscalationDependencies["isCurrentController"];
@@ -48,6 +57,8 @@ export interface BulkActionRunOptions {
   confirmed?: boolean;
 }
 
+class StaleSelectionError extends Error {}
+
 type Outcome =
   | "succeeded"
   | "unchanged"
@@ -57,7 +68,7 @@ type Outcome =
   | "duplicate"
   | "unsupported";
 interface Result {
-  item: WorkbenchTreeElement | BuildActionTarget;
+  item: BulkReportItem;
   outcome: Outcome;
   error?: unknown;
 }
@@ -167,7 +178,7 @@ export class BulkActionService implements vscode.Disposable {
 
   async run(
     action: BulkAction,
-    items: readonly WorkbenchTreeElement[],
+    items: readonly BulkItem[],
     options: BulkActionRunOptions = {}
   ): Promise<void> {
     const { targets, incompatible, duplicates } = resolveBulkActionTargets(action, [...items]);
@@ -329,14 +340,41 @@ export class BulkActionService implements vscode.Disposable {
       return this.stopBuildTarget(action, target, token, isCurrent);
     }
     if (target.kind === "queue") {
-      await dataService.cancelQueueItem(environment, target.item.queueId);
+      const current = () =>
+        !this.disposed &&
+        !token.isCancellationRequested &&
+        this.dependencies.isCurrentController?.(environment) !== false;
+      if (!current()) return "unattempted";
+      const observed = await dataService.getQueueItem(environment, target.item.queueId);
+      if (!current()) return "unattempted";
+      const { taskUrl, inQueueSince, queueId } = target.item;
+      if (
+        observed.id !== queueId ||
+        observed.cancelled ||
+        observed.executable ||
+        (taskUrl !== undefined && taskUrl !== observed.task?.url) ||
+        (inQueueSince !== undefined && inQueueSince !== observed.inQueueSince)
+      )
+        throw new StaleSelectionError("The selected item changed or is no longer queued.");
+      await dataService.cancelQueueItem(environment, target.item.queueId, current);
       return "succeeded";
     }
+    if (this.dependencies.isCurrentController?.(environment) === false) return "unattempted";
+    // The store serializes changes. A controller may be removed or rebased
+    // between the presence check and this target's turn in that queue.
+    const assertCurrent = () => {
+      if (
+        this.disposed ||
+        token.isCancellationRequested ||
+        this.dependencies.isCurrentController?.(environment) === false
+      )
+        throw new CancellationError();
+    };
     const watching = action === "watch" || action === "unwatch";
-    if (action === "watch" || action === "pin") {
-      return this.addJobTarget(target, watching, refresh, token);
-    }
-    return this.removeJobTarget(target, watching, refresh);
+    const change = { target, watching, refresh, assertCurrent };
+    return action === "watch" || action === "pin"
+      ? this.addJobTarget(change)
+      : this.removeJobTarget(change);
   }
 
   private async stopBuildTarget(
@@ -353,7 +391,6 @@ export class BulkActionService implements vscode.Disposable {
       this.dependencies.isCurrentController?.(environment) !== false &&
       (isCurrent?.(observed) ?? true);
     if (!active()) return "unattempted";
-    let queueId: number | undefined;
     if (action === "terminate" || action === "kill") {
       const result = await dataService.escalateBuildStop(
         environment,
@@ -367,39 +404,41 @@ export class BulkActionService implements vscode.Disposable {
         ? { ...target.item, queueId: result.queueId }
         : target.item;
     }
-    if (isCurrent) {
-      const checked = await this.checkPanelStop(target, active);
-      if (typeof checked === "string") return checked;
-      queueId = checked.queueId;
-    }
+    const checked = await this.checkStop(target, active, !!isCurrent);
+    if (typeof checked === "string") return checked;
+    const { queueId } = checked;
     await dataService.stopBuild(environment, target.url, active);
     return isBuildQueueId(queueId) ? { ...target.item, queueId } : target.item;
   }
 
-  private async checkPanelStop(
+  private async checkStop(
     target: Extract<BulkActionTarget, { kind: "build" }>,
-    active: BuildActionGuard
+    active: BuildActionGuard,
+    isPanel: boolean
   ) {
-    // A numbered panel endpoint can be reused while the modal is open.
+    // A numbered endpoint can be reused while the modal is open.
     const state = await this.dependencies.dataService.getBuildStopState(
       target.item.environment,
       target.url
     );
     if (!active()) return "unattempted";
     if (!matchesStopRun(target.item, state))
-      throw new Error("The Jenkins build changed. Reopen the build to stop it.");
-    if (state.building !== true) return "unchanged";
+      throw new StaleSelectionError("The Jenkins build changed. Reopen the build to stop it.");
+    if (state.building !== true) {
+      if (!isPanel) throw new StaleSelectionError("The selected build is no longer running.");
+      return "unchanged";
+    }
     if (!active({ ...state, number: state.number ?? target.item.buildNumber }))
       return "unattempted";
     return state;
   }
 
-  private async addJobTarget(
-    target: Extract<BulkActionTarget, { kind: "job" }>,
-    watching: boolean,
-    refresh: Set<string>,
-    token: vscode.CancellationToken
-  ): Promise<Outcome> {
+  private async addJobTarget({
+    target,
+    watching,
+    refresh,
+    assertCurrent
+  }: JobChange): Promise<Outcome> {
     const { watchStore, pinStore } = this.dependencies;
     const { environment } = target.item;
     const present = await Promise.all(
@@ -409,41 +448,38 @@ export class BulkActionService implements vscode.Disposable {
           : pinStore.isPinned(environment.scope, environment.environmentId, url)
       )
     );
+    assertCurrent();
     if (present.some(Boolean)) {
       return "unchanged";
-    }
-    if (token.isCancellationRequested || this.disposed) {
-      return "unattempted";
     }
     const entry = {
       environmentId: environment.environmentId,
       jobUrl: target.url,
-      jobName: getTreeItemLabel(target.item),
-      jobKind: "presentation" in target.item ? target.item.presentation : target.item.jobKind
+      jobName: target.item.label,
+      jobKind: target.item.jobKind
     };
     if (watching) {
-      await watchStore.addWatch(environment.scope, entry);
+      await watchStore.addWatch(environment.scope, entry, assertCurrent);
     } else {
-      await pinStore.addPin(environment.scope, entry);
+      await pinStore.addPin(environment.scope, entry, assertCurrent);
     }
     refresh.add(environment.environmentId);
     return "succeeded";
   }
 
-  private async removeJobTarget(
-    target: Extract<BulkActionTarget, { kind: "job" }>,
-    watching: boolean,
-    refresh: Set<string>
-  ): Promise<Outcome> {
+  private async removeJobTarget({
+    target,
+    watching,
+    refresh,
+    assertCurrent
+  }: JobChange): Promise<Outcome> {
     const { watchStore, pinStore } = this.dependencies;
     const { environment } = target.item;
-    const removals = await Promise.allSettled(
-      target.aliases.map((url) =>
-        watching
-          ? watchStore.removeWatch(environment.scope, environment.environmentId, url)
-          : pinStore.removePin(environment.scope, environment.environmentId, url)
-      )
-    );
+    const remove = (url: string) =>
+      watching
+        ? watchStore.removeWatch(environment.scope, environment.environmentId, url, assertCurrent)
+        : pinStore.removePin(environment.scope, environment.environmentId, url, assertCurrent);
+    const removals = await Promise.allSettled(target.aliases.map(remove));
     const removed = removals.some((result) => result.status === "fulfilled" && result.value);
     if (removed) {
       refresh.add(environment.environmentId);
@@ -451,6 +487,8 @@ export class BulkActionService implements vscode.Disposable {
     const errors = removals.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []
     );
+    if (errors.length && errors.every((error) => error instanceof CancellationError))
+      return removed ? "succeeded" : "unattempted";
     if (errors.length > 0) {
       throw new Error(
         `Failed to remove ${watching ? "watch" : "pin"} aliases: ${errors.map(formatActionError).join("; ")}`
@@ -499,7 +537,11 @@ export class BulkActionService implements vscode.Disposable {
     for (const result of results) {
       counts.set(result.outcome, (counts.get(result.outcome) ?? 0) + 1);
     }
-    const summary = `${titles[action]}: ${message ?? [...counts].map(([outcome, count]) => `${count} ${outcome}`).join(", ")}.`;
+    const detail =
+      results.length === 1 && results[0].error instanceof StaleSelectionError
+        ? ` ${results[0].error.message}`
+        : "";
+    const summary = `${titles[action]}: ${message ?? [...counts].map(([outcome, count]) => `${count} ${outcome}`).join(", ")}.${detail}`;
     this.output.appendLine(`\n${new Date().toISOString()} — ${summary}`);
     this.logResults(results);
     const errors = counts.get("failed") ?? 0;

@@ -106,6 +106,7 @@ export interface JenkinsJobInfo {
   name: string;
   url: string;
   color?: string;
+  buildable?: boolean;
   kind: JenkinsJobKind;
 }
 
@@ -160,6 +161,7 @@ export interface JobSearchEntry {
   name: string;
   url: string;
   color?: string;
+  buildable?: boolean;
   kind: JenkinsJobKind;
   fullName: string;
   path: JobPathSegment[];

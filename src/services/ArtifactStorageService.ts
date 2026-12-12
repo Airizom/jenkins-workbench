@@ -27,6 +27,7 @@ export interface ArtifactFilesystem {
 }
 
 export interface ArtifactDownloadRequest {
+  assertCurrent?: () => void;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   buildNumber?: number;
@@ -73,6 +74,7 @@ export class ArtifactStorageService {
   async downloadArtifact(request: ArtifactDownloadRequest): Promise<ArtifactDownloadResult> {
     const resolved = resolveArtifactTargetPath(request);
 
+    request.assertCurrent?.();
     const response = await this.dataService.getArtifactStream(
       request.environment,
       request.buildUrl,
@@ -90,6 +92,7 @@ export class ArtifactStorageService {
     const targetPath = `${targetRoot}.zip`;
     const label = path.basename(targetPath);
     request.signal?.throwIfAborted();
+    request.assertCurrent?.();
     const response = await this.dataService.getArtifactArchiveStream(
       request.environment,
       request.buildUrl,

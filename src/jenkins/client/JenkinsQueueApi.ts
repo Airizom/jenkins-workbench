@@ -26,11 +26,11 @@ export class JenkinsQueueApi {
     return this.context.requestJson<JenkinsQueueItem>(url);
   }
 
-  async cancelQueueItem(id: number): Promise<void> {
+  async cancelQueueItem(id: number, isCurrent?: () => boolean): Promise<void> {
     const validId = validateQueueItemId(id);
     const url = new URL(buildApiUrlFromBase(this.context.baseUrl, "queue/cancelItem"));
     url.searchParams.set("id", validId.toString());
-    await this.context.requestVoidWithCrumb(url.toString());
+    await this.context.requestVoidWithCrumb(url.toString(), undefined, isCurrent);
   }
 }
 

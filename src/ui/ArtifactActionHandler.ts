@@ -10,6 +10,7 @@ import {
 import type { ArtifactPreviewer } from "./ArtifactPreviewer";
 
 interface ArtifactBuildContext {
+  assertCurrent?: () => void;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   buildNumber?: number;
@@ -63,6 +64,7 @@ export class DefaultArtifactActionHandler implements ArtifactActionHandler {
       if (!workspaceFolder) {
         return;
       }
+      request.assertCurrent?.();
       if (workspaceFolder.uri.scheme !== "file") {
         void vscode.window.showInformationMessage(
           "Artifact downloads are only supported for file-based workspaces."
@@ -72,6 +74,7 @@ export class DefaultArtifactActionHandler implements ArtifactActionHandler {
 
       const options = this.optionsProvider(workspaceFolder);
       const context = {
+        ...(request.assertCurrent && { assertCurrent: request.assertCurrent }),
         environment: request.environment,
         buildUrl: request.buildUrl,
         buildNumber: request.buildNumber,

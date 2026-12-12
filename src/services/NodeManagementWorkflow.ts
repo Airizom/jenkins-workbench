@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { formatActionError } from "../formatters/ErrorFormatters";
+import { formatEnvironmentDisplayName } from "../jenkins/EnvironmentLabels";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import {
@@ -36,6 +37,7 @@ export class NodeManagementWorkflow {
         if (input === undefined || input === configuration.labels) {
           return false;
         }
+        target.assertCurrent?.();
         const result = await this.dataService.updateNodeLabels(
           target.environment,
           target.nodeUrl,
@@ -89,6 +91,7 @@ export class NodeManagementWorkflow {
       if (reason === undefined) {
         return false;
       }
+      target.assertCurrent?.();
       const result = await this.dataService.disconnectNodeAgent(
         target.environment,
         target.nodeUrl,
@@ -131,13 +134,14 @@ export class NodeManagementWorkflow {
       }
       if (
         !(await confirm(
-          `Delete node "${name}" permanently? Jenkins will remove its node configuration.`,
+          `Delete node "${name}" on ${formatEnvironmentDisplayName(target.environment)} (${target.environment.scope}) permanently? Jenkins will remove its node configuration.`,
           "Delete Permanently"
         ))
       ) {
         return false;
       }
       // The data layer repeats configuration and activity checks immediately before POST.
+      target.assertCurrent?.();
       await this.dataService.deleteNode(target.environment, target.nodeUrl);
       this.refresh(target.environment, refreshHost);
       void vscode.window.showInformationMessage(`Deleted node "${name}".`);
@@ -168,12 +172,13 @@ export class NodeManagementWorkflow {
       }
       if (
         !(await confirm(
-          `Copy "${source.name}" to "${name}" and open its Jenkins configuration for review?`,
+          `Copy "${source.name}" to "${name}" on ${formatEnvironmentDisplayName(target.environment)} (${target.environment.scope}) and open its Jenkins configuration for review?`,
           "Copy Node"
         ))
       ) {
         return false;
       }
+      target.assertCurrent?.();
       const result = await this.dataService.copyNode(target.environment, target.nodeUrl, name);
       this.refresh(target.environment, refreshHost);
       if (result.status === "exists_after_error") {

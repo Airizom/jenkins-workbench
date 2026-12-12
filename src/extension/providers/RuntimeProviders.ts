@@ -3,6 +3,7 @@ import { BuildDiagnosticsCoordinator } from "../../buildDiagnostics/BuildDiagnos
 import { BuildDetailsActionService } from "../../commands/build/BuildDetailsActionService";
 import { BulkActionService } from "../../commands/bulk/BulkActionService";
 import { recoverEnvironmentConnection } from "../../commands/environment/EnvironmentConnectionRecovery";
+import { PaletteTargets } from "../../commands/palette/PaletteTargets";
 import { CurrentBranchActionExecutor } from "../../currentBranch/CurrentBranchActionExecutor";
 import { CurrentBranchCommandMapper } from "../../currentBranch/CurrentBranchCommandMapper";
 import { CurrentBranchCommitHistory } from "../../currentBranch/CurrentBranchCommitHistory";
@@ -75,6 +76,23 @@ export interface RuntimeProviderOptions {
 
 export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
   return {
+    paletteTargets: (container) => {
+      const service = new PaletteTargets({
+        store: container.lazy("environmentStore"),
+        data: container.lazy("dataService"),
+        watches: container.lazy("watchStore"),
+        pins: container.lazy("pinStore"),
+        branch: container.lazy("currentBranchWorkflowService"),
+        history: container.lazy("historyService"),
+        pending: container.lazy("pendingInputCoordinator"),
+        tracker: container.lazy("buildCompletionTracker"),
+        tailer: container.lazy("buildLogTailer"),
+        urls: container.lazy("environmentUrlResolver"),
+        tree: container.lazy("treeView")
+      });
+      options.context.subscriptions.push(service);
+      return service;
+    },
     environmentDiagnosticsPanelLauncher: (container) => {
       const launcher = new EnvironmentDiagnosticsPanelLauncher({
         extensionUri: options.extensionUri,

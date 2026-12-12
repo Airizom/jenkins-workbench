@@ -14,6 +14,7 @@ export type ParameterValue = string | string[];
 
 export interface BuildParameterPromptSelection {
   preset?: ParameterPreset;
+  presetJobUrl?: string;
 }
 
 export interface BuildParameterPromptValues {
@@ -26,6 +27,8 @@ export interface BuildParameterPromptOptions {
   presetStore: JenkinsParameterPresetStore;
   environment: JenkinsEnvironmentRef;
   jobUrl: string;
+  presetJobUrls?: string[];
+  assertCurrent?: () => void;
   jobLabel: string;
   parameters: JobParameter[];
 }

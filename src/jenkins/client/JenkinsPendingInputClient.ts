@@ -42,28 +42,34 @@ export class JenkinsPendingInputClient {
       const url = new URL(buildActionUrl(buildUrl, "wfapi/inputSubmit"));
       url.searchParams.set("inputId", inputId);
       const body = this.buildInputSubmitBody(inputId, params, options?.proceedText);
-      await this.context.requestVoidWithCrumb(url.toString(), body);
+      await this.context.requestVoidWithCrumb(url.toString(), body, options?.isCurrent);
       return;
     }
     const proceedUrl = this.resolveInputUrl(buildUrl, options?.proceedUrl, inputId, "proceedEmpty");
     try {
       await this.context.requestVoidWithCrumb(
         proceedUrl,
-        this.buildInputSubmitBody(inputId, [], options?.proceedText)
+        this.buildInputSubmitBody(inputId, [], options?.proceedText),
+        options?.isCurrent
       );
     } catch (error) {
       if (error instanceof JenkinsRequestError && error.statusCode === 404) {
         const fallbackUrl = this.resolveInputUrl(buildUrl, undefined, inputId, "proceed");
-        await this.context.requestVoidWithCrumb(fallbackUrl);
+        await this.context.requestVoidWithCrumb(fallbackUrl, undefined, options?.isCurrent);
         return;
       }
       throw error;
     }
   }
 
-  async abortInput(buildUrl: string, inputId: string, abortUrl?: string): Promise<void> {
+  async abortInput(
+    buildUrl: string,
+    inputId: string,
+    abortUrl?: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
     const resolvedUrl = this.resolveInputUrl(buildUrl, abortUrl, inputId, "abort");
-    await this.context.requestVoidWithCrumb(resolvedUrl);
+    await this.context.requestVoidWithCrumb(resolvedUrl, undefined, isCurrent);
   }
 
   private resolveInputUrl(

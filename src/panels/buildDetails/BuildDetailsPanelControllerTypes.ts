@@ -1,4 +1,5 @@
 import type { BuildActionTarget } from "../../commands/build/BuildCommandTargets";
+import type { PendingInputAction } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import type { FollowedBuild } from "../../services/buildFollow/BuildFollowTypes";
@@ -33,6 +34,8 @@ export interface BuildDetailsPanelControllerAccess {
   getEnvironment(): JenkinsEnvironmentRef | undefined;
   getBuildUrl(): string | undefined;
   getCurrentDetails(): JenkinsBuildDetails | undefined;
+  getInputRevision(): number;
+  getCurrentPendingInputs(): readonly PendingInputAction[];
   retainActionQueueId(queueId: number): void;
   getBuildActionTarget(): BuildActionTarget | undefined;
   hasPendingSelection(): boolean;

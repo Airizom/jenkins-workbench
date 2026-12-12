@@ -53,6 +53,15 @@ export class JenkinsViewStateStore implements EnvironmentRecordStore {
     await vscode.commands.executeCommand("setContext", "jenkinsWorkbench.filterMode", mode);
   }
 
+  listBranchFilters(environmentId: string): { folderUrl: string; filter: string }[] {
+    const prefix = this.getBranchKey(environmentId, "");
+    return Object.entries(this.getState().branchFilters ?? {}).flatMap(([key, filter]) =>
+      key.startsWith(prefix) && filter.trim()
+        ? [{ folderUrl: key.slice(prefix.length), filter }]
+        : []
+    );
+  }
+
   getBranchFilter(environmentId: string, folderUrl: string): string | undefined {
     const state = this.getState();
     const key = this.getBranchKey(environmentId, folderUrl);

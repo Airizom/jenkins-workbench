@@ -33,7 +33,7 @@ export function registerPinCommands(
     vscode.commands.registerCommand(
       "jenkinsWorkbench.removeMissingPins",
       (item?: PinnedJobsFolderTreeItem) =>
-        removeMissingPins(dataService, pinStore, refreshHost, item)
+        removeMissingPins(dataService, pinStore, refreshHost, item, bulk.palette)
     )
   );
 }

@@ -46,6 +46,7 @@ export type JenkinsPendingInputActionRuntimeSurface = Pick<
 
 /** Approving also looks up recent builds for run parameters. */
 export type JenkinsPendingInputApprovalRuntimeSurface = JenkinsPendingInputActionRuntimeSurface &
+  Pick<JenkinsBuildDataOperations, "getBuildStopState"> &
   JenkinsRunParameterLookupRuntimeSurface;
 
 export type JenkinsRunParameterLookupRuntimeSurface = Pick<

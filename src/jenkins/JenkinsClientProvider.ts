@@ -11,6 +11,7 @@ import type { JenkinsEnvironmentRef } from "./JenkinsEnvironmentRef";
 import type { JenkinsAuthConfig } from "./types";
 
 export interface JenkinsClientProviderOptions {
+  isCurrentController?: (environment: JenkinsEnvironmentRef) => boolean;
   requestTimeoutMs?: number;
   browserSsoAuthenticator?: BrowserSsoAuthenticator;
 }
@@ -52,12 +53,14 @@ export class JenkinsClientProvider {
   private readonly clientCache = new Map<string, JenkinsClientCacheEntry>();
   private readonly pendingAuthMaterial = new Map<string, PendingAuthMaterial>();
   private requestTimeoutMs?: number;
+  private readonly isCurrentController?: JenkinsClientProviderOptions["isCurrentController"];
   private readonly browserSsoAuthenticator?: BrowserSsoAuthenticator;
 
   constructor(
     private readonly store: JenkinsEnvironmentStore,
     options?: JenkinsClientProviderOptions
   ) {
+    this.isCurrentController = options?.isCurrentController;
     this.requestTimeoutMs = options?.requestTimeoutMs;
     this.browserSsoAuthenticator = options?.browserSsoAuthenticator;
   }
@@ -80,6 +83,7 @@ export class JenkinsClientProvider {
 
       const { authConfig, token } = entry.authMaterial;
       const client = new JenkinsClient({
+        isCurrentController: () => this.isCurrentController?.(environment) !== false,
         baseUrl: environment.url,
         username: environment.username,
         token,

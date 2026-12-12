@@ -81,6 +81,7 @@ function createDataService(input: PendingInputAction = INPUT) {
     calls,
     service: {
       getPendingInputActions: async () => [input],
+      getBuildStopState: async () => ({ number: 7, queueId: 4, building: true }),
       approveInput: async (
         _environment: unknown,
         _buildUrl: string,
@@ -114,6 +115,30 @@ describe("handlePendingInputAction", () => {
     editedText = undefined;
   });
 
+  it.each(["run", "action", "missing"] as const)(
+    "rejects changed %s evidence after a confirmation",
+    async (change) => {
+      const { calls, service } = createDataService();
+      service.getPendingInputActions = vi
+        .fn()
+        .mockResolvedValueOnce([INPUT])
+        .mockResolvedValue(
+          change === "missing"
+            ? []
+            : [change === "action" ? { ...INPUT, message: "Different approval" } : INPUT]
+        );
+      warningResponse = "Reject";
+      const result = await handlePendingInputAction({
+        environment,
+        buildUrl: BUILD_URL,
+        dataService: service as never,
+        action: "reject",
+        run: { buildNumber: 7, queueId: change === "run" ? 5 : 4 }
+      });
+      assert.equal(result, false);
+      assert.equal(calls.reject, 0);
+    }
+  );
   it("asks for modal confirmation before rejecting and aborts when dismissed", async () => {
     const { calls, service } = createDataService();
     let refreshed = false;

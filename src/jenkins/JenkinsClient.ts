@@ -414,7 +414,6 @@ export class JenkinsClient
     return this.nodesApi.disconnectNodeAgent(nodeUrl, reason);
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
   async deleteNode(nodeUrl: string): Promise<void> {
     return this.nodesApi.deleteNode(nodeUrl);
   }
@@ -537,8 +536,13 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async abortInput(buildUrl: string, inputId: string, abortUrl?: string): Promise<void> {
-    await this.buildsApi.abortInput(buildUrl, inputId, abortUrl);
+  async abortInput(
+    buildUrl: string,
+    inputId: string,
+    abortUrl?: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.buildsApi.abortInput(buildUrl, inputId, abortUrl, ...(isCurrent ? [isCurrent] : []));
   }
 
   // fallow-ignore-next-line unused-class-member
@@ -556,8 +560,8 @@ export class JenkinsClient
     await this.jobsApi.updateJobConfigXml(jobUrl, xml);
   }
 
-  async cancelQueueItem(id: number): Promise<void> {
-    await this.queueApi.cancelQueueItem(id);
+  async cancelQueueItem(id: number, isCurrent?: () => boolean): Promise<void> {
+    await this.queueApi.cancelQueueItem(id, isCurrent);
   }
 
   async enableJob(jobUrl: string): Promise<void> {

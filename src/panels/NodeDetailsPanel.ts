@@ -92,6 +92,26 @@ export class NodeDetailsPanel {
   private logFollowing = true;
   private managementPending = false;
 
+  static activeTarget() {
+    const current = NodeDetailsPanel.currentPanel;
+    if (
+      !current?.environment ||
+      !current.nodeUrl ||
+      !current.lastDetails ||
+      current.disposed ||
+      !current.hasRendered ||
+      !current.panel.active ||
+      !current.panel.visible
+    )
+      return;
+    return {
+      environment: current.environment,
+      nodeUrl: current.nodeUrl,
+      label: current.lastDetails.displayName,
+      busyExecutors: current.lastDetails.busyExecutors
+    };
+  }
+
   static async show(options: NodeDetailsPanelShowOptions): Promise<void> {
     const { dataService, environment, nodeUrl, extensionUri, label, refreshHost } = options;
 

@@ -25,45 +25,31 @@ describe("extension smoke", () => {
     await extension.activate();
 
     const registered = new Set(await vscode.commands.getCommands(true));
-    const expected = [
-      "jenkinsWorkbench.openJobHistory",
-      "jenkinsWorkbench.loadMoreBuilds",
-      "jenkinsWorkbench.downloadAllArtifacts",
-      "jenkinsWorkbench.addEnvironment",
-      "jenkinsWorkbench.editEnvironment",
-      "jenkinsWorkbench.testConnection",
-      "jenkinsWorkbench.removeEnvironment",
-      "jenkinsWorkbench.exportEnvironments",
-      "jenkinsWorkbench.importEnvironments",
-      "jenkinsWorkbench.shareEnvironmentInSettings",
-      "jenkinsWorkbench.triggerBuild",
-      "jenkinsWorkbench.scanMultibranch",
-      "jenkinsWorkbench.viewMultibranchScanLog",
-      "jenkinsWorkbench.replayWithLocalJenkinsfile",
-      "jenkinsWorkbench.abortBuild",
-      "jenkinsWorkbench.abortBuild.single",
-      "jenkinsWorkbench.terminateBuild",
-      "jenkinsWorkbench.killBuild",
-      "jenkinsWorkbench.cancelQueueItem",
-      "jenkinsWorkbench.cancelQueueItem.single",
-      "jenkinsWorkbench.watchJob",
-      "jenkinsWorkbench.unwatchJob",
-      "jenkinsWorkbench.pinJob",
-      "jenkinsWorkbench.pinJob.single",
-      "jenkinsWorkbench.unpinJob",
-      "jenkinsWorkbench.unpinJob.single",
-      "jenkinsWorkbench.configureBuildDiagnostics",
-      "jenkinsWorkbench.refreshBuildDiagnostics",
-      "jenkinsWorkbench.showBuildDiagnosticOutput",
-      "jenkinsWorkbench.editNodeLabels",
-      "jenkinsWorkbench.disconnectNodeAgent",
-      "jenkinsWorkbench.showNodeAgentLog",
-      "jenkinsWorkbench.createNode",
-      "jenkinsWorkbench.copyNode",
-      "jenkinsWorkbench.deleteNode"
-    ];
+    const expected: string[] = extension.packageJSON.contributes.commands.map(
+      ({ command }: { command: string }) => command
+    );
+    assert.ok(expected.length >= 106);
     const missing = expected.filter((command) => !registered.has(command));
     assert.deepEqual(missing, [], `commands not registered: ${missing.join(", ")}`);
+  });
+
+  it("opens a target picker without a tree argument and cancels cleanly", async () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+    await extension.activate();
+    await vscode.commands.executeCommand("workbench.action.closeSidebar");
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    let attempts = 0;
+    const close = setInterval(() => {
+      attempts++;
+      void vscode.commands.executeCommand("workbench.action.closeQuickOpen");
+    }, 200);
+    try {
+      await vscode.commands.executeCommand("jenkinsWorkbench.openInJenkins");
+      assert.ok(attempts > 0, "command returned before a target could be selected");
+    } finally {
+      clearInterval(close);
+    }
   });
 
   it("registers the Jenkins task provider", async () => {

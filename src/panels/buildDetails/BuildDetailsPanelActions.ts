@@ -25,6 +25,8 @@ import { resolveDisplayedRun } from "./BuildDetailsRunIdentity";
 import { isPipelineRestartEligible } from "./PipelineRestartEligibility";
 import type { PipelineLogTargetViewModel } from "./shared/BuildDetailsContracts";
 import type {
+  ApproveInputMessage,
+  RejectInputMessage,
   RunBuildActionMessage,
   SetBuildFollowingMessage
 } from "./shared/BuildDetailsPanelMessages";
@@ -264,11 +266,11 @@ export class BuildDetailsPanelActions {
     }
   }
 
-  async handleApproveInput(message: { inputId: string }): Promise<void> {
+  async handleApproveInput(message: ApproveInputMessage): Promise<void> {
     await this.handlePendingInput(message, "approve", "approval");
   }
 
-  async handleRejectInput(message: { inputId: string }): Promise<void> {
+  async handleRejectInput(message: RejectInputMessage): Promise<void> {
     await this.handlePendingInput(message, "reject", "rejection");
   }
 
@@ -289,22 +291,48 @@ export class BuildDetailsPanelActions {
   }
 
   private async handlePendingInput(
-    message: { inputId: string },
+    message: ApproveInputMessage | RejectInputMessage,
     action: "approve" | "reject",
     readinessAction: "approval" | "rejection"
   ): Promise<void> {
     try {
       const context = this.getPendingInputContext();
-      if (!context) {
+      const run = this.controller.getBuildActionTarget();
+      const inputs = this.controller
+        .getCurrentPendingInputs()
+        .filter((input) => input.id === message.inputId);
+      if (
+        !context ||
+        !run ||
+        inputs.length !== 1 ||
+        message.loadToken !== this.controller.getLoadToken() ||
+        message.targetToken !== this.controller.getActionTargetToken()
+      ) {
         void vscode.window.showErrorMessage(
           `Build details are not ready for input ${readinessAction}.`
         );
         return;
       }
+      if (message.inputRevision !== this.controller.getInputRevision()) {
+        void vscode.window.showErrorMessage(
+          "The pending input changed. Review the current input and try again."
+        );
+        return;
+      }
+      const { loadToken: token, targetToken: actionToken } = message;
       await handlePendingInputAction({
+        expectedAction: inputs[0],
+        run,
+        isCurrent: () =>
+          this.controller.getLoadToken() === token &&
+          this.controller.getActionTargetToken() === actionToken &&
+          this.controller.getInputRevision() === message.inputRevision &&
+          !this.controller.hasPendingSelection() &&
+          this.options.isCurrentController(context.environment) &&
+          this.controller.getBuildUrl() === context.buildUrl,
         dataService: context.pendingInputService,
         environment: context.environment,
-        buildUrl: context.buildUrl,
+        buildUrl: run.buildUrl,
         label: context.label,
         inputId: message.inputId,
         action,

@@ -38,7 +38,20 @@ export interface NodeLaunchResult {
 export class JenkinsNodeDataOperations {
   private readonly pendingOperations = new Map<string, Promise<void>>();
 
-  constructor(private readonly context: JenkinsDataRuntimeContext) {}
+  constructor(
+    private readonly context: JenkinsDataRuntimeContext,
+    private readonly isCurrentController?: (environment: JenkinsEnvironmentRef) => boolean
+  ) {}
+
+  private assertCurrent(environment: JenkinsEnvironmentRef) {
+    if (this.isCurrentController?.(environment) === false)
+      throw new Error("The Jenkins environment changed. Select the node again.");
+  }
+
+  private currentClient(environment: JenkinsEnvironmentRef) {
+    this.assertCurrent(environment);
+    return this.context.getClient(environment);
+  }
 
   async getNodes(
     environment: JenkinsEnvironmentRef,
@@ -58,7 +71,7 @@ export class JenkinsNodeDataOperations {
   }
 
   private async loadNodes(environment: JenkinsEnvironmentRef): Promise<JenkinsNodeInfo[]> {
-    const client = await this.context.getClient(environment);
+    const client = await this.currentClient(environment);
     const nodes = await client.getNodes();
     return nodes.map((node) => ({
       ...node,
@@ -85,7 +98,7 @@ export class JenkinsNodeDataOperations {
       return cached;
     }
     return this.context.getCache().withWriteGuard([cacheKey], async (cache) => {
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       try {
         const details = await client.getNodeDetails(nodeUrl, { detailLevel });
         cache.set(cacheKey, details, this.context.getCacheTtlMs());
@@ -119,7 +132,8 @@ export class JenkinsNodeDataOperations {
           return { status: isOffline ? "not_temporarily_offline" : "no_change", details };
         }
         this.context.clearCacheForEnvironment(environment.environmentId);
-        const client = await this.context.getClient(environment);
+        const client = await this.currentClient(environment);
+        this.assertCurrent(environment);
         await client.toggleNodeTemporarilyOffline(nodeUrl, targetOffline ? reason : undefined);
         const refreshed = await this.getNodeDetails(environment, nodeUrl, {
           mode: "refresh",
@@ -153,7 +167,8 @@ export class JenkinsNodeDataOperations {
           return { status: "not_launchable", details };
         }
         this.context.clearCacheForEnvironment(environment.environmentId);
-        const client = await this.context.getClient(environment);
+        const client = await this.currentClient(environment);
+        this.assertCurrent(environment);
         await client.launchNodeAgent(nodeUrl);
         const refreshed = await this.getNodeDetails(environment, nodeUrl, {
           mode: "refresh",
@@ -169,7 +184,7 @@ export class JenkinsNodeDataOperations {
     environment: JenkinsEnvironmentRef,
     nodeUrl: string
   ): Promise<NodeConfiguration> {
-    const client = await this.context.getClient(environment);
+    const client = await this.currentClient(environment);
     const configuration = readNodeConfiguration(await client.getNodeConfigXml(nodeUrl));
     this.assertConfigurationTarget(environment, nodeUrl, configuration);
     return configuration;
@@ -182,7 +197,7 @@ export class JenkinsNodeDataOperations {
     expectedLabels: string
   ): Promise<NodeLabelsUpdateResult> {
     return this.runMutation(environment, nodeUrl, async () => {
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       const xml = await client.getNodeConfigXml(nodeUrl);
       const configuration = readNodeConfiguration(xml);
       this.assertConfigurationTarget(environment, nodeUrl, configuration);
@@ -193,6 +208,7 @@ export class JenkinsNodeDataOperations {
         return { status: "no_change", labels: configuration.labels };
       this.context.clearCacheForEnvironment(environment.environmentId);
       try {
+        this.assertCurrent(environment);
         await client.updateNodeConfigXml(nodeUrl, updateNodeConfigurationLabels(xml, normalized));
       } catch (error) {
         throw toJenkinsActionError(error);
@@ -217,9 +233,10 @@ export class JenkinsNodeDataOperations {
       ) {
         throw new UnsupportedNodeConfigurationError();
       }
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       this.context.clearCacheForEnvironment(environment.environmentId);
       try {
+        this.assertCurrent(environment);
         await client.disconnectNodeAgent(nodeUrl, reason);
       } catch (error) {
         throw toJenkinsActionError(error);
@@ -247,9 +264,10 @@ export class JenkinsNodeDataOperations {
   async deleteNode(environment: JenkinsEnvironmentRef, nodeUrl: string): Promise<void> {
     return this.runMutation(environment, nodeUrl, async () => {
       await this.checkNodeDeletion(environment, nodeUrl);
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       this.context.clearCacheForEnvironment(environment.environmentId);
       try {
+        this.assertCurrent(environment);
         await client.deleteNode(nodeUrl);
       } catch (error) {
         throw toJenkinsActionError(error);
@@ -267,7 +285,7 @@ export class JenkinsNodeDataOperations {
     const nodeUrl = buildActionUrl(environment.url, `computer/${encodeURIComponent(input.name)}/`);
     return this.runMutation(environment, nodeUrl, async () => {
       await this.assertNameAvailable(environment, input.name);
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       return this.performCreation(environment, nodeUrl, input.name, "created", () =>
         client.createNode(input.name, xml)
       );
@@ -285,7 +303,7 @@ export class JenkinsNodeDataOperations {
     return this.runMutations(environment, [sourceUrl, nodeUrl], async () => {
       const source = await this.getNodeConfiguration(environment, sourceUrl);
       await this.assertNameAvailable(environment, name);
-      const client = await this.context.getClient(environment);
+      const client = await this.currentClient(environment);
       return this.performCreation(environment, nodeUrl, name, "copied", () =>
         client.copyNode(source.name, name)
       );
@@ -297,7 +315,7 @@ export class JenkinsNodeDataOperations {
     nodeUrl: string,
     options?: NodeAgentLogOptions
   ): Promise<NodeAgentLogResult> {
-    const client = await this.context.getClient(environment);
+    const client = await this.currentClient(environment);
     return client.getNodeAgentLog(nodeUrl, options);
   }
 
@@ -321,6 +339,7 @@ export class JenkinsNodeDataOperations {
   ): Promise<NodeCreationResult> {
     this.context.clearCacheForEnvironment(environment.environmentId);
     try {
+      this.assertCurrent(environment);
       await create();
       return { nodeUrl, status };
     } catch (error) {
@@ -385,6 +404,7 @@ export class JenkinsNodeDataOperations {
     this.pendingOperations.set(key, pending);
     await previous;
     try {
+      this.assertCurrent(environment);
       return await operation();
     } finally {
       this.context.clearCacheForEnvironment(environment.environmentId);

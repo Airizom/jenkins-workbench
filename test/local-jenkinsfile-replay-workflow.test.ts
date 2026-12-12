@@ -150,6 +150,29 @@ describe("LocalJenkinsfileReplayWorkflow", () => {
     isBuilding: false
   };
 
+  it("locks palette selection and uses exactly the chosen historical build and editor contents", async () => {
+    const { workflow, refreshHost, dataService, jobPicker, sourceResolver } = fixture();
+    const choose = vi.fn(async () => ({ sourceUri, target: panelBuild }));
+    await workflow.runFromPalette(
+      refreshHost,
+      async (resolver) => {
+        await workflow.runFromPalette(refreshHost, choose, () => true);
+        expect(resolver).toBe(sourceResolver);
+        return { sourceUri, target: panelBuild };
+      },
+      () => true
+    );
+    expect(choose).not.toHaveBeenCalled();
+    expect(jobPicker.pick).not.toHaveBeenCalled();
+    expect(dataService.getJob).not.toHaveBeenCalled();
+    expect(dataService.runReplay).toHaveBeenCalledExactlyOnceWith(
+      environment,
+      panelBuild.buildUrl,
+      expect.objectContaining({ mainScript: "node { echo 'local unsaved' }\n" }),
+      expect.any(Function)
+    );
+  });
+
   it("checks the source after preparing local replay, including a newly observed queue", async () => {
     const { workflow, dataService, refreshHost } = fixture();
     dataService.getBuildDetails.mockResolvedValueOnce({

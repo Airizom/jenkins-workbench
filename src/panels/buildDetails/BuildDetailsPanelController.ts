@@ -190,6 +190,14 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     return this.state.getRunningFollowTarget();
   }
 
+  getInputRevision() {
+    return this.state.inputRevision;
+  }
+
+  getCurrentPendingInputs() {
+    return this.state.currentPendingInputs;
+  }
+
   getCurrentDetails(): JenkinsBuildDetails | undefined {
     return this.state.currentDetails;
   }

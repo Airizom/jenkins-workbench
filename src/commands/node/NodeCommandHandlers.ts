@@ -9,7 +9,7 @@ import type { JenkinsEnvironmentStore } from "../../storage/JenkinsEnvironmentSt
 import { NodesFolderTreeItem, NodeTreeItem } from "../../tree/TreeItems";
 import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
 
-type NodeActionMethod =
+export type NodeActionMethod =
   | "takeNodeOffline"
   | "bringNodeOnline"
   | "launchNodeAgent"
@@ -30,6 +30,16 @@ export async function showNodeDetails(
     return;
   }
 
+  await showNodeForTarget(dataService, refreshHost, extensionUri, target, initialTab);
+}
+
+export async function showNodeForTarget(
+  dataService: JenkinsDataService,
+  refreshHost: EnvironmentScopedRefreshHost,
+  extensionUri: vscode.Uri,
+  target: NodeActionTarget,
+  initialTab?: "agentLog"
+): Promise<void> {
   await withActionErrorMessage("Unable to open node details", async () => {
     await NodeDetailsPanel.show({
       dataService,
@@ -169,6 +179,15 @@ async function runNodeAction(
     return false;
   }
 
+  return runNodeActionForTarget(dataService, refreshHost, target, action);
+}
+
+export async function runNodeActionForTarget(
+  dataService: JenkinsDataService,
+  refreshHost: EnvironmentScopedRefreshHost,
+  target: NodeActionTarget,
+  action: NodeActionMethod
+): Promise<boolean> {
   const succeeded = await new NodeActionService(dataService)[action](target, refreshHost);
   if (succeeded && action === "deleteNode") {
     NodeDetailsPanel.closeForNode(target.environment, target.nodeUrl);

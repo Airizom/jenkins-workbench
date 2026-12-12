@@ -28,6 +28,7 @@ type BuildTriggerOptions = {
 };
 
 export interface TriggerBuildForTargetOptions {
+  isCurrent?: () => boolean;
   onQueuedBuildWaitSettled?: () => Promise<unknown> | undefined;
 }
 
@@ -86,9 +87,14 @@ export async function triggerBuildForTarget(
   const triggerOptions = await resolveBuildTriggerOptionsForTarget(
     dataService,
     presetStore,
-    target
-  );
-  if (!triggerOptions) {
+    target,
+    options?.isCurrent
+  ).catch((error) => {
+    if (options?.isCurrent?.() !== false) throw error;
+    void vscode.window.showErrorMessage("The Jenkins environment changed. Select the job again.");
+    return undefined;
+  });
+  if (!triggerOptions || options?.isCurrent?.() === false) {
     return;
   }
 
@@ -99,16 +105,24 @@ export async function triggerBuildForTarget(
     label: target.label
   });
   await withActionErrorMessage(`Failed to trigger build for ${target.label}`, async () => {
+    if (options?.isCurrent?.() === false) {
+      throw new Error("The Jenkins environment changed. Select the job again.");
+    }
     const result = triggerOptions.useParameters
       ? await dataService.triggerBuildWithParameters(
           target.environment,
           target.jobUrl,
           triggerOptions.payload,
           {
-            allowEmptyParams: triggerOptions.allowEmptyParams
+            allowEmptyParams: triggerOptions.allowEmptyParams,
+            ...(options?.isCurrent && { isCurrent: options.isCurrent })
           }
         )
-      : await dataService.triggerBuild(target.environment, target.jobUrl);
+      : await dataService.triggerBuild(
+          target.environment,
+          target.jobUrl,
+          ...(options?.isCurrent ? [options.isCurrent] : [])
+        );
     announceQueuedBuild(buildFollowUp, refreshHost, prepared, {
       environmentId: target.environment.environmentId,
       queueLocation: result.queueLocation,
@@ -121,7 +135,8 @@ export async function triggerBuildForTarget(
 async function resolveBuildTriggerOptionsForTarget(
   dataService: JenkinsDataService,
   presetStore: JenkinsParameterPresetStore,
-  target: JenkinsJobTarget
+  target: JenkinsJobTarget,
+  isCurrent?: () => boolean
 ): Promise<BuildTriggerOptions | undefined> {
   let parameters: JobParameter[];
 
@@ -162,6 +177,14 @@ async function resolveBuildTriggerOptionsForTarget(
     presetStore,
     environment: target.environment,
     jobUrl: target.jobUrl,
+    ...(target.aliases && {
+      presetJobUrls: presetStore.jobAliases(target.environment, target.jobUrl)
+    }),
+    ...(isCurrent && {
+      assertCurrent: () => {
+        if (!isCurrent()) throw new Error("The Jenkins environment changed. Select the job again.");
+      }
+    }),
     jobLabel: target.label,
     parameters
   });

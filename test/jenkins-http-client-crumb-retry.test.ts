@@ -63,6 +63,42 @@ vi.doMock("../src/jenkins/request", () => requestMock);
 const { JenkinsHttpClient } = await import("../src/jenkins/client/JenkinsHttpClient");
 
 describe("JenkinsHttpClient crumb retry", () => {
+  it.each([1, 2])(
+    "blocks job and node changes when the controller changes during crumb fetch %s",
+    async (cutoff) => {
+      const { JenkinsClient } = await import("../src/jenkins/JenkinsClient");
+      for (const kind of ["job", "node"]) {
+        resetHarness();
+        const client = new JenkinsClient({
+          baseUrl: BASE_URL,
+          isCurrentController: () => crumbFetches < cutoff
+        });
+        postBehavior = async () => {
+          throw new JenkinsRequestError("Expired crumb", 403);
+        };
+        await assert.rejects(
+          kind === "job"
+            ? client.deleteJob(`${BASE_URL}job/app/`)
+            : client.deleteNode(`${BASE_URL}computer/agent/`),
+          /environment changed/
+        );
+        assert.equal(crumbFetches, cutoff);
+        assert.equal(postAttempts.length, cutoff - 1);
+      }
+    }
+  );
+  it("checks a queue cancellation's progress guard after crumb acquisition", async () => {
+    const { JenkinsClient } = await import("../src/jenkins/JenkinsClient");
+    resetHarness();
+    const client = new JenkinsClient({ baseUrl: BASE_URL });
+    await assert.rejects(
+      client.cancelQueueItem(42, () => crumbFetches === 0),
+      CancellationError
+    );
+    assert.equal(crumbFetches, 1);
+    assert.equal(postAttempts.length, 0);
+  });
+
   it.each([1, 2])("rejects an invalidated action after crumb fetch %s", async (cutoff) => {
     resetHarness();
     const client = new JenkinsHttpClient({ baseUrl: BASE_URL });

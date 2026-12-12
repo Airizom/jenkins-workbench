@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { getTreeBuildDetailsUrl, reportedBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import type { BuildDetailsPanelLauncher } from "../../panels/BuildDetailsPanelLauncher";
+import type { BuildLogTailer } from "../../services/buildFollow/BuildLogTailer";
 import { isBuildQueueId, selectedBuildRun } from "../../shared/build/BuildCompletionEvidence";
 import { JenkinsViewTreeItem } from "../../tree/items/TreeJobItems";
 import {
@@ -16,7 +17,8 @@ import {
 import type { BuildLogPreviewer } from "../../ui/BuildLogPreviewer";
 import { openExternalHttpUrlWithWarning } from "../../ui/OpenExternalUrl";
 import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
-import type { JenkinsJobTarget } from "./BuildCommandTargets";
+import type { PickedBuild } from "../palette/BuildReferences";
+import type { BuildActionTarget, JenkinsJobTarget } from "./BuildCommandTargets";
 
 export type OpenableTreeItem =
   | JobTreeItem
@@ -108,6 +110,31 @@ export async function showBuildDetails(
   });
 }
 
+export async function showPickedBuild(
+  launcher: Pick<BuildDetailsPanelLauncher, "show">,
+  target: PickedBuild
+) {
+  const {
+    environment,
+    buildUrl,
+    label,
+    buildNumber,
+    queueId,
+    isBuilding,
+    result,
+    pipelineNodeSelection
+  } = target;
+  await withActionErrorMessage("Unable to open build details", () =>
+    launcher.show({
+      environment,
+      buildUrl,
+      label,
+      pipelineNodeSelection,
+      selectedRun: selectedBuildRun({ number: buildNumber, queueId, building: isBuilding, result })
+    })
+  );
+}
+
 export async function openLastFailedBuild(
   dataService: JenkinsDataService,
   buildDetailsPanelLauncher: BuildDetailsPanelLauncher,
@@ -171,7 +198,8 @@ export async function openLastFailedBuildForTarget(
 
 export async function previewBuildLog(
   previewer: BuildLogPreviewer,
-  item?: BuildTreeItem
+  item?: BuildTreeItem,
+  tailer?: BuildLogTailer
 ): Promise<void> {
   const selected = requireSelection(item, "Select a build to preview logs.");
   if (!selected) {
@@ -179,7 +207,7 @@ export async function previewBuildLog(
   }
 
   const label = getTreeItemLabel(selected);
-  const fileName = `build-${selected.buildNumber}.log`;
+
   const buildUrl = getTreeBuildDetailsUrl(selected);
   if (!buildUrl) {
     void vscode.window.showInformationMessage(
@@ -188,8 +216,29 @@ export async function previewBuildLog(
     return;
   }
 
+  return previewBuildTarget(
+    previewer,
+    {
+      environment: selected.environment,
+      buildUrl,
+      buildNumber: selected.buildNumber,
+      label,
+      queueId: selected.queueId,
+      isBuilding: selected.isBuilding
+    },
+    tailer
+  );
+}
+
+export async function previewBuildTarget(
+  previewer: BuildLogPreviewer,
+  target: BuildActionTarget,
+  tailer?: BuildLogTailer
+) {
+  const { label, environment, buildUrl, buildNumber } = target;
   await withActionErrorMessage(`Failed to preview logs for ${label}`, async () => {
-    const result = await previewer.preview(selected.environment, buildUrl, fileName);
+    if (target.isBuilding && tailer) return tailer.open(target);
+    const result = await previewer.preview(environment, buildUrl, `build-${buildNumber}.log`);
     if (result.truncated) {
       void vscode.window.showInformationMessage(
         `Showing last ${result.maxChars.toLocaleString()} characters of console output for ${label}.`

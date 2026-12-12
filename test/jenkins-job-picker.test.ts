@@ -43,6 +43,7 @@ class Picker {
   readonly accept = new stub.EventEmitter<void>();
   readonly hidden = new stub.EventEmitter<void>();
   readonly onDidAccept = this.accept.event;
+  readonly onDidTriggerButton = new stub.EventEmitter<void>().event;
   readonly onDidHide = this.hidden.event;
   readonly show = vi.fn();
   readonly hide = vi.fn(() => this.hidden.fire());
@@ -65,6 +66,7 @@ async function fixture(
   vi.resetModules();
   vi.doMock("vscode", () => ({
     ...stub,
+    QuickInputButtons: { Back: {} },
     CancellationError: class CancellationError extends Error {},
     CancellationTokenSource: class extends TokenSource {
       constructor() {
@@ -109,6 +111,41 @@ describe("Jenkins job picker", () => {
     await selection;
   });
 
+  it("uses the cache normally and bypasses it when the empty picker is refreshed", async () => {
+    const modes: unknown[] = [];
+    const f = await fixture(async function* (_environment, options) {
+      const { mode } = options as { mode?: string };
+      modes.push(mode);
+      if (mode === "refresh") yield [entry("new")];
+    });
+    const result = f.pickJenkinsJob(f.data, f.store);
+    await vi.waitFor(() =>
+      expect(f.picker.items[0]).toMatchObject({ label: expect.stringContaining("Refresh") })
+    );
+    f.picker.selectedItems = [f.picker.items[0]];
+    f.picker.accept.fire();
+    await vi.waitFor(() => expect(f.picker.items[0]).toMatchObject({ entry: entry("new") }));
+    expect(modes).toEqual([undefined, "refresh"]);
+    f.picker.hide();
+    await result;
+  });
+  it("continues beyond filtered pages without claiming no Pipelines exist", async () => {
+    const f = await fixture(async function* (_env, opts) {
+      yield Array(2000).fill(entry("other", "job"));
+      if ((opts as { maxResults: number }).maxResults > 2000) yield [entry("pipeline")];
+    });
+    const result = f.pickJenkinsJob(f.data, f.store, {
+      filter: (item) => item.kind === "pipeline"
+    });
+    await vi.waitFor(() => expect(f.picker.items[0]).toMatchObject({ value: "more" }));
+    expect(f.info).not.toHaveBeenCalled();
+    f.picker.selectedItems = [f.picker.items[0]];
+    f.picker.accept.fire();
+    await vi.waitFor(() => expect(f.picker.items[0]).toMatchObject({ entry: entry("pipeline") }));
+    f.picker.selectedItems = [f.picker.items[0]];
+    f.picker.accept.fire();
+    await expect(result).resolves.toMatchObject({ entry: entry("pipeline") });
+  });
   it("filters pipeline targets, displays their full path, and resolves an accepted selection", async () => {
     const f = await fixture(async function* () {
       yield [entry("freestyle", "job"), entry("folder", "folder"), entry("pipeline")];

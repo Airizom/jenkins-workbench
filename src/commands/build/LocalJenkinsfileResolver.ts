@@ -3,6 +3,7 @@ import {
   getExtensionConfiguration,
   getJenkinsfileValidationConfig
 } from "../../extension/ExtensionConfig";
+import type { PickerFlow } from "../../ui/PickerFlow";
 import type { JenkinsfileMatcher } from "../../validation/JenkinsfileMatcher";
 import { isWorkspaceJenkinsfile } from "../../validation/WorkspaceJenkinsfile";
 
@@ -13,7 +14,7 @@ export class LocalJenkinsfileResolver {
       getJenkinsfileValidationConfig(getExtensionConfiguration()).filePatterns
   ) {}
 
-  async resolve(uri?: vscode.Uri): Promise<vscode.Uri | undefined> {
+  async resolve(uri?: vscode.Uri, flow?: PickerFlow): Promise<vscode.Uri | undefined> {
     if (uri) {
       await this.requireDocument(uri);
       return uri;
@@ -24,6 +25,40 @@ export class LocalJenkinsfileResolver {
       return active.uri;
     }
 
+    const uris = await this.findCandidates();
+    if (uris.length === 0) {
+      void vscode.window.showInformationMessage(
+        "No workspace Jenkinsfile found. Open a workspace Jenkinsfile or check the configured Jenkinsfile patterns."
+      );
+      return undefined;
+    }
+
+    const selected =
+      uris.length === 1
+        ? uris[0]
+        : flow
+          ? await flow.pick("jenkinsfile", "Select the workspace Jenkinsfile to replay", async () =>
+              uris.map((value) => ({ label: vscode.workspace.asRelativePath(value, true), value }))
+            )
+          : (
+              await vscode.window.showQuickPick(
+                uris.map((candidate) => ({
+                  label: vscode.workspace.asRelativePath(candidate, true),
+                  uri: candidate
+                })),
+                {
+                  placeHolder: "Select the workspace Jenkinsfile to replay",
+                  matchOnDescription: true
+                }
+              )
+            )?.uri;
+    if (selected) {
+      await this.requireDocument(selected);
+    }
+    return selected;
+  }
+
+  private async findCandidates() {
     const candidates = new Map<string, vscode.Uri>();
     const patterns = this.getPatterns();
     const searches = (vscode.workspace.workspaceFolders ?? []).flatMap((folder) =>
@@ -39,35 +74,9 @@ export class LocalJenkinsfileResolver {
       }
     }
 
-    const uris = [...candidates.values()].sort((left, right) =>
+    return [...candidates.values()].sort((left, right) =>
       left.toString().localeCompare(right.toString())
     );
-    if (uris.length === 0) {
-      void vscode.window.showInformationMessage(
-        "No workspace Jenkinsfile found. Open a workspace Jenkinsfile or check the configured Jenkinsfile patterns."
-      );
-      return undefined;
-    }
-
-    const selected =
-      uris.length === 1
-        ? uris[0]
-        : (
-            await vscode.window.showQuickPick(
-              uris.map((candidate) => ({
-                label: vscode.workspace.asRelativePath(candidate, true),
-                uri: candidate
-              })),
-              {
-                placeHolder: "Select the workspace Jenkinsfile to replay",
-                matchOnDescription: true
-              }
-            )
-          )?.uri;
-    if (selected) {
-      await this.requireDocument(selected);
-    }
-    return selected;
   }
 
   async readContent(uri: vscode.Uri): Promise<string> {

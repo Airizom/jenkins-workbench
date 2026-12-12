@@ -2160,53 +2160,14 @@
           "when": "resourceScheme == jenkins-build-description"
         },
         {
-          "command": "jenkinsWorkbench.deleteBuild",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.keepBuildForever",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.stopKeepingBuild",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.editBuildDescription",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.editBuildDisplayName",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
           "command": "jenkinsWorkbench.newItem"
-        },
-        {
-          "command": "jenkinsWorkbench.enableJob",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.disableJob",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.renameJob",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.deleteJob",
-          "when": "view == jenkinsWorkbench.tree"
-        },
-        {
-          "command": "jenkinsWorkbench.copyJob",
-          "when": "view == jenkinsWorkbench.tree"
         },
         {
           "command": "jenkinsWorkbench.showNodeCapacity"
         },
         {
-          "command": "jenkinsWorkbench.jenkinsfile.validateActive"
+          "command": "jenkinsWorkbench.jenkinsfile.validateActive",
+          "when": "jenkinsWorkbench.jenkinsfileActive"
         },
         {
           "command": "jenkinsWorkbench.jenkinsfile.selectValidationEnvironment"
@@ -2216,10 +2177,6 @@
         },
         {
           "command": "jenkinsWorkbench.jenkinsfile.showValidationOutput"
-        },
-        {
-          "command": "jenkinsWorkbench.replayWithLocalJenkinsfile",
-          "when": "jenkinsWorkbench.workspaceJenkinsfileActive"
         },
         {
           "command": "jenkinsWorkbench.abortBuild.single",
@@ -2238,15 +2195,7 @@
           "when": "false"
         },
         {
-          "command": "jenkinsWorkbench.followBuild",
-          "when": "false"
-        },
-        {
-          "command": "jenkinsWorkbench.followQueueItem",
-          "when": "false"
-        },
-        {
-          "command": "jenkinsWorkbench.stopFollowing",
+          "command": "jenkinsWorkbench.filterJobsActive",
           "when": "false"
         }
       ]

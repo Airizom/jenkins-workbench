@@ -120,7 +120,7 @@ export interface BuildDetailsCurrentBuildProvider {
 }
 
 export const buildDetailsCurrentBuildProvider: BuildDetailsCurrentBuildProvider = {
-  getCurrentBuild: () => BuildDetailsPanel.getCurrentBuildContext()
+  getCurrentBuild: () => BuildDetailsPanel.getActiveBuildContext()
 };
 
 interface BuildDetailsPanelMutableServices {
@@ -295,6 +295,29 @@ export class BuildDetailsPanel {
       restored.environment,
       restored.state.buildUrl
     );
+  }
+
+  static getActiveBuildContext() {
+    return BuildDetailsPanel.activePanel()?.getBuildContext();
+  }
+
+  private static activePanel(): BuildDetailsPanel | undefined {
+    const current = BuildDetailsPanel.currentPanel;
+    if (
+      current &&
+      !current.disposed &&
+      current.currentLoadComplete &&
+      !current.navigationBusy &&
+      current.panel.visible &&
+      current.panel.active &&
+      !current.controller.hasPendingSelection()
+    )
+      return current;
+    return undefined;
+  }
+
+  static activeTarget() {
+    return BuildDetailsPanel.activePanel()?.controller.getBuildActionTarget();
   }
 
   /** The build shown in the open panel, or undefined when no build is loaded. */

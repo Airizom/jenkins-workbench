@@ -88,7 +88,10 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   const startPendingInputAction = usePendingInputActions(
     dispatch,
     postMessage,
-    state.processingInputActions
+    state.processingInputActions,
+    state.loadToken,
+    controls.actionTargetToken,
+    state.actionMenu?.inputRevision
   );
   const awaitingInput = useMemo(
     () =>

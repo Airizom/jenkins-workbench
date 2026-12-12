@@ -29,3 +29,12 @@ export function formatEnvironmentDisplayName(environment: { name?: string; url: 
   const name = environment.name?.trim();
   return name && name.length > 0 ? name : formatEnvironmentLabel(environment.url);
 }
+
+export function displayEnvironment(
+  environment: { name?: string; url: string; scope: string },
+  separator = " · "
+) {
+  const display = formatEnvironmentDisplayName(environment);
+  const host = formatEnvironmentLabel(environment.url);
+  return [display, environment.scope, ...(host !== display ? [host] : [])].join(separator);
+}

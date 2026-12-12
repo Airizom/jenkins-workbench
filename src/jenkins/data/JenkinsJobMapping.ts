@@ -8,6 +8,7 @@ export function mapJenkinsJob(client: JenkinsJobClassifier, job: JenkinsJob): Je
     name: job.name,
     url: job.url,
     color: job.color,
+    ...(job.buildable !== undefined && { buildable: job.buildable }),
     kind: client.classifyJob(job)
   };
 }

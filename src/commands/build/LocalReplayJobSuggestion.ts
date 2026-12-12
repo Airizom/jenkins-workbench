@@ -33,7 +33,9 @@ export async function resolveLocalReplayJobSuggestion(
     return {
       environment: state.environment,
       entry: {
-        name: state.jobName,
+        // The branch status uses a decoded display name. Keep the raw Jenkins name
+        // for identity checks, just as the job index does.
+        name: parsed?.fullPath.at(-1) ?? state.jobName,
         fullName: parsed?.fullPath.join(" / ") ?? state.jobName,
         url: state.jobUrl,
         kind: "pipeline",

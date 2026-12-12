@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { formatCompletionStatus } from "../../formatters/CompletionFormatters";
 import { formatActionError } from "../../formatters/ErrorFormatters";
+import { displayEnvironment } from "../../jenkins/EnvironmentLabels";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails, JenkinsQueueItem } from "../../jenkins/types";
@@ -1250,7 +1251,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     return true;
   }
 
-  async showFollowedBuilds(): Promise<void> {
+  async showFollowedBuilds(stopOnly = false): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -1261,10 +1262,14 @@ export class BuildCompletionTracker implements vscode.Disposable {
 
     const selected = await this.pickWhileFollowing(
       () => ({
-        placeholder: "Select a followed build",
+        placeholder: stopOnly
+          ? "Select a build or queue item to stop following"
+          : "Select a followed build",
         items: Array.from(this.registry.active(), (entry) => ({
           label: followLabel(entry.target),
-          description: entry.target.environment.name ?? entry.target.environment.url,
+          description: stopOnly
+            ? displayEnvironment(entry.target.environment)
+            : (entry.target.environment.name ?? entry.target.environment.url),
           value: entry
         }))
       }),
@@ -1274,6 +1279,11 @@ export class BuildCompletionTracker implements vscode.Disposable {
       return;
     }
 
+    if (stopOnly) {
+      const current = this.registry.current(selected);
+      if (this.canUseEntry(current)) this.remove(current, "user-stop");
+      return;
+    }
     const action = await this.pickWhileFollowing(() => {
       const entry = this.registry.current(selected);
       const labels =
@@ -1400,6 +1410,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     }
     const picker = vscode.window.createQuickPick<FollowPickerItem<T>>();
     picker.placeholder = initial.placeholder;
+    picker.matchOnDescription = true;
     picker.items = initial.items;
     return new Promise((resolve) => {
       const change = this.onDidChange(() => {

@@ -29,7 +29,7 @@ describe("JenkinsJobIndex", () => {
     const a = "https://jenkins.example.com/job/a/";
     const b = "https://jenkins.example.com/job/b/";
     const jobUrl = new URL("job/leaf/", a).href;
-    const getRootJobs = vi.fn(async () => [job("leaf", jobUrl, "job")]);
+    const getRootJobs = vi.fn(async () => [{ ...job("leaf", jobUrl, "job"), buildable: false }]);
     const getFolderJobs = vi.fn(async (_url: string) => []);
     const client = { getRootJobs, getFolderJobs, classifyJob: () => "job" };
     const data = new JenkinsDataService(
@@ -44,7 +44,7 @@ describe("JenkinsJobIndex", () => {
         }
       }
     );
-    await data.getAllJobsForEnvironment(environment);
+    assert.equal((await data.getAllJobsForEnvironment(environment))[0].buildable, false);
     await data.getJobsForFolder(environment, a);
     await data.getJobsForFolder(environment, b);
     const changes = new WatchedJobChanges(environment, [{ jobUrl, name: "leaf", color: "red" }]);
@@ -53,6 +53,7 @@ describe("JenkinsJobIndex", () => {
     assert.ok(!changes.matches(`builds-summary-20:${b}`));
     await data.invalidateWatchedJobs(environment, changes);
     assert.equal((await data.getAllJobsForEnvironment(environment))[0].color, "red");
+    assert.equal((await data.getAllJobsForEnvironment(environment))[0].buildable, undefined);
     assert.equal(getRootJobs.mock.calls.length, 1);
     await data.getJobsForFolder(environment, a);
     await data.getJobsForFolder(environment, b);

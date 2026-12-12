@@ -29,7 +29,7 @@ const primary = { id: "primary" } as WorkbenchTreeElement;
 const other = { id: "other" } as WorkbenchTreeElement;
 const currentSelection = [primary, other];
 
-function setup() {
+function setup(palette?: BulkCommandDependencies["palette"]) {
   const run = vi.fn(async () => undefined);
   const handleArtifactAction = vi.fn(async () => undefined);
   const resolve = vi.fn(
@@ -37,6 +37,7 @@ function setup() {
       item ? (selection?.includes(item) ? [...selection] : [item]) : [...currentSelection]
   );
   const bulk: BulkCommandDependencies = {
+    palette,
     bulkActionService: { run },
     treeBulkSelection: { resolve }
   };
@@ -88,6 +89,12 @@ const actions = [
 beforeEach(() => commands.clear());
 
 describe("bulk command registration", () => {
+  it("never substitutes the current tree selection for a null argument", async () => {
+    const { resolve, run } = setup({} as never);
+    await invoke("unpinJob", null as never);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
   it.each([false, true])(
     "registers archive download for a build with isBuilding=%s",
     async (isBuilding) => {
@@ -125,7 +132,19 @@ describe("bulk command registration", () => {
   });
 
   it.each(actions)(
-    "uses the current tree selection for palette command %s",
+    "opens the independent picker for %s and honors cancellation",
+    async (command) => {
+      const select = vi.fn().mockResolvedValue(undefined);
+      const { run, resolve } = setup({ run: select } as never);
+      await invoke(command);
+      expect(select).toHaveBeenCalledTimes(1);
+      expect(resolve).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(actions)(
+    "preserves the legacy tree selection fallback when %s is registered without a picker",
     async (command, action) => {
       const { run, resolve } = setup();
       await invoke(command);

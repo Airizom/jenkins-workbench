@@ -98,10 +98,11 @@ export class JenkinsPendingInputDataOperations {
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     inputId: string,
-    abortUrl?: string
+    abortUrl?: string,
+    isCurrent?: () => boolean
   ): Promise<void> {
     await this.runInputAction(environment, buildUrl, (client) =>
-      client.abortInput(buildUrl, inputId, abortUrl)
+      client.abortInput(buildUrl, inputId, abortUrl, ...(isCurrent ? [isCurrent] : []))
     );
   }
 

@@ -8,6 +8,8 @@ let inputBoxResult: string | undefined;
 vi.doMock("vscode", () => ({
   ...vscodeStub,
   window: {
+    showErrorMessage: vi.fn(),
+    showInformationMessage: vi.fn(),
     showInputBox: async (options: Record<string, unknown>) => {
       inputBoxOptions.push(options);
       return inputBoxResult;
@@ -51,5 +53,23 @@ describe("NodeActionService.promptOfflineReason", () => {
     inputBoxResult = undefined;
     const service = new NodeActionService({} as never);
     assert.equal(await service.promptOfflineReason("agent-1"), undefined);
+  });
+});
+
+describe("NodeActionService.launchNodeAgent", () => {
+  it("checks the selected controller before sending a launch request", async () => {
+    const launchNodeAgent = vi
+      .fn()
+      .mockResolvedValue({ status: "not_launchable", details: { manualLaunchAllowed: true } });
+    const service = new NodeActionService({ launchNodeAgent } as never);
+    const environment = { scope: "global" as const, environmentId: "ci", url: "https://ci.test/" };
+    const target = { environment, nodeUrl: `${environment.url}computer/agent/`, label: "agent" };
+    const stale = () => {
+      throw new Error("Controller changed");
+    };
+    assert.equal(await service.launchNodeAgent({ ...target, assertCurrent: stale }), false);
+    assert.equal(launchNodeAgent.mock.calls.length, 0);
+    assert.equal(await service.launchNodeAgent(target), false);
+    assert.deepEqual(launchNodeAgent.mock.calls, [[environment, target.nodeUrl]]);
   });
 });

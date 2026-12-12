@@ -27,9 +27,11 @@ import {
   disableJob,
   enableJob,
   type JobActionDependencies,
+  type JobActionInput,
   newItem,
   renameJob,
-  scanMultibranch
+  scanMultibranch,
+  scanMultibranchTarget
 } from "./job/JobActionHandlers";
 import { viewJobConfig } from "./job/JobCommandHandlers";
 import type { JobConfigUpdateWorkflow } from "./job/JobConfigUpdateWorkflow";
@@ -39,6 +41,13 @@ import {
 } from "./job/JobNewItemTargetResolver";
 import { JobNewItemWorkflow } from "./job/JobNewItemWorkflow";
 import { previewWorkspaceFile } from "./job/JobWorkspaceHandlers";
+import {
+  type JobStateFilter,
+  pickJobForAction,
+  pickMultibranch,
+  pickWorkspaceFile
+} from "./palette/JobPicker";
+import type { PaletteTargets } from "./palette/PaletteTargets";
 
 export function registerJobCommands(
   context: vscode.ExtensionContext,
@@ -55,7 +64,8 @@ export function registerJobCommands(
   bindingStore: JenkinsDiagnosticProfileBindingStore,
   repositoryLinkStore: JenkinsRepositoryLinkStore,
   scanService: MultibranchScanService,
-  scanLogViewer: MultibranchScanLogViewer
+  scanLogViewer: MultibranchScanLogViewer,
+  palette?: PaletteTargets
 ): void {
   const newItemTargetResolver = new JobNewItemTargetResolver(environmentStore);
   const newItemWorkflow = new JobNewItemWorkflow({
@@ -77,10 +87,27 @@ export function registerJobCommands(
     refreshHost
   };
 
+  function withJob(
+    title: string,
+    run: (item?: JobActionInput) => Promise<void>,
+    state?: JobStateFilter
+  ) {
+    return async (item?: JobTreeItem | PipelineTreeItem) => {
+      if (item !== undefined || !palette) return run(item);
+      const target = await palette.run(title, (flow) => pickJobForAction(palette, flow, state));
+      if (target) await run(target);
+    };
+  }
+
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "jenkinsWorkbench.viewMultibranchScanLog",
-      async (item?: JenkinsFolderTreeItem | MultibranchScanTarget) => {
+      async (argument?: JenkinsFolderTreeItem | MultibranchScanTarget) => {
+        const item =
+          argument === undefined && palette
+            ? await palette.run("View Scan Log", (flow) => pickMultibranch(palette, flow))
+            : argument;
+        if (argument === undefined && palette && !item) return;
         if (!item || ("folderKind" in item && item.folderKind !== "multibranch")) {
           void vscode.window.showInformationMessage(
             "Select a multibranch folder to view its scan log."
@@ -99,12 +126,11 @@ export function registerJobCommands(
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.viewJobConfig",
-      (item?: JobTreeItem | PipelineTreeItem) =>
-        viewJobConfig(dataService, jobConfigPreviewer, item)
+      withJob("View Job Config", (item) => viewJobConfig(dataService, jobConfigPreviewer, item))
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.updateJobConfig",
-      (item?: JobTreeItem | PipelineTreeItem) => workflow.startUpdate(item)
+      withJob("Update Job Config", (item) => workflow.startUpdate(item))
     ),
     vscode.commands.registerCommand("jenkinsWorkbench.submitJobConfig", (uri?: vscode.Uri) =>
       workflow.submitDraft(refreshHost, uri)
@@ -114,31 +140,43 @@ export function registerJobCommands(
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.scanMultibranch",
-      (item?: JenkinsFolderTreeItem) => scanMultibranch(actionDeps, item)
+      async (item?: JenkinsFolderTreeItem) => {
+        if (item !== undefined || !palette) return scanMultibranch(actionDeps, item);
+        const target = await palette.run("Scan Repository Now", (flow) =>
+          pickMultibranch(palette, flow, "scan")
+        );
+        if (target) await scanMultibranchTarget(actionDeps, target);
+      }
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.enableJob",
-      (item?: JobTreeItem | PipelineTreeItem) => enableJob(actionDeps, item)
+      withJob("Enable Job", (item) => enableJob(actionDeps, item), "disabled")
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.disableJob",
-      (item?: JobTreeItem | PipelineTreeItem) => disableJob(actionDeps, item)
+      withJob("Disable Job", (item) => disableJob(actionDeps, item), "enabled")
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.renameJob",
-      (item?: JobTreeItem | PipelineTreeItem) => renameJob(actionDeps, item)
+      withJob("Rename Job", (item) => renameJob(actionDeps, item))
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.deleteJob",
-      (item?: JobTreeItem | PipelineTreeItem) => deleteJob(actionDeps, item)
+      withJob("Delete Job", (item) => deleteJob(actionDeps, item))
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.copyJob",
-      (item?: JobTreeItem | PipelineTreeItem) => copyJob(actionDeps, item)
+      withJob("Copy Job", (item) => copyJob(actionDeps, item))
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.previewWorkspaceFile",
-      (item?: WorkspaceFileTreeItem) => previewWorkspaceFile(workspacePreviewer, item)
+      async (item?: WorkspaceFileTreeItem) => {
+        if (item !== undefined || !palette) return previewWorkspaceFile(workspacePreviewer, item);
+        const target = await palette.run("Preview Workspace File", (flow) =>
+          pickWorkspaceFile(palette, flow)
+        );
+        if (target) await previewWorkspaceFile(workspacePreviewer, target);
+      }
     )
   );
 

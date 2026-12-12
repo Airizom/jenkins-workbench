@@ -1,4 +1,6 @@
 export interface JenkinsClientOptions {
+  /** Ordinary extension clients must still address the registered controller at send time. */
+  isCurrentController?: () => boolean;
   baseUrl: string;
   username?: string;
   token?: string;
@@ -35,6 +37,7 @@ export interface JenkinsJob {
   url: string;
   _class?: string;
   color?: string;
+  buildable?: boolean;
   lastCompletedBuild?: JenkinsBuildSummary;
   lastBuild?: JenkinsBuildSummary;
   lastSuccessfulBuild?: JenkinsBuildSummary;
@@ -235,6 +238,7 @@ export interface JenkinsInputParameterSubmission {
 }
 
 export interface JenkinsInputProceedOptions {
+  isCurrent?: () => boolean;
   params?: JenkinsInputParameterSubmission[];
   proceedText?: string;
   proceedUrl?: string;
@@ -389,9 +393,12 @@ export interface JenkinsNode {
   numExecutors?: number;
   busyExecutors?: number;
   executors?: JenkinsNodeExecutor[];
+  oneOffExecutors?: JenkinsNodeExecutor[];
 }
 
 export interface JenkinsNodeExecutable {
+  _class?: string;
+  queueId?: number;
   number?: number;
   url?: string;
   displayName?: string;
@@ -427,7 +434,6 @@ export interface JenkinsNodeDetails extends JenkinsNode {
   idle?: boolean;
   monitorData?: Record<string, unknown>;
   loadStatistics?: Record<string, unknown>;
-  oneOffExecutors?: JenkinsNodeExecutor[];
 }
 
 export interface JenkinsQueueTask {

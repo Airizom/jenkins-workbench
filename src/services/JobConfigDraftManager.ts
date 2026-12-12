@@ -11,6 +11,8 @@ export type JobConfigDraft = {
   label: string;
   originalUri: vscode.Uri;
   originalXml: string;
+  verify?: () => Promise<void>;
+  current?: () => boolean;
   lastSubmittedXml?: string;
 };
 

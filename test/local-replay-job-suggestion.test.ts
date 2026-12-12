@@ -51,6 +51,23 @@ describe("local replay job suggestion", () => {
     });
   });
 
+  it("keeps Jenkins' encoded branch name for buildable job verification", async () => {
+    const resolve = await fixture();
+    const workflow = {
+      listRepositories: () => [repository("/workspace")],
+      resolveCurrentBranchStateForRepository: async () => ({
+        ...matched,
+        state: {
+          ...matched.state,
+          jobName: "feature/auth",
+          jobUrl: "https://jenkins.example/job/project/job/feature%252Fauth/"
+        }
+      })
+    } as unknown as CurrentBranchWorkflowService;
+    const suggestion = await resolve(uri("/workspace/Jenkinsfile"), workflow);
+    expect(suggestion?.entry.name).toBe("feature%2Fauth");
+  });
+
   it("does not guess for files outside repositories or duplicate ambiguous roots", async () => {
     const resolve = await fixture();
     const lookup = vi.fn();

@@ -82,6 +82,7 @@ export function buildActionMenu(state: BuildDetailsPanelState): BuildActionMenu 
   const target = panelBuildActionTarget(state);
   return {
     targetToken: state.actionTargetToken,
+    inputRevision: state.inputRevision,
     actions: target ? availableBuildActions(target, !!state.currentDetails?.keepLog) : []
   };
 }

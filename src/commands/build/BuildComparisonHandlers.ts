@@ -7,7 +7,7 @@ import { type ComparisonMode, findComparisonBaselines } from "../../history/Buil
 import { HISTORY_SEARCH_LIMIT, type HistoryService } from "../../history/HistoryService";
 import type { JenkinsBuild } from "../../jenkins/JenkinsClient";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
-import { parseBuildUrl, resolveBuildMutationTarget } from "../../jenkins/urls";
+import { buildActionUrl, parseBuildUrl, resolveBuildMutationTarget } from "../../jenkins/urls";
 import type { BuildComparePanelLauncher } from "../../panels/BuildComparePanelLauncher";
 import type { BuildActionGuard } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTreeItem } from "../../tree/TreeItems";
@@ -38,18 +38,8 @@ export async function compareWithBuild(
   await compareBuildTarget(dataService, launcher, history, target, "pick", () => true);
 }
 
-export async function compareBuildTarget(
-  dataService: BuildSource,
-  launcher: Launcher,
-  history: HistoryService,
-  target: BuildActionTarget,
-  mode: ComparisonMode,
-  active: BuildActionGuard,
-  signal?: AbortSignal
-): Promise<void> {
-  const { environment, buildNumber, label } = target;
-  const request = history.guard({ environment, active: () => active() && !signal?.aborted });
-  if (!request.active()) return;
+function resolveComparisonTarget(target: BuildActionTarget) {
+  const { environment, buildNumber } = target;
   if (target.isBuilding !== false) {
     void vscode.window.showInformationMessage(
       "Build comparison is only available for completed builds."
@@ -70,20 +60,40 @@ export async function compareBuildTarget(
     void vscode.window.showInformationMessage(MISSING_JOB);
     return;
   }
+  return { run, jobUrl };
+}
+
+export async function compareBuildTarget(
+  dataService: BuildSource,
+  launcher: Launcher,
+  history: HistoryService,
+  target: BuildActionTarget,
+  mode: ComparisonMode,
+  active: BuildActionGuard,
+  signal?: AbortSignal,
+  selectedBaseline?: BuildActionTarget
+): Promise<void> {
+  const { environment, buildNumber, label } = target;
+  const request = history.guard({ environment, active: () => active() && !signal?.aborted });
+  if (!request.active()) return;
+  const resolved = resolveComparisonTarget(target);
+  if (!resolved) return;
+  const { run, jobUrl } = resolved;
 
   try {
-    const { builds, incomplete, bounded, targetQueueId, targetResult } =
-      await findComparisonBaselines(dataService, history, {
-        ...request,
-        jobUrl,
-        canonicalJobUrl: new URL("../", run.identity).href,
-        targetNumber: buildNumber,
-        targetQueueId: target.queueId,
-        targetResult: target.result,
-        observeTarget: active,
-        mode,
-        signal
-      });
+    const { builds, incomplete, bounded, targetQueueId, targetResult } = selectedBaseline
+      ? explicitBaseline(target, run.identity, selectedBaseline)
+      : await findComparisonBaselines(dataService, history, {
+          ...request,
+          jobUrl,
+          canonicalJobUrl: new URL("../", run.identity).href,
+          targetNumber: buildNumber,
+          targetQueueId: target.queueId,
+          targetResult: target.result,
+          observeTarget: active,
+          mode,
+          signal
+        });
     if (!request.active()) return;
     if (!builds.length) {
       showMissingBaseline(mode, label, incomplete, bounded);
@@ -91,7 +101,7 @@ export async function compareBuildTarget(
     }
 
     const baselineBuildUrl =
-      mode === "pick"
+      mode === "pick" && !selectedBaseline
         ? (await promptForComparisonBuild(label, builds, signal))?.buildUrl
         : builds[0].url;
     const baseline = builds.find((build) => build.url === baselineBuildUrl);
@@ -127,6 +137,36 @@ export async function compareBuildTarget(
       );
     }
   }
+}
+
+/** Recheck a palette baseline before handing both numbered runs to the panel. */
+function explicitBaseline(
+  target: BuildActionTarget,
+  targetIdentity: string,
+  baseline: BuildActionTarget
+) {
+  const { environment, buildNumber, buildUrl, sourceUrlKind, isBuilding, result, queueId } =
+    baseline;
+  const run = resolveBuildMutationTarget(environment.url, buildUrl, buildNumber, sourceUrlKind);
+  const expected = buildActionUrl(new URL("../", targetIdentity).href, `${buildNumber}/`);
+  if (
+    !run ||
+    run.identity !== expected ||
+    environment.scope !== target.environment.scope ||
+    environment.environmentId !== target.environment.environmentId ||
+    buildNumber >= target.buildNumber ||
+    isBuilding !== false ||
+    !result?.trim()
+  ) {
+    throw new Error("Choose an earlier completed build of the same job.");
+  }
+  return {
+    builds: [{ url: run.url, number: buildNumber, queueId, result, building: false }],
+    targetQueueId: target.queueId,
+    targetResult: target.result,
+    incomplete: false,
+    bounded: false
+  };
 }
 
 function showMissingBaseline(

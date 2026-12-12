@@ -3431,6 +3431,24 @@ describe("BuildCompletionTracker", () => {
     assert.equal(window.createQuickPick.mock.calls.length, 0);
   });
 
+  it("stops the chosen subscription directly from the Stop Following palette picker", async () => {
+    const { tracker, actions } = createHarness(() => ({ building: true }));
+    const first = createBuild(1);
+    const second = createBuild(2);
+    tracker.follow(first);
+    tracker.follow(second);
+    const stop = tracker.showFollowedBuilds(true);
+    expect(picker.placeholder).toContain("stop following");
+    expect(picker.items[0].description).toContain("Primary · global · jenkins.example");
+    picker.select(1);
+    await stop;
+    expect(tracker.isFollowingBuild(first.environment, first.buildUrl)).toBe(true);
+    expect(tracker.isFollowingBuild(second.environment, second.buildUrl)).toBe(false);
+    expect(window.createQuickPick).toHaveBeenCalledTimes(1);
+    expect(actions.showBuildDetails).not.toHaveBeenCalled();
+    tracker.dispose();
+  });
+
   it("opens build details or stops following from the followed builds picker", async () => {
     const { tracker, actions } = createHarness(() => ({ building: true }));
     const first = createBuild(1);

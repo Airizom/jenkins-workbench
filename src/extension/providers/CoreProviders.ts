@@ -207,12 +207,16 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
     browserSsoAuthenticator: (_container) => new BrowserSsoAuthenticationService(),
     clientProvider: (container) =>
       new JenkinsClientProvider(container.get("environmentStore"), {
+        isCurrentController: ({ scope, environmentId, url }) =>
+          container.get("environmentStore").isCurrentController(scope, environmentId, url),
         browserSsoAuthenticator: container.get("browserSsoAuthenticator"),
         requestTimeoutMs: options.requestTimeoutMs
       }),
     dataService: (container) => {
       const buildParameterRequestPreparer = new BuildParameterRequestPreparerService();
       return new JenkinsDataService(container.get("clientProvider"), {
+        isCurrentController: ({ scope, environmentId, url }) =>
+          container.get("environmentStore").isCurrentController(scope, environmentId, url),
         cacheTtlMs: options.cacheTtlMs,
         maxCacheEntries: options.maxCacheEntries,
         buildParameterRequestPreparer

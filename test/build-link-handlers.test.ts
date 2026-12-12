@@ -546,6 +546,21 @@ describe("openBuild", () => {
     assert.equal(inputPrompts[2].value, undefined);
   });
 
+  it("does not prefill embedded credentials, Workbench payload credentials or query tokens", async () => {
+    const { deps } = createDeps();
+    const url = "https://u:p@ci.example/job/app/2/";
+    const payload = Buffer.from(JSON.stringify({ url })).toString("base64url");
+    for (const secret of [
+      url,
+      `vscode://airizom.jenkins-workbench/build?payload=${payload}`,
+      "https://ci.example/job/app/2/?token=value"
+    ]) {
+      clipboard.text = secret;
+      await openBuild(deps);
+      assert.equal(inputPrompts.at(-1)?.value, undefined);
+    }
+  });
+
   it("requires a job item for Open Build by Number", async () => {
     const { deps } = createDeps();
     await openBuildByNumber(deps, undefined);

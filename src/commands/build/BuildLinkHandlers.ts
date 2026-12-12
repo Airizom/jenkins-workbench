@@ -55,6 +55,11 @@ export interface OpenBuildDependencies {
   jobDeepLinkHandler: Pick<JenkinsWorkbenchDeepLinkJobHandler, "revealJob">;
   /** Resolves the job linked to the current Git branch without prompting. */
   resolveCurrentBranchJob?: () => BuildNumberContext | undefined;
+  pickReference?: (
+    prompt: string,
+    initial: string | undefined,
+    context?: BuildNumberContext
+  ) => Promise<{ text: string; job?: BuildNumberContext } | undefined>;
 }
 
 /** Tree items the open and copy commands accept; builds carry buildUrl, jobs carry jobUrl. */
@@ -111,13 +116,13 @@ export async function openBuild(
   }
 
   await withActionErrorMessage("Unable to open build", async () => {
-    const reference = classifyOpenBuildInput(input);
+    const reference = classifyOpenBuildInput(input.text);
     if (reference.kind === "invalid") {
       void vscode.window.showErrorMessage(reference.message);
       return;
     }
     if (reference.kind === "number") {
-      const jobContext = context ?? (await promptForJobContext(deps));
+      const jobContext = context ?? input.job ?? (await promptForJobContext(deps));
       if (jobContext) {
         await showBuild(deps, {
           environment: jobContext.environment,
@@ -253,7 +258,7 @@ function jobUrlForBuild(buildUrl: string, environmentUrl: string): string | unde
 async function promptForBuildReference(
   deps: OpenBuildDependencies,
   context: BuildNumberContext | undefined
-): Promise<string | undefined> {
+): Promise<{ text: string; job?: BuildNumberContext } | undefined> {
   const jobLabel = context ? formatJobUrlLabel(context.jobUrl, context.environment.url) : undefined;
   const prompt = jobLabel
     ? `Paste a Jenkins or Workbench URL, or enter a build number of ${jobLabel}${
@@ -261,7 +266,8 @@ async function promptForBuildReference(
       }.`
     : "Paste a Jenkins build, job, or Workbench URL, or enter a build number.";
   const value = await readClipboardPrefill(deps);
-  return vscode.window.showInputBox({
+  if (deps.pickReference) return deps.pickReference(prompt, value, context);
+  const text = await vscode.window.showInputBox({
     title: "Open Build",
     prompt,
     placeHolder: jobLabel ? "123 or https://jenkins.example/job/app/123/" : undefined,
@@ -275,6 +281,7 @@ async function promptForBuildReference(
       return reference.kind === "invalid" ? reference.message : undefined;
     }
   });
+  return text === undefined ? undefined : { text };
 }
 
 async function readClipboardPrefill(deps: OpenBuildDependencies): Promise<string | undefined> {
@@ -287,6 +294,19 @@ async function readClipboardPrefill(deps: OpenBuildDependencies): Promise<string
     if (reference.kind !== "url") {
       return undefined;
     }
+    // Never put embedded credentials or arbitrary query strings in a prefilled input.
+    const pasted = new URL(text);
+    const link = parseWorkbenchDeepLinkText(text);
+    if (
+      pasted.username ||
+      pasted.password ||
+      pasted.hash ||
+      reference.url.search ||
+      reference.url.hash ||
+      (link?.ok &&
+        (link.url.username || link.url.password || !pasted.search.startsWith("?payload=")))
+    )
+      return;
     return (await deps.environmentUrlResolver.hasMatch(reference.url)) ? text : undefined;
   } catch {
     return undefined;
@@ -328,8 +348,8 @@ async function promptForJobContext(
   return { environment: match.environment, jobUrl: resolved.jobUrl };
 }
 
-async function resolvePastedReference(
-  deps: OpenBuildDependencies,
+export async function resolvePastedReference(
+  deps: Pick<OpenBuildDependencies, "dataService">,
   url: URL,
   match: { environmentUrl: string; environment: JenkinsEnvironmentRef }
 ): Promise<ResolvedBuildReference & { selectedRun?: BuildRunExpectation }> {
@@ -349,7 +369,7 @@ async function resolvePastedReference(
 }
 
 async function confirmNumberedRun(
-  deps: OpenBuildDependencies,
+  deps: Pick<OpenBuildDependencies, "dataService">,
   environment: JenkinsEnvironmentRef,
   buildUrl: string,
   number: number
@@ -449,8 +469,8 @@ async function openPermalink(
   await showBuild(deps, { environment, buildUrl, selectedRun });
 }
 
-async function resolvePermalinkRun(
-  deps: OpenBuildDependencies,
+export async function resolvePermalinkRun(
+  deps: Pick<OpenBuildDependencies, "dataService">,
   environment: JenkinsEnvironmentRef,
   jobUrl: string,
   build: JenkinsBuild

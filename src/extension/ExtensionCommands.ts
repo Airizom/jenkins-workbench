@@ -56,7 +56,9 @@ export function registerExtensionCommands(
   const currentBranchWorkflowService = container.lazy("currentBranchWorkflowService");
   const diagnosticBindingStore = container.lazy("diagnosticBindingStore");
   const buildDiagnosticsCoordinator = container.lazy("buildDiagnosticsCoordinator");
+  const palette = container.lazy("paletteTargets");
   const bulk = {
+    palette,
     bulkActionService: container.lazy("bulkActionService"),
     treeBulkSelection: container.lazy("treeBulkSelection")
   };
@@ -95,21 +97,26 @@ export function registerExtensionCommands(
       descriptionDraftManager: buildDescriptionDraftManager
     },
     bulk,
-    container.lazy("historyService")
+    container.lazy("historyService"),
+    palette
   );
 
-  registerBuildFollowCommands(context, buildCompletionTracker);
-  registerBuildLinkCommands(context, {
-    dataService,
-    buildDetailsPanelLauncher,
-    // Reads the open panel directly so palette copies don't build the launcher's services.
-    currentBuild: buildDetailsCurrentBuildProvider,
-    environmentUrlResolver: container.lazy("environmentUrlResolver"),
-    jobDeepLinkHandler: container.lazy("jobDeepLinkHandler"),
-    currentBranchWorkflowService
-  });
+  registerBuildFollowCommands(context, buildCompletionTracker, palette);
+  registerBuildLinkCommands(
+    context,
+    {
+      dataService,
+      buildDetailsPanelLauncher,
+      // Reads the open panel directly so palette copies don't build the launcher's services.
+      currentBuild: buildDetailsCurrentBuildProvider,
+      environmentUrlResolver: container.lazy("environmentUrlResolver"),
+      jobDeepLinkHandler: container.lazy("jobDeepLinkHandler"),
+      currentBranchWorkflowService
+    },
+    palette
+  );
 
-  registerCurrentBranchCommands(context, currentBranchWorkflowService);
+  registerCurrentBranchCommands(context, currentBranchWorkflowService, palette);
   registerHistoryCommands(
     context,
     dataService,
@@ -132,12 +139,13 @@ export function registerExtensionCommands(
     diagnosticBindingStore,
     container.lazy("repositoryLinkStore"),
     container.lazy("multibranchScanService"),
-    container.lazy("multibranchScanLogViewer")
+    container.lazy("multibranchScanLogViewer"),
+    palette
   );
 
   registerBuildDiagnosticCommands(context, buildDiagnosticsCoordinator);
 
-  registerNodeCommands(context, dataService, refreshHost, environmentStore);
+  registerNodeCommands(context, dataService, refreshHost, environmentStore, palette);
   registerNodeCapacityCommands(
     context,
     dataService,
@@ -152,7 +160,14 @@ export function registerExtensionCommands(
 
   registerPinCommands(context, dataService, pinStore, refreshHost, bulk);
 
-  registerSearchCommands(context, environmentStore, dataService, viewStateStore, treeNavigator);
+  registerSearchCommands(
+    context,
+    environmentStore,
+    dataService,
+    viewStateStore,
+    treeNavigator,
+    palette
+  );
 
   registerRefreshCommands(context, treeDataProvider, treeExpansionState, refreshHost);
 

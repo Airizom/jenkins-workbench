@@ -1,4 +1,5 @@
 import { trimToUndefined } from "../../shared/stringValues";
+import { CancellationError } from "../errors";
 import type {
   JenkinsClient,
   JenkinsModeCreateKind,
@@ -28,8 +29,12 @@ export class JenkinsQueueAndJobManagementOperations {
     return this.runBuildAction(environment, (client) => client.getQueueItem(queueId));
   }
 
-  async cancelQueueItem(environment: JenkinsEnvironmentRef, queueId: number): Promise<void> {
-    await this.runBuildAction(environment, (client) => client.cancelQueueItem(queueId));
+  async cancelQueueItem(
+    environment: JenkinsEnvironmentRef,
+    queueId: number,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.runBuildAction(environment, (client) => client.cancelQueueItem(queueId, isCurrent));
   }
 
   async enableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
@@ -115,6 +120,7 @@ export class JenkinsQueueAndJobManagementOperations {
     try {
       return await action(client);
     } catch (error) {
+      if (error instanceof CancellationError) throw error;
       throw mapError(error);
     }
   }

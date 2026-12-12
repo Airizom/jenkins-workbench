@@ -47,6 +47,10 @@ class TestQuickPick {
     return { dispose: () => undefined };
   }
 
+  onDidTriggerButton(): { dispose(): void } {
+    return { dispose: () => undefined };
+  }
+
   onDidHide(listener: () => void): { dispose(): void } {
     this.hideListener = listener;
     return { dispose: () => undefined };
@@ -135,9 +139,10 @@ describe("registerSearchCommands", () => {
       throw new Error("Go to Job command was not registered.");
     }
     await goToJobCommand();
+    await vi.waitFor(() => expect(tokenSources).toHaveLength(1));
     quickPick.hide();
 
-    expect(tokenSources).toHaveLength(1);
+    await vi.waitFor(() => expect(quickPick.disposed).toBe(true));
     expect(tokenSources[0].cancelCalled).toBe(true);
     expect(tokenSources[0].disposeCalled).toBe(true);
     expect(quickPick.disposed).toBe(true);
@@ -203,6 +208,7 @@ describe("registerSearchCommands", () => {
               {
                 name: "Alpha",
                 fullName: "Alpha",
+                path: [{ name: "Alpha" }],
                 url: "https://slow.example/job/alpha/"
               }
             ];
@@ -211,6 +217,7 @@ describe("registerSearchCommands", () => {
               {
                 name: "Zulu",
                 fullName: "Zulu",
+                path: [{ name: "Zulu" }],
                 url: "https://jenkins.example/job/zulu/"
               }
             ];
@@ -287,11 +294,28 @@ describe("registerSearchCommands", () => {
       {
         async *iterateJobsForEnvironment() {
           yield [
-            { name: "Mike", fullName: "Mike", url: "https://jenkins.example/job/mike/" },
-            { name: "Zulu", fullName: "Zulu", url: "https://jenkins.example/job/zulu/" }
+            {
+              name: "Mike",
+              fullName: "Mike",
+              path: [{ name: "Mike" }],
+              url: "https://jenkins.example/job/mike/"
+            },
+            {
+              name: "Zulu",
+              fullName: "Zulu",
+              path: [{ name: "Zulu" }],
+              url: "https://jenkins.example/job/zulu/"
+            }
           ];
           await secondBatchGate;
-          yield [{ name: "Alpha", fullName: "Alpha", url: "https://jenkins.example/job/alpha/" }];
+          yield [
+            {
+              name: "Alpha",
+              fullName: "Alpha",
+              path: [{ name: "Alpha" }],
+              url: "https://jenkins.example/job/alpha/"
+            }
+          ];
         }
       } as unknown as JenkinsDataService,
       {} as JenkinsViewStateStore,
@@ -381,9 +405,7 @@ describe("registerSearchCommands", () => {
     await vi.waitFor(() => expect(quickPick.busy).toBe(false));
 
     expect(showWarningMessage).toHaveBeenCalledTimes(1);
-    expect(showWarningMessage).toHaveBeenCalledWith(
-      "Unable to load jobs for https://jenkins.example/: connection failed"
-    );
+    expect(showWarningMessage).toHaveBeenCalledWith("jenkins.example • connection failed");
   });
 });
 
@@ -483,7 +505,7 @@ describe("goToJob edge cases", () => {
     await vi.waitFor(() => expect(observedToken).toBeDefined());
 
     quickPick.hide();
-    expect(observedToken?.isCancellationRequested).toBe(true);
+    await vi.waitFor(() => expect(observedToken?.isCancellationRequested).toBe(true));
 
     const { CancellationError } = await import("../src/jenkins/JenkinsDataService");
     failLoad?.(new CancellationError());
@@ -514,12 +536,17 @@ describe("goToJob edge cases", () => {
     expect(showInformationMessage).toHaveBeenCalledWith(
       "No jobs found with current search settings."
     );
-    expect(quickPick.items).toEqual([]);
+    expect(quickPick.items).toMatchObject([{ label: "$(refresh) Refresh" }]);
   });
 
   it("de-duplicates repeated job URLs within an environment", async () => {
     const quickPick = new TestQuickPick();
-    const job = { name: "Alpha", fullName: "Alpha", url: "https://jenkins.example/job/alpha/" };
+    const job = {
+      name: "Alpha",
+      fullName: "Alpha",
+      path: [{ name: "Alpha" }],
+      url: "https://jenkins.example/job/alpha/"
+    };
 
     const commands = await loadSearchCommands({
       quickPick,

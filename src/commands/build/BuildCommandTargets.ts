@@ -16,6 +16,8 @@ import type { BuildTreeItem } from "../../tree/TreeItems";
 export interface JenkinsJobTarget {
   environment: JenkinsEnvironmentRef;
   jobUrl: string;
+  /** Scoped storage keys only. Jenkins requests use jobUrl. */
+  aliases?: readonly string[];
   label: string;
 }
 

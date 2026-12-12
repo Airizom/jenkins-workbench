@@ -410,8 +410,18 @@ export class JenkinsBuildsApi {
     await this.pendingInputClient.proceedInput(buildUrl, inputId, options);
   }
 
-  async abortInput(buildUrl: string, inputId: string, abortUrl?: string): Promise<void> {
-    await this.pendingInputClient.abortInput(buildUrl, inputId, abortUrl);
+  async abortInput(
+    buildUrl: string,
+    inputId: string,
+    abortUrl?: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.pendingInputClient.abortInput(
+      buildUrl,
+      inputId,
+      abortUrl,
+      ...(isCurrent ? [isCurrent] : [])
+    );
   }
 
   private async triggerParameterlessBuild(

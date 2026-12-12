@@ -46,16 +46,21 @@ export class JenkinsWatchStore
     return this.isTracked(scope, environmentId, jobUrl);
   }
 
-  async addWatch(scope: EnvironmentScope, entry: StoredWatchedJobEntry): Promise<void> {
-    await this.addOrUpdate(scope, entry, mergeScopedJobEntryMetadata);
+  async addWatch(
+    scope: EnvironmentScope,
+    entry: StoredWatchedJobEntry,
+    assertCurrent?: () => void
+  ): Promise<void> {
+    await this.addOrUpdate(scope, entry, mergeScopedJobEntryMetadata, assertCurrent);
   }
 
   async removeWatch(
     scope: EnvironmentScope,
     environmentId: string,
-    jobUrl: string
+    jobUrl: string,
+    assertCurrent?: () => void
   ): Promise<boolean> {
-    return this.remove(scope, environmentId, jobUrl);
+    return this.remove(scope, environmentId, jobUrl, assertCurrent);
   }
 
   async removeWatchesForEnvironment(scope: EnvironmentScope, environmentId: string): Promise<void> {

@@ -1,6 +1,8 @@
 import type { BuildParameterRequestPreparer } from "./BuildParameterRequests";
 
+import type { JenkinsEnvironmentRef } from "./JenkinsEnvironmentRef";
 export interface JenkinsDataServiceOptions {
+  isCurrentController?: (environment: JenkinsEnvironmentRef) => boolean;
   buildParameterRequestPreparer: BuildParameterRequestPreparer;
   cacheTtlMs?: number;
   maxCacheEntries?: number;

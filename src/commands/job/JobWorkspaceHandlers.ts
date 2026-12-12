@@ -1,17 +1,17 @@
 import type { WorkspaceFileTreeItem } from "../../tree/TreeItems";
 import type { WorkspacePreviewer } from "../../ui/WorkspacePreviewer";
-import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
+import { requireSelection, withActionErrorMessage } from "../CommandUtils";
 
 export async function previewWorkspaceFile(
   previewer: WorkspacePreviewer,
-  item?: WorkspaceFileTreeItem
+  item?: Pick<WorkspaceFileTreeItem, "environment" | "jobUrl" | "relativePath" | "fileName">
 ): Promise<void> {
   const selected = requireSelection(item, "Select a workspace file to preview.");
   if (!selected) {
     return;
   }
 
-  const label = getTreeItemLabel(selected);
+  const label = selected.fileName;
   await withActionErrorMessage(`Unable to open workspace file ${label}`, async () => {
     await previewer.preview(
       selected.environment,

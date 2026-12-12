@@ -19,7 +19,7 @@ const environment: JenkinsEnvironmentRef = {
 const nodeUrl = `${environment.url}computer/agent/`;
 const xml =
   '<slave><name>agent</name><label>linux</label><description>new description</description><launcher class="ssh"><secret>keep</secret></launcher></slave>';
-function createOperations(client: Partial<JenkinsClient>) {
+function createOperations(client: Partial<JenkinsClient>, current?: () => boolean) {
   const provider = {
     getClient: async () => client as JenkinsClient,
     getAuthSignature: async () => "auth"
@@ -29,7 +29,8 @@ function createOperations(client: Partial<JenkinsClient>) {
       buildParameterRequestPreparer: {
         prepareBuildParameters: async () => ({ hasParameters: false })
       }
-    })
+    }),
+    current
   );
 }
 function idleDetails(): JenkinsNodeDetails {
@@ -46,6 +47,23 @@ function idleDetails(): JenkinsNodeDetails {
 }
 
 describe("node management operations", () => {
+  it("does not delete a node if the controller changed during the executor check", async () => {
+    let current = true;
+    const deleteNode = vi.fn();
+    const operations = createOperations(
+      {
+        getNodeConfigXml: vi.fn(async () => xml),
+        getNodeDetails: vi.fn(async () => {
+          current = false;
+          return idleDetails();
+        }),
+        deleteNode
+      },
+      () => current
+    );
+    await assert.rejects(operations.deleteNode(environment, nodeUrl), /environment changed/);
+    assert.equal(deleteNode.mock.calls.length, 0);
+  });
   it("updates labels against fresh XML while preserving unrelated changes", async () => {
     const updateNodeConfigXml = vi.fn(async () => {});
     const operations = createOperations({

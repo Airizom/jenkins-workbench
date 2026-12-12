@@ -48,6 +48,21 @@ With the [local Jenkins fixture](dev/jenkins/README.md) running and Git availabl
 
 Use the [README troubleshooting guide](README.md#troubleshooting) to investigate unexpected results. Use disposable jobs and agents for destructive actions.
 
+### Keyboard-only Command Palette workflows
+
+Use the [local fixture](dev/jenkins/README.md). Keep the Jenkins sidebar closed for the first pass. Use only disposable development work for commands that change server state.
+
+- [ ] Start the Extension Development Host. Verify no new picker requests at activation. Check that only one **Filter Jobs** entry appears and that inline and draft commands stay contextual.
+- [ ] Trigger **Workbench - Success** with parameters, then repeat with a saved preset. Check the notification and build follow-up.
+- [ ] Open a historical build by number beyond the first 100, page through history, and compare two completed runs. Check self-comparison is unavailable.
+- [ ] Preview a running log through completion. Rebuild a failed parameterized run with changed values. Replay an unsaved Jenkinsfile with a selected source build and check the editor shortcut separately.
+- [ ] Start **Workbench - Slow Queue** twice. Cancel the queued item and stop the running build after confirming their identities. Verify completed or replaced targets are skipped. Approve or reject **Workbench - Input**.
+- [ ] Watch, unwatch, pin, and unpin individual and multiple jobs. Check that local removal works for inaccessible jobs. Follow queued and running builds and stop following.
+- [ ] Open Node Details, check management eligibility, and browse a classic workspace. Preview an artifact without a workspace and download it with a workspace folder open.
+- [ ] Use Back and Escape at each selection step, including while loading. Verify no submission, late picker updates, or unnecessary requests after cancellation.
+- [ ] Repeat with duplicate names across workspace and global environments. Check active and hidden panels, multi-root branch suggestions, sign-in recovery, and partial results.
+- [ ] Reopen the sidebar and check context menus, bulk selection, and single-row inline actions. Continue with the panel and refresh checks below.
+
 ### Setup and environment diagnostics
 
 - [ ] Run `npm run compile`, `npm run check`, and `npm test`, then press F5 to launch the Extension Development Host.

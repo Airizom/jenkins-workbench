@@ -1,6 +1,10 @@
 import * as vscode from "vscode";
 import { formatError } from "../formatters/ErrorFormatters";
+import { displayEnvironment } from "../jenkins/EnvironmentLabels";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
+import { toJenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import { decodeJenkinsJobName } from "../jenkins/JenkinsJobNames";
+import { parseJobUrl, resolveExactJobUrlForEnvironment } from "../jenkins/urls";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsViewStateStore, JobFilterMode } from "../storage/JenkinsViewStateStore";
 import { resolveTreeItemLabel } from "../tree/TreeItemLabels";
@@ -8,13 +12,16 @@ import type { JenkinsFolderTreeItem } from "../tree/TreeItems";
 import type { JenkinsTreeNavigator } from "../tree/TreeNavigator";
 import { pickJenkinsJob } from "../ui/JenkinsJobPicker";
 import { openExternalHttpUrlWithWarning } from "../ui/OpenExternalUrl";
+import { pickMultibranch } from "./palette/JobPicker";
+import type { PaletteTargets } from "./palette/PaletteTargets";
 
 export function registerSearchCommands(
   context: vscode.ExtensionContext,
   store: JenkinsEnvironmentStore,
   dataService: JenkinsDataService,
   viewStateStore: JenkinsViewStateStore,
-  navigator: JenkinsTreeNavigator
+  navigator: JenkinsTreeNavigator,
+  palette?: PaletteTargets
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("jenkinsWorkbench.goToJob", () =>
@@ -37,11 +44,11 @@ export function registerSearchCommands(
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.filterBranches",
-      (item?: JenkinsFolderTreeItem) => promptBranchFilter(viewStateStore, item)
+      (item?: JenkinsFolderTreeItem) => promptBranchFilter(viewStateStore, item, palette)
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.clearBranchFilter",
-      (item?: JenkinsFolderTreeItem) => clearBranchFilter(viewStateStore, item)
+      (item?: JenkinsFolderTreeItem) => clearBranchFilter(viewStateStore, item, palette)
     )
   );
 }
@@ -113,8 +120,38 @@ async function promptJobFilter(viewStateStore: JenkinsViewStateStore): Promise<v
 
 async function promptBranchFilter(
   viewStateStore: JenkinsViewStateStore,
-  item?: JenkinsFolderTreeItem
+  item?: JenkinsFolderTreeItem,
+  palette?: PaletteTargets
 ): Promise<void> {
+  if (item === undefined && palette) {
+    const selected = await palette.run("Filter Branches", async (flow) => {
+      const folder = await pickMultibranch(palette, flow, "filter");
+      const existing = viewStateStore.getBranchFilter(
+        folder.environment.environmentId,
+        folder.folderUrl
+      );
+      const input = await flow.input(
+        "branch-filter",
+        `Filter branches in ${folder.label} on ${displayEnvironment(folder.environment)} (leave blank to clear)`,
+        undefined,
+        existing
+      );
+      return { folder, input, existing };
+    });
+    if (!selected) return;
+    const { environment, folderUrl } = selected.folder;
+    if (
+      !palette.current(environment) ||
+      viewStateStore.getBranchFilter(environment.environmentId, folderUrl) !== selected.existing
+    ) {
+      void vscode.window.showWarningMessage(
+        "The selected environment or branch filter changed. Select it again."
+      );
+      return;
+    }
+    await viewStateStore.setBranchFilter(environment.environmentId, folderUrl, selected.input);
+    return;
+  }
   if (item?.folderKind !== "multibranch") {
     void vscode.window.showInformationMessage("Select a multibranch folder to filter.");
     return;
@@ -138,8 +175,55 @@ async function promptBranchFilter(
 
 async function clearBranchFilter(
   viewStateStore: JenkinsViewStateStore,
-  item?: JenkinsFolderTreeItem
+  item?: JenkinsFolderTreeItem,
+  palette?: PaletteTargets
 ): Promise<void> {
+  if (item === undefined && palette) {
+    const selected = await palette.run("Clear Branch Filter", (flow) =>
+      flow.pick(
+        "filtered-folder",
+        "Select a multibranch folder to clear its filter",
+        async () => {
+          const environments = await palette.store.listEnvironmentsWithScope();
+          return environments.flatMap((entry) => {
+            const environment = toJenkinsEnvironmentRef(entry);
+            return viewStateStore.listBranchFilters(entry.id).flatMap(({ folderUrl, filter }) => {
+              const displayUrl = resolveExactJobUrlForEnvironment(
+                environment.url,
+                folderUrl,
+                "comparison"
+              );
+              const job = displayUrl && parseJobUrl(displayUrl, environment.url, "configured");
+              return job
+                ? [
+                    {
+                      label: job.fullPath.map(decodeJenkinsJobName).join(" / "),
+                      description: displayEnvironment(environment),
+                      detail: `Filter: ${filter}`,
+                      value: { environment, folderUrl, filter }
+                    }
+                  ]
+                : [];
+            });
+          });
+        },
+        "No branch filters are set."
+      )
+    );
+    if (!selected) return;
+    const { environment, folderUrl, filter } = selected;
+    if (
+      !palette.current(environment) ||
+      viewStateStore.getBranchFilter(environment.environmentId, folderUrl) !== filter
+    ) {
+      void vscode.window.showWarningMessage(
+        "The selected environment or branch filter changed. Select it again."
+      );
+      return;
+    }
+    await viewStateStore.clearBranchFilter(environment.environmentId, folderUrl);
+    return;
+  }
   if (item?.folderKind !== "multibranch") {
     void vscode.window.showInformationMessage(
       "Select a multibranch folder to clear its branch filter."

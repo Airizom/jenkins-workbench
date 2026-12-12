@@ -151,3 +151,50 @@ describe("BuildDetailsPanel.closeForBuild", () => {
     );
   });
 });
+
+describe("active palette panel context", () => {
+  it("only exposes the current initialized Build Details target between navigations", () => {
+    const run = { environment: target, buildNumber: 10 };
+    const current = {
+      panel: { active: true, visible: true },
+      currentLoadComplete: true,
+      navigationBusy: false,
+      controller: { getBuildActionTarget: () => run, hasPendingSelection: vi.fn(() => false) }
+    };
+    Reflect.set(BuildDetailsPanel, "currentPanel", current);
+    assert.equal(BuildDetailsPanel.activeTarget(), run);
+    current.controller.hasPendingSelection.mockReturnValueOnce(true);
+    assert.equal(BuildDetailsPanel.activeTarget(), undefined);
+    for (const patch of [
+      { panel: { active: false, visible: true } },
+      { panel: { active: true, visible: false } },
+      { currentLoadComplete: false },
+      { navigationBusy: true },
+      { disposed: true }
+    ]) {
+      Reflect.set(BuildDetailsPanel, "currentPanel", { ...current, ...patch });
+      assert.equal(BuildDetailsPanel.activeTarget(), undefined);
+    }
+  });
+  it("ignores inactive, hidden and partially loaded Node Details panels", () => {
+    const current = {
+      environment: target,
+      nodeUrl: "https://old.example/computer/a/",
+      panel: { active: true, visible: true },
+      hasRendered: true,
+      lastDetails: { displayName: "worker" }
+    };
+    Reflect.set(NodeDetailsPanel, "currentPanel", current);
+    assert.equal(NodeDetailsPanel.activeTarget()?.nodeUrl, current.nodeUrl);
+    for (const patch of [
+      { panel: { active: false, visible: true } },
+      { panel: { active: true, visible: false } },
+      { hasRendered: false },
+      { lastDetails: undefined },
+      { disposed: true }
+    ]) {
+      Reflect.set(NodeDetailsPanel, "currentPanel", { ...current, ...patch });
+      assert.equal(NodeDetailsPanel.activeTarget(), undefined);
+    }
+  });
+});

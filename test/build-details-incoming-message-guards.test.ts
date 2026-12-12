@@ -6,6 +6,7 @@ import {
 } from "../src/panels/buildDetails/BuildDetailsMessageRouter";
 import {
   isApproveInputMessage,
+  isRejectInputMessage,
   isArtifactActionMessage,
   isCopyBuildLinkMessage,
   isDownloadAllArtifactsMessage,
@@ -24,6 +25,18 @@ import {
 const validTarget = { key: "stage-1", kind: "stage", name: "Build", nodeId: "12" };
 
 describe("build details incoming message guards", () => {
+  it("requires the rendered load and action tokens on approval and rejection", () => {
+    for (const [type, guard] of [
+      ["approveInput", isApproveInputMessage],
+      ["rejectInput", isRejectInputMessage]
+    ] as const) {
+      const message = { type, inputId: "deploy", loadToken: 1, targetToken: 2, inputRevision: 3 };
+      assert.equal(guard(message), true);
+      assert.equal(guard({ ...message, inputRevision: undefined }), false);
+      assert.equal(guard({ ...message, targetToken: undefined }), false);
+      assert.equal(guard({ ...message, loadToken: undefined }), false);
+    }
+  });
   it("routes only follow requests carrying a boolean and the displayed load token", () => {
     const onSetBuildFollowing = vi.fn();
     const router = new BuildDetailsMessageRouter({

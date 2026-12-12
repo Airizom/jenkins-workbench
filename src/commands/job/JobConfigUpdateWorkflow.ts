@@ -4,9 +4,9 @@ import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { DraftEditorService } from "../../services/DraftEditorService";
 import { resolveDraftForSubmit } from "../../services/DraftSubmitTarget";
 import type { JobConfigDraft, JobConfigDraftManager } from "../../services/JobConfigDraftManager";
-import type { JobTreeItem, PipelineTreeItem } from "../../tree/TreeItems";
 import type { JobConfigPreviewer } from "../../ui/JobConfigPreviewer";
 import { formatActionError, getTreeItemLabel, requireSelection } from "../CommandUtils";
+import type { JobActionInput } from "./JobActionHandlers";
 
 type DraftMetadata = Parameters<JobConfigDraftManager["createDraft"]>[2];
 
@@ -27,7 +27,7 @@ export class JobConfigUpdateWorkflow {
     private readonly editorService: DraftEditorService = new DraftEditorService()
   ) {}
 
-  async startUpdate(selection?: JobTreeItem | PipelineTreeItem): Promise<void> {
+  async startUpdate(selection?: JobActionInput): Promise<void> {
     const item = requireSelection(selection, "Select a job or pipeline to update its config.");
     if (!item) {
       return;
@@ -62,7 +62,8 @@ export class JobConfigUpdateWorkflow {
         jobUrl: item.jobUrl,
         label,
         originalUri,
-        originalXml: configXml
+        originalXml: configXml,
+        ...("verify" in item && { verify: item.verify, current: item.current })
       });
       await vscode.commands.executeCommand(
         "vscode.diff",
@@ -129,20 +130,7 @@ export class JobConfigUpdateWorkflow {
     }
 
     try {
-      const currentXml = await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: `Checking current config.xml for ${draft.label}...`,
-          cancellable: false
-        },
-        () => this.dataService.getJobConfigXml(draft.environment, draft.jobUrl)
-      );
-      if (currentXml !== baselineXml) {
-        const overwrite = await this.showRemoteConflictConfirmation(draft.label);
-        if (!overwrite) {
-          return;
-        }
-      }
+      if (!(await this.confirmRemoteConfig(draft, baselineXml))) return;
 
       let uploadXml = document.getText();
       while (uploadXml !== editedXml) {
@@ -159,6 +147,13 @@ export class JobConfigUpdateWorkflow {
         uploadXml = document.getText();
       }
 
+      if (draft.verify) await draft.verify();
+      if (document.getText() !== uploadXml) {
+        void vscode.window.showInformationMessage(
+          "The draft changed during verification. Review it and submit again."
+        );
+        return;
+      }
       const submission = this.dataService.updateJobConfigXml(
         draft.environment,
         draft.jobUrl,
@@ -190,6 +185,20 @@ export class JobConfigUpdateWorkflow {
         `Failed to update config.xml for ${draft.label}: ${formatActionError(error)}`
       );
     }
+  }
+
+  private async confirmRemoteConfig(draft: JobConfigDraft, baselineXml: string): Promise<boolean> {
+    if (draft.current?.() === false)
+      throw new Error("The Jenkins environment changed. Open a new configuration draft.");
+    const currentXml = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `Checking current config.xml for ${draft.label}...`,
+        cancellable: false
+      },
+      () => this.dataService.getJobConfigXml(draft.environment, draft.jobUrl)
+    );
+    return currentXml === baselineXml || this.showRemoteConflictConfirmation(draft.label);
   }
 
   private async showSubmitConfirmation(label: string, errorCount: number): Promise<boolean> {

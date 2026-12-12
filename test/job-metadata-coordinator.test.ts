@@ -5,11 +5,38 @@ import type { JenkinsParameterPresetStore } from "../src/storage/JenkinsParamete
 import type { JenkinsPinStore } from "../src/storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../src/storage/JenkinsWatchStore";
 import {
+  jobMetadataContext,
   removeJobMetadataOnDelete,
   updateJobMetadataOnRename
 } from "../src/commands/job/JobMetadataCoordinator";
 
 describe("JobMetadataCoordinator", () => {
+  it("updates matching aliases only once across scoped stores", async () => {
+    const updatePresetUrl = vi.fn();
+    const environment = {
+      scope: "global" as const,
+      environmentId: "a",
+      url: "https://ci.example/"
+    };
+    const alias = "https://ci.example/view/all/job/build/";
+    const jobUrl = "https://ci.example/job/build/";
+    const stores = {
+      bindingStore: { listBindings: () => [], updateBindingUrl: vi.fn() },
+      pinStore: { updatePinUrl: vi.fn() },
+      watchStore: { updateWatchUrl: vi.fn() },
+      presetStore: { jobAliases: () => [alias], updatePresetUrl }
+    } as never;
+    const context = jobMetadataContext(stores, {
+      environment,
+      jobUrl,
+      aliases: [alias, "https://ci.example/job/other/"]
+    });
+    await updateJobMetadataOnRename(stores, context, "https://ci.example/job/new/", "new");
+    assert.deepEqual(
+      updatePresetUrl.mock.calls.map((call) => call[2]),
+      [jobUrl, alias]
+    );
+  });
   it("updates diagnostic bindings with other metadata on rename", async () => {
     const updateBindingUrl = vi.fn(async () => true);
     const updatePresetUrl = vi.fn(async () => true);

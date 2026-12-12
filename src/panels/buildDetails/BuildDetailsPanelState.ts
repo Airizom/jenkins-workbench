@@ -110,6 +110,7 @@ export class BuildDetailsPanelState {
   private currentErrorsValue: string[] = [];
   private baseErrorsValue: string[] = [];
   private pipelineErrorValue: string | undefined;
+  private inputRevisionValue = 1;
   private currentPendingInputsValue: PendingInputAction[] = [];
   private testReportFetchedValue = false;
   private testReportLogsIncludedValue = false;
@@ -212,6 +213,10 @@ export class BuildDetailsPanelState {
 
   get currentErrors(): string[] {
     return this.currentErrorsValue;
+  }
+
+  get inputRevision() {
+    return this.inputRevisionValue;
   }
 
   get currentPendingInputs(): PendingInputAction[] {
@@ -684,7 +689,12 @@ export class BuildDetailsPanelState {
   }
 
   setPendingInputs(pendingInputs: PendingInputAction[]): void {
-    this.currentPendingInputsValue = this.initialSelection ? [] : pendingInputs;
+    const next = this.initialSelection ? [] : pendingInputs;
+    // A Pipeline may reuse an ID for a new approval in the same run. Only the
+    // revision travels to the webview, never the raw action or parameter values.
+    if (JSON.stringify(next) !== JSON.stringify(this.currentPendingInputsValue))
+      this.inputRevisionValue++;
+    this.currentPendingInputsValue = next;
   }
 
   setPipelineRestartInfo(

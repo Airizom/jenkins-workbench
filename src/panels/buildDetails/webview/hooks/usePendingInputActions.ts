@@ -15,7 +15,10 @@ const PENDING_INPUT_ACTION_SAFETY_TIMEOUT_MS = 60_000;
 export function usePendingInputActions(
   dispatch: Dispatch<BuildDetailsAction>,
   postMessage: (message: BuildDetailsIncomingMessage) => void,
-  processingInputActions: Record<string, PendingInputProcessingAction>
+  processingInputActions: Record<string, PendingInputProcessingAction>,
+  loadToken: number | undefined,
+  targetToken: number | undefined,
+  inputRevision: number | undefined
 ): (inputId: string, action: PendingInputProcessingAction) => void {
   const timers = useRef(new Map<string, number>());
 
@@ -39,9 +42,10 @@ export function usePendingInputActions(
     };
   }, []);
 
+  const hasTarget = !!loadToken && !!targetToken && !!inputRevision;
   return useCallback(
     (inputId: string, action: PendingInputProcessingAction) => {
-      if (timers.current.has(inputId)) {
+      if (!hasTarget || timers.current.has(inputId)) {
         return;
       }
       dispatch({ type: "startPendingInputAction", inputId, action });
@@ -52,10 +56,14 @@ export function usePendingInputActions(
           dispatch({ type: "pendingInputActionComplete", inputId });
         }, PENDING_INPUT_ACTION_SAFETY_TIMEOUT_MS)
       );
-      postMessage(
-        action === "approve" ? { type: "approveInput", inputId } : { type: "rejectInput", inputId }
-      );
+      postMessage({
+        type: action === "approve" ? "approveInput" : "rejectInput",
+        inputId,
+        loadToken,
+        targetToken,
+        inputRevision
+      });
     },
-    [dispatch, postMessage]
+    [dispatch, postMessage, hasTarget, loadToken, targetToken, inputRevision]
   );
 }

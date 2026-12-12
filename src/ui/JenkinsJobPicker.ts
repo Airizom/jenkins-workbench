@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import { getExtensionConfiguration, getJobSearchTuningOptions } from "../extension/ExtensionConfig";
-import { formatError } from "../formatters/ErrorFormatters";
-import { formatEnvironmentDisplayName } from "../jenkins/EnvironmentLabels";
+import { displayEnvironment, formatEnvironmentDisplayName } from "../jenkins/EnvironmentLabels";
 import {
   CancellationError,
   type JenkinsDataService,
@@ -12,227 +11,293 @@ import {
   toJenkinsEnvironmentRef
 } from "../jenkins/JenkinsEnvironmentRef";
 import { decodeJenkinsJobName } from "../jenkins/JenkinsJobNames";
-import { normalizeJenkinsUrlForComparison } from "../jenkins/urls";
+import {
+  normalizeJenkinsUrlForComparison,
+  resolveExactJobUrlForEnvironment
+} from "../jenkins/urls";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { formatJobColor } from "../tree/formatters";
+import { type Choice, PickerFlow, selectionError } from "./PickerFlow";
 
 export interface JenkinsJobSelection {
   environment: JenkinsEnvironmentRef;
   entry: JobSearchEntry;
+  aliases?: string[];
 }
 
 export interface JenkinsJobPickerOptions {
-  filter?: (entry: JobSearchEntry) => boolean;
+  filter?: (entry: JobSearchEntry, environment: JenkinsEnvironmentRef) => boolean;
   suggestion?: Promise<JenkinsJobSelection | undefined>;
   title?: string;
   placeholder?: string;
   noResultsMessage?: string;
   cancellationToken?: vscode.CancellationToken;
+  multibranch?: boolean;
 }
 
-type JobQuickPickItem = vscode.QuickPickItem & JenkinsJobSelection & { suggested?: boolean };
-
-const MAX_JOB_RESULTS = 2000;
+export interface JobHints {
+  suggested: Map<string, string>;
+  pinned: Set<string>;
+  watched: Set<string>;
+  aliases?: Map<string, string[]>;
+}
+export const JOB_PAGE_SIZE = 2000;
+export type JobOption = JenkinsJobSelection | "more" | "retry";
 const BATCH_SIZE = 50;
 
-/** Show incremental results without waiting for slower environments or a suggested job. */
+export function jobKey(environment: JenkinsEnvironmentRef, url: string): string {
+  return JSON.stringify([
+    environment.scope,
+    environment.environmentId,
+    resolveExactJobUrlForEnvironment(environment.url, url, "comparison") ??
+      normalizeJenkinsUrlForComparison(url)
+  ]);
+}
+
+export function jobLabel(entry: JobSearchEntry) {
+  return entry.path.length
+    ? entry.path.map((segment) => decodeJenkinsJobName(segment.name)).join(" / ")
+    : decodeJenkinsJobName(entry.fullName);
+}
+
+type JobChoice = Choice<JenkinsJobSelection> &
+  JenkinsJobSelection & { rank: number; priority: number; id: string };
+type Search = {
+  data: JenkinsDataService;
+  environments: JenkinsEnvironmentRef[];
+  options: JenkinsJobPickerOptions;
+  hints?: JobHints;
+  refresh: boolean;
+  onError?: (message: string) => void;
+  limit: number;
+  publish: (items: Choice<JenkinsJobSelection>[]) => void;
+  signal: AbortSignal;
+};
+
+/** The legacy Go to Job and editor replay callers share this streaming index with palette flows. */
+export async function searchJobs({
+  data,
+  environments,
+  options,
+  hints,
+  refresh: forceRefresh,
+  onError,
+  limit,
+  publish,
+  signal
+}: Search) {
+  const jobs = new Map<string, JobChoice>();
+  const errors: string[] = [];
+  const token = new vscode.CancellationTokenSource();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let published = false;
+  let limited = false;
+  const stop = () => {
+    clearTimeout(timer);
+    token.cancel();
+    token.dispose();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  const suggested = hints?.suggested ?? new Map<string, string>();
+  const rows = () => {
+    const sorted = [...jobs.values()].sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        a.priority - b.priority ||
+        a.label.localeCompare(b.label) ||
+        a.id.localeCompare(b.id)
+    );
+    const items: Choice<JenkinsJobSelection>[] = [];
+    let rank = -1;
+    for (const item of sorted) {
+      if (hints && rank !== item.rank) {
+        rank = item.rank;
+        const label = [
+          "Suggested",
+          "Pinned",
+          options.multibranch ? "Multibranch Pipelines" : "Jobs"
+        ][rank];
+        items.push({ label, kind: vscode.QuickPickItemKind.Separator });
+      }
+      items.push(item);
+    }
+    return items;
+  };
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    published = true;
+    if (!signal.aborted) publish(rows());
+  };
+  function jobChoice(
+    environment: JenkinsEnvironmentRef,
+    source: JobSearchEntry,
+    id: string
+  ): JobChoice {
+    const reason = suggested.get(id);
+    const pinned = hints?.pinned.has(id);
+    const watched = hints?.watched.has(id);
+    const status = formatJobColor(source.color) ?? "Unknown";
+    const detail = [jobLabel(source), displayEnvironment(environment, " • ")].join(" • ");
+    const value = { environment, entry: source, aliases: hints?.aliases?.get(id) };
+    return {
+      ...value,
+      value,
+      id,
+      priority: reason === "Build Details" ? 0 : reason === "Current branch" ? 2 : 1,
+      rank: reason ? 0 : pinned ? 1 : 2,
+      label: decodeJenkinsJobName(source.name),
+      description: [
+        reason,
+        pinned && "Pinned",
+        watched && "Watched",
+        !options.multibranch && status
+      ]
+        .filter(Boolean)
+        .join(" • "),
+      detail
+    };
+  }
+
+  function updateJob(
+    environment: JenkinsEnvironmentRef,
+    entry: JobSearchEntry,
+    suggestion: boolean
+  ) {
+    const id = jobKey(environment, entry.url);
+    const old = jobs.get(id);
+    if (old && !suggestion && old.entry === entry) return false;
+    if (suggestion && !suggested.has(id)) suggested.set(id, hints ? "Current branch" : "Suggested");
+    if (options.filter && !options.filter(entry, environment)) return false;
+    const source = suggestion && old ? old.entry : entry;
+    jobs.set(id, jobChoice(environment, source, id));
+    return true;
+  }
+
+  function append(
+    environment: JenkinsEnvironmentRef,
+    entries: JobSearchEntry[],
+    suggestion = false
+  ) {
+    if (signal.aborted) return;
+    let changed = false;
+    for (const entry of entries) {
+      if (updateJob(environment, entry, suggestion)) changed = true;
+    }
+    if (!changed) return;
+    if (!published || suggestion) refresh();
+    else timer ??= setTimeout(refresh, 75);
+  }
+  const tuning = getJobSearchTuningOptions(getExtensionConfiguration());
+  const suggest = options.suggestion
+    ?.then((value) => {
+      if (!value) return;
+      const env = environments.find(
+        (env) =>
+          env.environmentId === value.environment.environmentId &&
+          env.scope === value.environment.scope &&
+          env.url === value.environment.url
+      );
+      if (env) append(env, [value.entry], true);
+    })
+    .catch(() => undefined);
+  const search = async (environment: JenkinsEnvironmentRef) => {
+    let count = 0;
+    try {
+      const args = {
+        ...tuning,
+        ...(forceRefresh && { mode: "refresh" as const }),
+        cancellation: token.token,
+        maxResults: limit,
+        batchSize: BATCH_SIZE
+      };
+      const stream = options.multibranch
+        ? data.iterateMultibranchJobsForEnvironment(environment, args)
+        : data.iterateJobsForEnvironment(environment, args);
+      for await (const batch of stream) {
+        if (signal.aborted) return;
+        append(environment, batch);
+        count += batch.length;
+        if (count >= limit) limited = true;
+      }
+    } catch (error) {
+      if (
+        signal.aborted ||
+        error instanceof CancellationError ||
+        error instanceof vscode.CancellationError
+      )
+        return;
+      errors.push(`${formatEnvironmentDisplayName(environment)} • ${selectionError(error)}`);
+    }
+  };
+  await Promise.all([...environments.map(search), suggest]);
+  clearTimeout(timer);
+  if (!signal.aborted && onError) errors.forEach(onError);
+  const items = rows();
+  const optionsRows: Choice<JobOption>[] = [...items];
+  if (limited)
+    optionsRows.push({
+      label: "$(list-unordered) Load More Jobs…",
+      description: `Search limited to ${limit} per environment`,
+      value: "more",
+      alwaysShow: true
+    });
+  if (errors.length)
+    optionsRows.push({
+      label: "$(refresh) Retry incomplete search",
+      detail: errors.join(" • "),
+      value: "retry",
+      alwaysShow: true
+    });
+  return optionsRows;
+}
+
 export async function pickJenkinsJob(
-  dataService: JenkinsDataService,
+  data: JenkinsDataService,
   store: JenkinsEnvironmentStore,
   options: JenkinsJobPickerOptions = {}
 ): Promise<JenkinsJobSelection | undefined> {
-  // A suggestion may reject before environment discovery has finished.
   const suggestion = options.suggestion?.catch(() => undefined);
-  const environments = await store.listEnvironmentsWithScope();
-  if (options.cancellationToken?.isCancellationRequested) {
-    return undefined;
-  }
-  if (environments.length === 0) {
+  const environments = (await store.listEnvironmentsWithScope()).map(toJenkinsEnvironmentRef);
+  if (options.cancellationToken?.isCancellationRequested) return;
+  if (!environments.length) {
     void vscode.window.showInformationMessage("No Jenkins environments configured.");
-    return undefined;
+    return;
   }
-
-  const quickPick = vscode.window.createQuickPick<JobQuickPickItem>();
-  const cancellationSource = new vscode.CancellationTokenSource();
-  const cancellationToken = cancellationSource.token;
-  const picks: JobQuickPickItem[] = [];
-  const picksByKey = new Map<string, JobQuickPickItem>();
-  const subscriptions: vscode.Disposable[] = [];
-  let pending = environments.length + (suggestion ? 1 : 0);
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-  let hasPublished = false;
-  let settled = false;
-  let resolveResult: (selection: JenkinsJobSelection | undefined) => void = () => undefined;
-  const result = new Promise<JenkinsJobSelection | undefined>((resolve) => {
-    resolveResult = resolve;
-  });
-
-  const finish = (selection?: JenkinsJobSelection): void => {
-    if (settled) {
-      return;
-    }
-    settled = true;
-    clearTimeout(refreshTimer);
-    cancellationSource.cancel();
-    for (const subscription of subscriptions) {
-      subscription.dispose();
-    }
-    cancellationSource.dispose();
-    quickPick.hide();
-    quickPick.dispose();
-    resolveResult(selection);
-  };
-
-  quickPick.title = options.title;
-  quickPick.placeholder = options.placeholder ?? "Search jobs across all Jenkins environments";
-  quickPick.matchOnDescription = true;
-  quickPick.matchOnDetail = true;
-  quickPick.busy = true;
-  subscriptions.push(
-    quickPick.onDidAccept(() => {
-      const selection = quickPick.selectedItems[0];
-      if (selection) {
-        finish({ environment: selection.environment, entry: selection.entry });
-      }
-    }),
-    quickPick.onDidHide(() => finish())
-  );
-  if (options.cancellationToken) {
-    subscriptions.push(options.cancellationToken.onCancellationRequested(() => finish()));
-  }
-  quickPick.show();
-
-  const refreshPicks = (): void => {
-    clearTimeout(refreshTimer);
-    refreshTimer = undefined;
-    if (settled) return;
-    hasPublished = true;
-    const active = quickPick.activeItems[0];
-    picks.sort(
-      (left, right) =>
-        Number(Boolean(right.suggested)) - Number(Boolean(left.suggested)) ||
-        left.label.localeCompare(right.label)
-    );
-    quickPick.items = [...picks];
-    if (active) {
-      const restored = picksByKey.get(selectionKey(active));
-      if (restored) {
-        quickPick.activeItems = [restored];
-      }
-    }
-  };
-
-  const appendEntries = (
-    environment: JenkinsEnvironmentRef,
-    entries: JobSearchEntry[],
-    suggested = false
-  ): void => {
-    if (settled) {
-      return;
-    }
-    let changed = false;
-    for (const entry of entries) {
-      if (options.filter && !options.filter(entry)) {
-        continue;
-      }
-      const key = selectionKey({ environment, entry });
-      const existing = picksByKey.get(key);
-      if (existing) {
-        if (suggested && !existing.suggested) {
-          existing.suggested = true;
-          existing.description = `Suggested • ${existing.description}`;
-          changed = true;
-        }
-        continue;
-      }
-      const statusLabel = formatJobColor(entry.color) ?? "Unknown";
-      const isBranch = entry.path?.at(-2)?.kind === "multibranch";
-      const label = isBranch ? decodeJenkinsJobName(entry.name) : entry.name;
-      const fullName = isBranch
-        ? [...entry.path.slice(0, -1).map((segment) => segment.name), label].join(" / ")
-        : entry.fullName;
-      const pick: JobQuickPickItem = {
-        label,
-        description: suggested ? `Suggested • ${statusLabel}` : statusLabel,
-        detail: `${fullName} • ${formatEnvironmentDisplayName(environment)}`,
-        environment,
-        entry,
-        suggested
-      };
-      picks.push(pick);
-      picksByKey.set(key, pick);
-      changed = true;
-    }
-    if (!changed) return;
-    if (!hasPublished || suggested) refreshPicks();
-    else refreshTimer ??= setTimeout(refreshPicks, 75);
-  };
-
-  const onLoadCompleted = (): void => {
-    pending -= 1;
-    if (settled || pending > 0) {
-      return;
-    }
-    if (refreshTimer) refreshPicks();
-    quickPick.busy = false;
-    if (picks.length === 0) {
-      void vscode.window.showInformationMessage(
-        options.noResultsMessage ?? "No jobs found with current search settings."
-      );
-    }
-  };
-
-  if (suggestion) {
-    void suggestion
-      .then((selection) => {
-        if (
-          selection &&
-          environments.some(
-            (environment) =>
-              environment.id === selection.environment.environmentId &&
-              environment.scope === selection.environment.scope
-          )
-        ) {
-          appendEntries(selection.environment, [selection.entry], true);
-        }
-      })
-      .finally(onLoadCompleted);
-  }
-
-  const searchOptions = getJobSearchTuningOptions(getExtensionConfiguration());
-  for (const environment of environments) {
-    const envRef = toJenkinsEnvironmentRef(environment);
-    void (async () => {
-      for await (const batch of dataService.iterateJobsForEnvironment(envRef, {
-        cancellation: cancellationToken,
-        maxResults: MAX_JOB_RESULTS,
-        batchSize: BATCH_SIZE,
-        ...searchOptions
-      })) {
-        appendEntries(envRef, batch);
-      }
-    })()
-      .catch((error) => {
-        if (
-          settled ||
-          error instanceof CancellationError ||
-          error instanceof vscode.CancellationError
-        ) {
-          return;
-        }
-        void vscode.window.showWarningMessage(
-          `Unable to load jobs for ${envRef.url}: ${formatError(error)}`
+  const flow = new PickerFlow(options.title ?? "Jenkins: Go to Job");
+  const listener = options.cancellationToken?.onCancellationRequested(() => flow.dispose());
+  try {
+    return await flow.run(async (flow) => {
+      let limit = JOB_PAGE_SIZE;
+      for (;;) {
+        const selected = await flow.pick<JobOption>(
+          `jobs:${limit}`,
+          options.placeholder ?? "Search jobs across all Jenkins environments",
+          async (signal, publish, refresh) => {
+            const results = await searchJobs({
+              data,
+              environments,
+              options: { ...options, suggestion },
+              signal,
+              publish,
+              refresh,
+              onError: (message) => void vscode.window.showWarningMessage(message),
+              limit
+            });
+            if (!signal.aborted && !results.length)
+              void vscode.window.showInformationMessage(
+                options.noResultsMessage ?? "No jobs found with current search settings."
+              );
+            return results;
+          },
+          options.noResultsMessage
         );
-      })
-      .finally(onLoadCompleted);
+        if (selected === "more") limit += JOB_PAGE_SIZE;
+        else if (selected !== "retry") return selected;
+      }
+    });
+  } finally {
+    listener?.dispose();
+    flow.dispose();
   }
-  return result;
-}
-
-function selectionKey(selection: JenkinsJobSelection): string {
-  return JSON.stringify([
-    selection.environment.scope,
-    selection.environment.environmentId,
-    normalizeJenkinsUrlForComparison(selection.entry.url)
-  ]);
 }

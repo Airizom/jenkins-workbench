@@ -90,12 +90,15 @@ function queue(id: number, env = environment): WorkbenchTreeElement {
     label: `queued-${id}`
   });
 }
-function harness() {
+function harness(isCurrentController?: () => boolean) {
   const dataService = {
     getBuildStopState: vi.fn(
-      async (): Promise<{ building: boolean; number?: number; queueId?: number }> => ({
+      async (
+        _env: unknown,
+        url: string
+      ): Promise<{ building: boolean; number?: number; queueId?: number }> => ({
         building: true,
-        number: 1
+        number: Number(url.split("/").filter(Boolean).at(-1))
       })
     ),
     stopBuild: vi.fn(async (_environment: unknown, _url: string, _active: () => boolean) => {}),
@@ -107,6 +110,7 @@ function harness() {
           | "unsupported"
           | "cancelled"
     ),
+    getQueueItem: vi.fn(async (_env: unknown, id: number) => ({ id })),
     cancelQueueItem: vi.fn(async () => {})
   };
   const escalation = {
@@ -134,6 +138,7 @@ function harness() {
   };
   const refreshHost = { fullEnvironmentRefresh: vi.fn(() => ({ executed: true })) };
   const service = new BulkActionService({
+    isCurrentController,
     dataService,
     watchStore,
     pinStore,
@@ -190,6 +195,44 @@ describe("bulk target resolution", () => {
       2
     );
   });
+
+  it.each([true, false])(
+    "revalidates a queue found on either selected alias (known first: %s)",
+    async (knownFirst) => {
+      const h = harness();
+      const identified = Object.assign(
+        build(9, environment, "https://legacy.example/view/all/job/demo/9/"),
+        { queueId: 34 }
+      );
+      const selected = knownFirst ? [identified, build(9)] : [build(9), identified];
+      const { targets, duplicates } = resolveBulkActionTargets("stop", selected);
+      assert.equal(duplicates.length, 1);
+      assert.equal(targets.length, 1);
+      assert.equal(targets[0].kind === "build" && targets[0].item.queueId, 34);
+      h.dataService.getBuildStopState.mockResolvedValue({ number: 9, queueId: 99, building: true });
+      await h.service.run("stop", selected);
+      expect(h.dataService.getBuildStopState).toHaveBeenCalledOnce();
+      expect(h.dataService.stopBuild).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["stop", "terminate", "kill"] as const)(
+    "excludes conflicting %s aliases even when selected again",
+    (action) => {
+      const { targets, incompatible, duplicates } = resolveBulkActionTargets(action, [
+        Object.assign(build(9), { queueId: 34 }),
+        Object.assign(build(9, environment, "https://legacy.example/view/all/job/demo/9/"), {
+          queueId: 99
+        }),
+        build(9),
+        build(10)
+      ]);
+      assert.equal(targets.length, 1);
+      assert.equal(targets[0].kind === "build" && targets[0].item.buildNumber, 10);
+      assert.equal(incompatible.length, 1);
+      assert.equal(duplicates.length, 2);
+    }
+  );
 
   it("merges every raw alias and permits stale pins only for unpinning", () => {
     const stale = Object.assign(Object.create(StalePinnedJobTreeItem.prototype), {
@@ -502,7 +545,7 @@ describe("BulkActionService", () => {
     await running;
     assert.equal(h.watchStore.isWatched.mock.calls.length, 3);
     assert.equal(h.watchStore.addWatch.mock.calls.length, 2);
-    assert.deepEqual((h.watchStore.addWatch.mock.calls as unknown[][])[0], [
+    assert.deepEqual((h.watchStore.addWatch.mock.calls as unknown[][])[0].slice(0, 2), [
       "workspace",
       {
         environmentId: "one",
@@ -889,5 +932,122 @@ describe("BulkActionService stop escalation", () => {
     assert.equal(h.escalation.followUp.mock.calls.length, 0);
     h.service.dispose();
     assert.equal(h.escalation.dispose.mock.calls.length, 1);
+  });
+});
+
+describe("palette bulk target revalidation", () => {
+  it("does not write obsolete URLs after an asynchronous presence check", async () => {
+    let current = true;
+    const h = harness(() => current);
+    h.pinStore.isPinned.mockImplementationOnce(async () => {
+      current = false;
+      return false;
+    });
+    await h.service.run("pin", [job("demo")]);
+    await h.service.run("unwatch", [job("demo")]);
+    expect(h.pinStore.addPin).not.toHaveBeenCalled();
+    expect(h.watchStore.removeWatch).not.toHaveBeenCalled();
+  });
+  it("preserves cancellation through the queue service adapter", async () => {
+    const { JenkinsQueueAndJobManagementOperations } = await import(
+      "../src/jenkins/data/JenkinsQueueAndJobManagementOperations"
+    );
+    const { CancellationError } = await import("../src/jenkins/errors");
+    const client = {
+      cancelQueueItem: vi.fn(async (_id: number, guard: () => boolean) => {
+        token.isCancellationRequested = true;
+        if (!guard()) throw new CancellationError();
+      })
+    };
+    const operations = new JenkinsQueueAndJobManagementOperations({
+      getClient: async () => client
+    } as never);
+    const h = harness();
+    h.dataService.cancelQueueItem.mockImplementation(
+      operations.cancelQueueItem.bind(operations) as never
+    );
+    await h.service.run("cancel", [queue(4)]);
+    expect(client.cancelQueueItem).toHaveBeenCalledOnce();
+    expect(h.refreshHost.fullEnvironmentRefresh).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+  it("also checks explicit tree and inline work before stopping or cancelling", async () => {
+    const h = harness();
+    h.dataService.getBuildStopState.mockResolvedValueOnce({
+      number: 7,
+      queueId: 12,
+      building: true
+    });
+    await h.service.run("stop", [Object.assign(build(7), { queueId: 10 })]);
+    expect(h.dataService.getBuildStopState).toHaveBeenCalledOnce();
+    expect(h.dataService.stopBuild).not.toHaveBeenCalled();
+    h.dataService.getQueueItem.mockResolvedValueOnce({ id: 9 });
+    await h.service.run("cancel", [queue(7)]);
+    expect(h.dataService.getQueueItem).toHaveBeenCalledOnce();
+    expect(h.dataService.cancelQueueItem).not.toHaveBeenCalled();
+  });
+  const selected = {
+    picked: "queue" as const,
+    item: {
+      environment,
+      queueId: 7,
+      inQueueSince: 8,
+      taskUrl: `${environment.url}job/demo/`,
+      label: "demo"
+    }
+  };
+  const queued = { id: 7, inQueueSince: 8, task: { url: selected.item.taskUrl } };
+  it.each([
+    { id: 8 },
+    { cancelled: true },
+    { executable: { number: 2 } },
+    { inQueueSince: 98 },
+    { task: { url: "https://different.example/job/demo/" } }
+  ])("rejects a changed queue item %o", async (change) => {
+    const h = harness();
+    h.dataService.getQueueItem.mockResolvedValue({ ...queued, ...change });
+    await h.service.run("cancel", [selected]);
+    expect(h.dataService.getQueueItem).toHaveBeenCalledWith(environment, 7);
+    expect(h.dataService.cancelQueueItem).not.toHaveBeenCalled();
+    expect(lines.join("\n")).toContain("no longer queued");
+  });
+  it("confirms and checks the exact queue entry before cancelling", async () => {
+    const h = harness();
+    h.dataService.getQueueItem.mockResolvedValue(queued);
+    await h.service.run("cancel", [selected, selected]);
+    expect(h.dataService.cancelQueueItem).toHaveBeenCalledExactlyOnceWith(
+      environment,
+      7,
+      expect.any(Function)
+    );
+    expect(warning.mock.invocationCallOrder[0]).toBeLessThan(
+      h.dataService.getQueueItem.mock.invocationCallOrder[0]
+    );
+  });
+  it.each([
+    { number: 9, queueId: 7, building: false },
+    { number: 9, queueId: 10, building: true }
+  ])("rejects a completed or replaced palette stop %o", async (status) => {
+    const h = harness();
+    h.dataService.getBuildStopState.mockResolvedValue(status);
+    await h.service.run("stop", [
+      {
+        picked: "build",
+        item: {
+          environment,
+          buildNumber: 9,
+          buildUrl: `${environment.url}job/demo/9/`,
+          label: "demo #9",
+          isBuilding: true,
+          queueId: 7
+        }
+      }
+    ]);
+    expect(h.dataService.getBuildStopState).toHaveBeenCalledWith(
+      environment,
+      `${environment.url}job/demo/9/`
+    );
+    expect(h.dataService.stopBuild).not.toHaveBeenCalled();
+    expect(h.escalation.followUp).not.toHaveBeenCalled();
   });
 });

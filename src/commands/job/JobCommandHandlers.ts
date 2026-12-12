@@ -1,12 +1,12 @@
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
-import type { JobTreeItem, PipelineTreeItem } from "../../tree/TreeItems";
 import type { JobConfigPreviewer } from "../../ui/JobConfigPreviewer";
 import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
+import type { JobActionInput } from "./JobActionHandlers";
 
 export async function viewJobConfig(
   dataService: JenkinsDataService,
   previewer: JobConfigPreviewer,
-  item?: JobTreeItem | PipelineTreeItem
+  item?: JobActionInput
 ): Promise<void> {
   const selected = requireSelection(item, "Select a job or pipeline to view its config.");
   if (!selected) {

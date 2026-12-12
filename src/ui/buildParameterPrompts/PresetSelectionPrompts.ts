@@ -6,6 +6,8 @@ import type {
 } from "./BuildParameterPromptTypes";
 import { validatePresetName } from "./presetNameValidation";
 
+type StoredChoice = ParameterPresetSummary & { jobUrl: string };
+
 function formatPresetUpdatedAt(updatedAt: number): string {
   return new Date(updatedAt).toLocaleString();
 }
@@ -14,15 +16,24 @@ export async function choosePreset(
   options: BuildParameterPromptOptions
 ): Promise<BuildParameterPromptSelection | undefined> {
   while (true) {
-    const presets = await options.presetStore.listPresets(
-      options.environment.scope,
-      options.environment.environmentId,
-      options.jobUrl
-    );
+    options.assertCurrent?.();
+    const presets: StoredChoice[] = [];
+    for (const jobUrl of new Set([options.jobUrl, ...(options.presetJobUrls ?? [])])) {
+      const stored = await options.presetStore.listPresets(
+        options.environment.scope,
+        options.environment.environmentId,
+        jobUrl
+      );
+      presets.push(...stored.map((preset) => ({ ...preset, jobUrl })));
+    }
 
     const picks: Array<
       vscode.QuickPickItem &
-        ({ action: "manual" } | { action: "manage" } | { action: "preset"; presetId: string })
+        (
+          | { action: "manual" }
+          | { action: "manage" }
+          | { action: "preset"; presetId: string; jobUrl: string }
+        )
     > = [
       {
         label: "Manual entry",
@@ -36,7 +47,8 @@ export async function choosePreset(
         label: `Use preset: ${preset.name}`,
         description: formatPresetUpdatedAt(preset.updatedAt),
         action: "preset",
-        presetId: preset.id
+        presetId: preset.id,
+        jobUrl: preset.jobUrl
       });
     }
 
@@ -70,7 +82,7 @@ export async function choosePreset(
     const preset = await options.presetStore.getPreset(
       options.environment.scope,
       options.environment.environmentId,
-      options.jobUrl,
+      pick.jobUrl,
       pick.presetId
     );
     if (!preset) {
@@ -78,13 +90,13 @@ export async function choosePreset(
       continue;
     }
 
-    return { preset };
+    return pick.jobUrl === options.jobUrl ? { preset } : { preset, presetJobUrl: pick.jobUrl };
   }
 }
 
 async function managePresets(
   options: BuildParameterPromptOptions,
-  presets: ParameterPresetSummary[]
+  presets: StoredChoice[]
 ): Promise<void> {
   const action = await vscode.window.showQuickPick(
     [
@@ -117,13 +129,15 @@ async function managePresets(
       return;
     }
 
+    options.assertCurrent?.();
     try {
       const renamed = await options.presetStore.renamePreset(
         options.environment.scope,
         options.environment.environmentId,
-        options.jobUrl,
+        target.jobUrl,
         target.id,
-        name
+        name,
+        options.assertCurrent
       );
       if (renamed) {
         void vscode.window.showInformationMessage(`Renamed preset to "${name.trim()}".`);
@@ -150,11 +164,13 @@ async function managePresets(
     return;
   }
 
+  options.assertCurrent?.();
   const deleted = await options.presetStore.deletePreset(
     options.environment.scope,
     options.environment.environmentId,
-    options.jobUrl,
-    target.id
+    target.jobUrl,
+    target.id,
+    options.assertCurrent
   );
   if (deleted) {
     void vscode.window.showInformationMessage(`Deleted preset "${target.name}".`);
@@ -163,8 +179,8 @@ async function managePresets(
 
 async function selectPresetFromList(
   placeHolder: string,
-  presets: ParameterPresetSummary[]
-): Promise<ParameterPresetSummary | undefined> {
+  presets: StoredChoice[]
+): Promise<StoredChoice | undefined> {
   const pick = await vscode.window.showQuickPick(
     presets.map((preset) => ({
       label: preset.name,

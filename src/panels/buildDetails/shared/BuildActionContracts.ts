@@ -26,6 +26,7 @@ export function isBuildAction(value: unknown): value is BuildAction {
 }
 
 export interface BuildActionMenu {
+  inputRevision?: number;
   targetToken: number;
   actions: BuildAction[];
 }
@@ -46,6 +47,7 @@ export function isBuildActionMenu(value: unknown): value is BuildActionMenu {
     typeof value === "object" &&
     "targetToken" in value &&
     positiveInteger(value.targetToken) &&
+    (!("inputRevision" in value) || positiveInteger(value.inputRevision)) &&
     "actions" in value &&
     Array.isArray(value.actions) &&
     value.actions.every(isBuildAction)

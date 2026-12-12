@@ -28,7 +28,10 @@ export async function promptForBuildParameters(
   }
 
   if (triggerMode !== "trigger") {
-    const saved = await handlePresetSave(options, {
+    const saveOptions = presetSelection.presetJobUrl
+      ? { ...options, jobUrl: presetSelection.presetJobUrl }
+      : options;
+    const saved = await handlePresetSave(saveOptions, {
       mode: triggerMode,
       prompted,
       selectedPreset: presetSelection.preset

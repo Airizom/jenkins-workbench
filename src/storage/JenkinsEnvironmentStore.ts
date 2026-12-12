@@ -210,7 +210,11 @@ export class JenkinsEnvironmentStore {
 
   isCurrentController(scope: EnvironmentScope, id: string, url: string): boolean {
     // Removing a shared environment hides it locally while its declaration stays in settings.
-    if (isDeclaredEnvironmentId(id) && this.declared?.getLocalState(scope, id).hidden) {
+    if (
+      isDeclaredEnvironmentId(id)
+        ? this.declared?.getLocalState(scope, id).hidden
+        : this.declared?.isStoredHidden(scope, id)
+    ) {
       return false;
     }
     const current = this.currentRecord(scope, id);

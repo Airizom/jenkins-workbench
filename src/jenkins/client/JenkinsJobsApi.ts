@@ -1,4 +1,5 @@
 import { JenkinsDuplicateItemError, JenkinsRequestError } from "../errors";
+import { classifyJenkinsJob } from "../JenkinsJobKind";
 import { buildMultibranchPipelineXml } from "../MultibranchPipelineXml";
 import type {
   JenkinsJob,
@@ -24,9 +25,9 @@ import {
   type JenkinsJobParametersResponse
 } from "./JenkinsParameters";
 
-const JOB_LIST_TREE = "jobs[name,url,_class,color]";
+const JOB_LIST_TREE = "jobs[name,url,_class,color,buildable]";
 const JOB_DETAIL_TREE =
-  "name,url,_class,color,inQueue,lastSuccessfulBuild[number,url,result,building,timestamp],lastCompletedBuild[number,result,timestamp],lastBuild[number,url,queueId,result,building,timestamp]";
+  "name,url,_class,color,buildable,inQueue,lastSuccessfulBuild[number,url,result,building,timestamp],lastCompletedBuild[number,result,timestamp],lastBuild[number,url,queueId,result,building,timestamp]";
 const VIEW_LIST_TREE = "views[name,url]";
 const JOB_PARAMETER_TREE =
   "parameterDefinitions[name,type,defaultParameterValue[value],defaultValue,choices,description,projectName,multiSelectDelimiter]";
@@ -36,14 +37,6 @@ const CREATE_ITEM_MODES: Record<JenkinsModeCreateKind, string> = {
   pipeline: "org.jenkinsci.plugins.workflow.job.WorkflowJob",
   folder: "com.cloudbees.hudson.plugins.folder.Folder"
 };
-
-const JOB_CLASSIFIER_TOKENS: Array<{ readonly token: string; readonly kind: JenkinsJobKind }> = [
-  { token: "organizationfolder", kind: "folder" },
-  { token: "folder", kind: "folder" },
-  { token: "workflowmultibranchproject", kind: "multibranch" },
-  { token: "workflowjob", kind: "pipeline" },
-  { token: "job", kind: "job" }
-];
 
 export class JenkinsJobsApi {
   constructor(private readonly context: JenkinsClientContext) {}
@@ -92,20 +85,7 @@ export class JenkinsJobsApi {
   }
 
   classifyJob(job: JenkinsJob): JenkinsJobKind {
-    const className = job._class;
-    if (!className) {
-      return "unknown";
-    }
-
-    const normalized = className.toLowerCase();
-    const kind = JOB_CLASSIFIER_TOKENS.find((c) => normalized.includes(c.token))?.kind;
-    if (kind) {
-      return kind;
-    }
-
-    // Jenkins exposes many concrete job subclasses that are still job-like
-    // from the tree's perspective, such as FreeStyleProject and MatrixProject.
-    return className.trim() ? "job" : "unknown";
+    return classifyJenkinsJob(job);
   }
 
   async getJobParameters(jobUrl: string): Promise<JenkinsParameterDefinition[]> {

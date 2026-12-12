@@ -324,9 +324,10 @@ export class JenkinsBuildDataOperations {
 
   async triggerBuild(
     environment: JenkinsEnvironmentRef,
-    jobUrl: string
+    jobUrl: string,
+    isCurrent?: () => boolean
   ): Promise<{ queueLocation?: string }> {
-    return this.triggerBuildInternal(environment, jobUrl, { mode: "build" });
+    return this.triggerBuildInternal(environment, jobUrl, { mode: "build" }, isCurrent);
   }
 
   async triggerBuildWithParameters(

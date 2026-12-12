@@ -12,10 +12,12 @@ import {
   unlinkCurrentRepository
 } from "./currentBranch/CurrentBranchLinkHandlers";
 import { resolveCurrentBranchState } from "./currentBranch/CurrentBranchResolution";
+import type { PaletteTargets } from "./palette/PaletteTargets";
 
 export function registerCurrentBranchCommands(
   context: vscode.ExtensionContext,
-  workflowService: CurrentBranchWorkflowService
+  workflowService: CurrentBranchWorkflowService,
+  palette?: PaletteTargets
 ): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("jenkinsWorkbench.openCurrentCommitBuild", async () => {
@@ -34,7 +36,7 @@ export function registerCurrentBranchCommands(
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.linkRepositoryHere",
-      (item?: JenkinsFolderTreeItem) => linkRepositoryHere(item, workflowService)
+      (item?: JenkinsFolderTreeItem) => linkRepositoryHere(item, workflowService, palette)
     ),
     vscode.commands.registerCommand("jenkinsWorkbench.unlinkCurrentRepository", () =>
       unlinkCurrentRepository(workflowService)

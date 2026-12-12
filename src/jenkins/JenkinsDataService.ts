@@ -160,7 +160,10 @@ export class JenkinsDataService
     this.buildRelationships = new JenkinsBuildRelationships(this.runtimeContext);
     this.coverageOperations = new JenkinsCoverageDataOperations(this.runtimeContext);
     this.pendingInputOperations = new JenkinsPendingInputDataOperations(this.runtimeContext);
-    this.nodeOperations = new JenkinsNodeDataOperations(this.runtimeContext);
+    this.nodeOperations = new JenkinsNodeDataOperations(
+      this.runtimeContext,
+      options.isCurrentController
+    );
     this.jobOperations = new JenkinsJobDataOperations(this.runtimeContext);
     this.queueAndJobManagementOperations = new JenkinsQueueAndJobManagementOperations(
       this.runtimeContext
@@ -240,6 +243,13 @@ export class JenkinsDataService
     options?: JobSearchOptions
   ): Promise<JobSearchEntry[]> {
     return this.jobIndex.getMultibranchJobsForEnvironment(environment, options);
+  }
+
+  iterateMultibranchJobsForEnvironment(
+    environment: JenkinsEnvironmentRef,
+    options?: JobSearchOptions
+  ): AsyncIterable<JobSearchEntry[]> {
+    return this.jobIndex.iterateMultibranchJobsForEnvironment(environment, options);
   }
 
   iterateJobsForEnvironment(
@@ -355,9 +365,16 @@ export class JenkinsDataService
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     inputId: string,
-    abortUrl?: string
+    abortUrl?: string,
+    isCurrent?: () => boolean
   ): Promise<void> {
-    return this.pendingInputOperations.rejectInput(environment, buildUrl, inputId, abortUrl);
+    return this.pendingInputOperations.rejectInput(
+      environment,
+      buildUrl,
+      inputId,
+      abortUrl,
+      ...(isCurrent ? [isCurrent] : [])
+    );
   }
 
   async getArtifact(
@@ -608,7 +625,6 @@ export class JenkinsDataService
     return this.queueAndJobManagementOperations.getQueueItems(environment);
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through QueuedBuildWaiter's injected data service
   async getQueueItem(
     environment: JenkinsEnvironmentRef,
     queueId: number
@@ -637,9 +653,10 @@ export class JenkinsDataService
 
   async triggerBuild(
     environment: JenkinsEnvironmentRef,
-    jobUrl: string
+    jobUrl: string,
+    isCurrent?: () => boolean
   ): Promise<{ queueLocation?: string }> {
-    return this.buildOperations.triggerBuild(environment, jobUrl);
+    return this.buildOperations.triggerBuild(environment, jobUrl, isCurrent);
   }
 
   async triggerBuildWithParameters(
@@ -765,8 +782,12 @@ export class JenkinsDataService
     return this.buildOperations.restartPipelineFromStage(environment, buildUrl, stageName);
   }
 
-  async cancelQueueItem(environment: JenkinsEnvironmentRef, queueId: number): Promise<void> {
-    return this.queueAndJobManagementOperations.cancelQueueItem(environment, queueId);
+  async cancelQueueItem(
+    environment: JenkinsEnvironmentRef,
+    queueId: number,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    return this.queueAndJobManagementOperations.cancelQueueItem(environment, queueId, isCurrent);
   }
 
   async enableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {

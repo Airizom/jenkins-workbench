@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import type * as vscode from "vscode";
-import { rebaseEnvironmentUrl } from "../jenkins/urls";
+import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import { rebaseEnvironmentUrl, resolveExactJobUrlForEnvironment } from "../jenkins/urls";
 import {
   type EnvironmentRecordsCopy,
   type EnvironmentRecordsRef,
@@ -36,6 +37,19 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
   constructor(context: vscode.ExtensionContext) {
     this.state = new ParameterPresetStateRepository(context);
     this.secrets = new ParameterPresetSecretStore(context.secrets);
+  }
+
+  /** Find view/proxy keys without reading secret values or changing persisted records. */
+  jobAliases(environment: JenkinsEnvironmentRef, canonicalUrl: string): string[] {
+    return this.state
+      .readJobs(environment.scope)
+      .filter(
+        (job) =>
+          job.environmentId === environment.environmentId &&
+          resolveExactJobUrlForEnvironment(environment.url, job.jobUrl, "comparison") ===
+            canonicalUrl
+      )
+      .map((job) => job.jobUrl);
   }
 
   async listPresets(
@@ -78,9 +92,12 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
     scope: EnvironmentScope,
     environmentId: string,
     jobUrl: string,
-    input: ParameterPresetSaveInput
+    input: ParameterPresetSaveInput,
+    assertCurrent?: () => void
   ): Promise<ParameterPresetSummary> {
-    return this.mutationQueue(() => this.savePresetUnlocked(scope, environmentId, jobUrl, input));
+    return this.mutationQueue(() =>
+      this.savePresetUnlocked(scope, environmentId, jobUrl, input, assertCurrent)
+    );
   }
 
   renamePreset(
@@ -88,9 +105,11 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
     environmentId: string,
     jobUrl: string,
     presetId: string,
-    nextName: string
+    nextName: string,
+    assertCurrent?: () => void
   ): Promise<boolean> {
     return this.mutationQueue(async () => {
+      assertCurrent?.();
       const normalizedName = requirePresetName(nextName);
       const target = this.state.getMutablePreset(scope, environmentId, jobUrl, presetId);
       if (!target) {
@@ -119,9 +138,11 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
     scope: EnvironmentScope,
     environmentId: string,
     jobUrl: string,
-    presetId: string
+    presetId: string,
+    assertCurrent?: () => void
   ): Promise<boolean> {
     return this.mutationQueue(async () => {
+      assertCurrent?.();
       const target = this.state.getMutablePreset(scope, environmentId, jobUrl, presetId);
       if (!target) {
         return false;
@@ -361,8 +382,10 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
     scope: EnvironmentScope,
     environmentId: string,
     jobUrl: string,
-    input: ParameterPresetSaveInput
+    input: ParameterPresetSaveInput,
+    assertCurrent?: () => void
   ): Promise<ParameterPresetSummary> {
+    assertCurrent?.();
     const name = requirePresetName(input.name);
     const jobs = this.state.readJobs(scope);
     const entryIndex = this.state.findJobIndex(jobs, environmentId, jobUrl);
@@ -409,6 +432,7 @@ export class JenkinsParameterPresetStore implements EnvironmentRecordStore {
     }
 
     try {
+      assertCurrent?.();
       await this.state.writeJobs(scope, jobs);
     } catch (error) {
       await this.secrets.deleteKeyValuesBestEffort(preparedSecrets.newlyStoredKeys);

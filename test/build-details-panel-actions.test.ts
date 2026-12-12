@@ -117,11 +117,21 @@ function createActions(options?: {
   if (details) state.updateDetails(details as JenkinsBuildDetails);
   const restarts: string[] = [];
   const rejects: string[] = [];
+  const approveInput = vi.fn(
+    async (
+      _environment: unknown,
+      _url: string,
+      _id: string,
+      _options: { isCurrent?: () => boolean }
+    ) => undefined
+  );
+  state.setPendingInputs([{ id: "deploy", message: "Deploy?", parameters: [] }]);
   const controller = {
     getBackend: () => ({
       pendingInputs: {
+        getBuildStopState: async () => ({ number: 9, queueId: 4, building: true }),
         getPendingInputActions: async () => [{ id: "deploy", message: "Deploy?", parameters: [] }],
-        approveInput: async () => undefined,
+        approveInput,
         rejectInput: async (_env: unknown, _url: string, inputId: string) => {
           if (options?.rejectError) {
             throw options.rejectError;
@@ -139,6 +149,8 @@ function createActions(options?: {
     getEnvironment: () => options?.environment ?? environment,
     getBuildUrl: () => state.currentBuildUrl,
     getCurrentDetails: () => state.currentDetails,
+    getInputRevision: () => state.inputRevision,
+    getCurrentPendingInputs: () => state.currentPendingInputs,
     getRunningFollowTarget: () => state.getRunningFollowTarget(),
     getFollowTargetToken: () => state.followTargetToken,
     getLoadToken: options?.getLoadToken ?? (() => 1),
@@ -212,10 +224,17 @@ function createActions(options?: {
     },
     actions,
     state,
+    inputTarget: {
+      loadToken: controller.getLoadToken(),
+      targetToken: state.actionTargetToken,
+      inputRevision: state.inputRevision,
+      inputId: "deploy"
+    },
     completionTracker,
     posted,
     restarts,
     rejects,
+    approveInput,
     statusRefreshes,
     fullEnvironmentRefresh,
     workflowCalls,
@@ -1397,34 +1416,94 @@ describe("BuildDetailsPanelActions", () => {
     ]);
   });
 
-  it("reports pending-input completion after the confirmation is dismissed", async () => {
-    const { actions, posted, rejects } = createActions();
+  it("will not reject a pending input after navigation", async () => {
+    let token = 1;
+    const { actions, inputTarget, rejects } = createActions({
+      getLoadToken: () => token,
+      details: { number: 9, building: true, queueId: 4 }
+    });
+    warningResponse = "Reject";
+    const result = actions.handleRejectInput({ type: "rejectInput", ...inputTarget });
+    token++;
+    await result;
+    assert.deepEqual(rejects, []);
+  });
+  it("does not submit an input whose ID was reused after rendering", async () => {
+    const { actions, inputTarget, state, rejects } = createActions();
+    state.setPendingInputs([{ id: "deploy", message: "Previous question", parameters: [] }]);
+    warningResponse = "Reject";
+    await actions.handleRejectInput({ type: "rejectInput", ...inputTarget });
+    assert.deepEqual(rejects, []);
+    assert.match(errorMessages.at(-1) ?? "", /input changed/);
+  });
 
-    await actions.handleRejectInput({ inputId: "deploy" });
+  it("reports pending-input completion after the confirmation is dismissed", async () => {
+    const { actions, inputTarget, posted, rejects } = createActions();
+
+    await actions.handleRejectInput({ type: "rejectInput", ...inputTarget });
 
     assert.deepEqual(rejects, []);
     assert.deepEqual(posted, [{ type: "pendingInputActionComplete", inputId: "deploy" }]);
   });
 
   it("reports pending-input completion even when Jenkins rejects the request", async () => {
-    const { actions, posted } = createActions({ rejectError: new Error("HTTP 500") });
+    const { actions, inputTarget, posted } = createActions({ rejectError: new Error("HTTP 500") });
     warningResponse = "Reject";
 
-    await actions.handleRejectInput({ inputId: "deploy" });
+    await actions.handleRejectInput({ type: "rejectInput", ...inputTarget });
 
     assert.deepEqual(posted, [{ type: "pendingInputActionComplete", inputId: "deploy" }]);
   });
 
+  it("submits against the numbered run and expires the guard if a permalink moves", async () => {
+    const { actions, inputTarget, state, approveInput } = createActions({
+      buildUrl: "https://jenkins.example/job/app/lastBuild/",
+      details: { number: 9, queueId: 4, building: true }
+    });
+    await actions.handleApproveInput({ type: "approveInput", ...inputTarget });
+    assert.equal(approveInput.mock.calls[0]?.[1], "https://jenkins.example/job/app/9/");
+    const current = approveInput.mock.calls[0][3].isCurrent;
+    assert.equal(current?.(), true);
+    state.updateDetails({
+      number: 10,
+      queueId: 5,
+      building: true,
+      url: "https://jenkins.example/job/app/10/"
+    });
+    assert.equal(current?.(), false);
+  });
+  it("rejects a stale approval card before acting on a matching input ID in another run", async () => {
+    const { actions, inputTarget, state, approveInput } = createActions({
+      buildUrl: "https://jenkins.example/job/app/lastBuild/",
+      details: { number: 9, building: true }
+    });
+    state.updateDetails({ number: 10, building: true, url: "https://jenkins.example/job/app/10/" });
+    await actions.handleApproveInput({ type: "approveInput", ...inputTarget });
+    assert.equal(approveInput.mock.calls.length, 0);
+    assert.match(errorMessages.at(-1) ?? "", /not ready/);
+  });
+  it("keeps identical polls current and rejects a reused input ID within the same run", async () => {
+    const { actions, inputTarget, state, approveInput } = createActions({
+      details: { number: 9, building: true }
+    });
+    state.setPendingInputs([{ id: "deploy", message: "Deploy?", parameters: [] }]);
+    assert.equal(inputTarget.inputRevision, state.inputRevision);
+    state.setPendingInputs([{ id: "deploy", message: "Production?", parameters: [] }]);
+    assert.notEqual(inputTarget.inputRevision, state.inputRevision);
+    await actions.handleApproveInput({ type: "approveInput", ...inputTarget });
+    assert.equal(approveInput.mock.calls.length, 0);
+    assert.match(errorMessages.at(-1) ?? "", /input changed/);
+  });
   it("reports completion after an approval succeeds", async () => {
-    const { actions, posted } = createActions();
+    const { actions, inputTarget, posted } = createActions();
 
-    await actions.handleApproveInput({ inputId: "deploy" });
+    await actions.handleApproveInput({ type: "approveInput", ...inputTarget });
 
     assert.deepEqual(posted, [{ type: "pendingInputActionComplete", inputId: "deploy" }]);
   });
 
   it("withholds pending inputs while the numbered selection is unverified", async () => {
-    const { actions, state, rejects } = createActions();
+    const { actions, inputTarget, state, rejects } = createActions();
     state.resetForLoad(environment, "https://jenkins.example/job/app/9/", "verify", {
       buildNumber: 9,
       queueId: 54
@@ -1442,7 +1521,7 @@ describe("BuildDetailsPanelActions", () => {
     state.applyInitialState({ errors: [], pendingInputs }, undefined, undefined);
     state.setPendingInputs(pendingInputs);
     assert.deepEqual(state.currentPendingInputs, []);
-    await actions.handleRejectInput({ inputId: "deploy" });
+    await actions.handleRejectInput({ type: "rejectInput", ...inputTarget });
     assert.deepEqual(rejects, []);
     assert.match(errorMessages.at(-1) ?? "", /not ready/);
   });

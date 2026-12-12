@@ -40,35 +40,25 @@ export class JenkinsPinStore
     return this.isTracked(scope, environmentId, jobUrl);
   }
 
-  async addPin(scope: EnvironmentScope, entry: ScopedJobStoreEntry): Promise<void> {
-    await this.addOrUpdate(scope, entry, mergeScopedJobEntryMetadata);
+  async addPin(
+    scope: EnvironmentScope,
+    entry: ScopedJobStoreEntry,
+    assertCurrent?: () => void
+  ): Promise<void> {
+    await this.addOrUpdate(scope, entry, mergeScopedJobEntryMetadata, assertCurrent);
   }
 
   async removePin(
     scope: EnvironmentScope,
     environmentId: string,
-    jobUrl: string
+    jobUrl: string,
+    assertCurrent?: () => void
   ): Promise<boolean> {
-    return this.remove(scope, environmentId, jobUrl);
+    return this.remove(scope, environmentId, jobUrl, assertCurrent);
   }
 
   async removePinsForEnvironment(scope: EnvironmentScope, environmentId: string): Promise<void> {
     await this.removeForEnvironment(scope, environmentId);
-  }
-
-  async removeMissingPins(
-    scope: EnvironmentScope,
-    environmentId: string,
-    validUrls: Set<string>
-  ): Promise<number> {
-    const entries = await this.listPinnedJobsForEnvironment(scope, environmentId);
-    const missing = entries.filter((entry) => !validUrls.has(entry.jobUrl));
-
-    if (missing.length === 0) {
-      return 0;
-    }
-
-    return this.removeJobs(scope, environmentId, new Set(missing.map((entry) => entry.jobUrl)));
   }
 
   async updatePinUrl(

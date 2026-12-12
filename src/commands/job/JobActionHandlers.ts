@@ -1,9 +1,11 @@
 import * as vscode from "vscode";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
+import { formatEnvironmentDisplayName } from "../../jenkins/EnvironmentLabels";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { parseJobUrl } from "../../jenkins/urls";
 import { notifyMultibranchScan } from "../../services/multibranchScan/MultibranchScanNotifications";
 import type { MultibranchScanService } from "../../services/multibranchScan/MultibranchScanService";
+import type { MultibranchScanTarget } from "../../services/multibranchScan/MultibranchScanState";
 import type { JenkinsDiagnosticProfileBindingStore } from "../../storage/JenkinsDiagnosticProfileBindingStore";
 import type { JenkinsParameterPresetStore } from "../../storage/JenkinsParameterPresetStore";
 import type { JenkinsPinStore } from "../../storage/JenkinsPinStore";
@@ -16,7 +18,12 @@ import {
   requireSelection,
   withActionErrorMessage
 } from "../CommandUtils";
-import { removeJobMetadataOnDelete, updateJobMetadataOnRename } from "./JobMetadataCoordinator";
+import type { SelectedJob } from "../palette/JobPicker";
+import {
+  jobMetadataContext,
+  removeJobMetadataOnDelete,
+  updateJobMetadataOnRename
+} from "./JobMetadataCoordinator";
 import { getJobNameValidationError } from "./JobNameValidation";
 import type { JobNewItemTargetResolver, JobNewItemTreeTarget } from "./JobNewItemTargetResolver";
 import type { JobNewItemWorkflow } from "./JobNewItemWorkflow";
@@ -33,11 +40,13 @@ export interface JobActionDependencies {
   refreshHost: EnvironmentScopedRefreshHost;
 }
 
-type JobActionTreeItem = JobTreeItem | PipelineTreeItem;
+export type JobActionInput = JobTreeItem | PipelineTreeItem | SelectedJob;
 
 interface JobSelectionContext {
-  selected: JobActionTreeItem;
+  selected: JobActionInput;
   label: string;
+  name: string;
+  verify?: () => Promise<void>;
   environmentId: string;
 }
 
@@ -54,7 +63,7 @@ function refreshEnvironment(deps: JobActionDependencies, environmentId: string):
 }
 
 function getJobSelectionContext(
-  item: JobActionTreeItem | undefined,
+  item: JobActionInput | undefined,
   missingSelectionMessage: string
 ): JobSelectionContext | undefined {
   const selected = requireSelection(item, missingSelectionMessage);
@@ -62,9 +71,17 @@ function getJobSelectionContext(
     return undefined;
   }
 
+  const name = "name" in selected ? selected.name : getTreeItemLabel(selected);
+  const { environment, jobUrl } = selected;
+  const path = parseJobUrl(jobUrl, environment.url)?.fullPath.join(" / ") ?? name;
   return {
     selected,
-    label: getTreeItemLabel(selected),
+    name,
+    verify: "verify" in selected ? selected.verify : undefined,
+    label:
+      "verify" in selected
+        ? selected.label
+        : `${path} (${formatEnvironmentDisplayName(environment)} · ${environment.scope})`,
     environmentId: selected.environment.environmentId
   };
 }
@@ -92,6 +109,7 @@ async function runJobActionWithRefresh(
   action: () => Promise<void>
 ): Promise<void> {
   await withActionErrorMessage(errorMessage, async () => {
+    await context.verify?.();
     await action();
     refreshEnvironment(deps, context.environmentId);
   });
@@ -99,7 +117,7 @@ async function runJobActionWithRefresh(
 
 async function runJobStateAction(
   deps: JobActionDependencies,
-  item: JobActionTreeItem | undefined,
+  item: JobActionInput | undefined,
   definition: JobStateActionDefinition
 ): Promise<void> {
   const context = getJobSelectionContext(item, `Select a job or pipeline to ${definition.verb}.`);
@@ -155,23 +173,26 @@ export async function scanMultibranch(
     return;
   }
 
-  const label = getTreeItemLabel(item);
-  await withActionErrorMessage(`Failed to scan ${label}`, async () => {
-    const state = await deps.scanService.request({
-      environment: item.environment,
-      folderUrl: item.folderUrl,
-      label
-    });
+  return scanMultibranchTarget(deps, {
+    environment: item.environment,
+    folderUrl: item.folderUrl,
+    label: getTreeItemLabel(item)
+  });
+}
+
+export async function scanMultibranchTarget(
+  deps: JobActionDependencies,
+  target: MultibranchScanTarget
+) {
+  await withActionErrorMessage(`Failed to scan ${target.label}`, async () => {
+    const state = await deps.scanService.request(target);
     void notifyMultibranchScan(state).catch((error) =>
       console.warn("Unable to show scan actions.", error)
     );
   });
 }
 
-export async function enableJob(
-  deps: JobActionDependencies,
-  item?: JobActionTreeItem
-): Promise<void> {
+export async function enableJob(deps: JobActionDependencies, item?: JobActionInput): Promise<void> {
   await runJobStateAction(deps, item, {
     verb: "enable",
     actionLabel: "Enable",
@@ -182,7 +203,7 @@ export async function enableJob(
 
 export async function disableJob(
   deps: JobActionDependencies,
-  item?: JobActionTreeItem
+  item?: JobActionInput
 ): Promise<void> {
   await runJobStateAction(deps, item, {
     verb: "disable",
@@ -193,10 +214,7 @@ export async function disableJob(
   });
 }
 
-export async function renameJob(
-  deps: JobActionDependencies,
-  item?: JobActionTreeItem
-): Promise<void> {
+export async function renameJob(deps: JobActionDependencies, item?: JobActionInput): Promise<void> {
   const context = getJobSelectionContext(item, "Select a job or pipeline to rename.");
   if (!context) {
     return;
@@ -204,11 +222,11 @@ export async function renameJob(
 
   const newName = await vscode.window.showInputBox({
     prompt: `Enter a new name for "${context.label}"`,
-    value: context.label,
+    value: context.name,
     validateInput: (value) => getJobNameValidationError(value)
   });
 
-  if (!newName || newName === context.label) {
+  if (!newName || newName === context.name) {
     return;
   }
 
@@ -221,6 +239,7 @@ export async function renameJob(
   }
 
   await withActionErrorMessage(`Failed to rename "${context.label}"`, async () => {
+    await context.verify?.();
     const { newUrl } = await deps.dataService.renameJob(
       context.selected.environment,
       context.selected.jobUrl,
@@ -230,11 +249,7 @@ export async function renameJob(
 
     const metadataResult = await updateJobMetadataOnRename(
       deps,
-      {
-        scope: context.selected.environment.scope,
-        environmentId: context.environmentId,
-        jobUrl: context.selected.jobUrl
-      },
+      jobMetadataContext(deps, context.selected),
       newUrl,
       newName
     );
@@ -246,27 +261,24 @@ export async function renameJob(
   });
 }
 
-export async function deleteJob(
-  deps: JobActionDependencies,
-  item?: JobActionTreeItem
-): Promise<void> {
+export async function deleteJob(deps: JobActionDependencies, item?: JobActionInput): Promise<void> {
   const context = getJobSelectionContext(item, "Select a job or pipeline to delete.");
   if (!context) {
     return;
   }
 
   const typedName = await vscode.window.showInputBox({
-    prompt: `Type "${context.label}" to confirm deletion. This action cannot be undone!`,
-    placeHolder: context.label,
+    prompt: `Type "${context.name}" to confirm deletion of ${context.label}. This action cannot be undone!`,
+    placeHolder: context.name,
     validateInput: (value) => {
-      if (value !== context.label) {
-        return `Please type the exact job name "${context.label}" to confirm.`;
+      if (value !== context.name) {
+        return `Please type the exact job name "${context.name}" to confirm.`;
       }
       return undefined;
     }
   });
 
-  if (typedName !== context.label) {
+  if (typedName !== context.name) {
     return;
   }
 
@@ -279,14 +291,14 @@ export async function deleteJob(
   }
 
   await withActionErrorMessage(`Failed to delete "${context.label}"`, async () => {
+    await context.verify?.();
     await deps.dataService.deleteJob(context.selected.environment, context.selected.jobUrl);
     refreshEnvironment(deps, context.environmentId);
 
-    const metadataResult = await removeJobMetadataOnDelete(deps, {
-      scope: context.selected.environment.scope,
-      environmentId: context.environmentId,
-      jobUrl: context.selected.jobUrl
-    });
+    const metadataResult = await removeJobMetadataOnDelete(
+      deps,
+      jobMetadataContext(deps, context.selected)
+    );
 
     const successMessage = `Deleted "${context.label}"`;
     if (!showMetadataFailureWarning(successMessage, "removed", metadataResult.failures)) {
@@ -295,10 +307,7 @@ export async function deleteJob(
   });
 }
 
-export async function copyJob(
-  deps: JobActionDependencies,
-  item?: JobActionTreeItem
-): Promise<void> {
+export async function copyJob(deps: JobActionDependencies, item?: JobActionInput): Promise<void> {
   const context = getJobSelectionContext(item, "Select a job or pipeline to copy.");
   if (!context) {
     return;
@@ -313,7 +322,7 @@ export async function copyJob(
 
   const newName = await vscode.window.showInputBox({
     prompt: `Enter a name for the copy of "${context.label}"`,
-    value: `${context.label}-copy`,
+    value: `${context.name}-copy`,
     validateInput: (value) => getJobNameValidationError(value)
   });
 

@@ -6,7 +6,8 @@ import type {
 } from "../jenkins/JenkinsDataService";
 import type { JenkinsPendingInputApprovalRuntimeSurface } from "../jenkins/JenkinsDataServiceRuntimeSurfaces";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
-import { buildPendingInputBrowserUrl } from "../jenkins/urls";
+import { buildPendingInputBrowserUrl, parseBuildUrl } from "../jenkins/urls";
+import { matchesStopRun } from "../shared/build/BuildCompletionEvidence";
 import { isSensitiveParameter } from "./buildParameterPrompts/ParameterSensitivity";
 import {
   promptParameterValue,
@@ -24,7 +25,12 @@ export interface PendingInputActionOptions {
   buildUrl: string;
   label?: string;
   inputId?: string;
+  expectedAction?: PendingInputAction;
   action: "approve" | "reject";
+  run?: { buildNumber: number; queueId?: number };
+  isCurrent?: () => boolean;
+  /** The palette coordinator refreshes the cached action list with the selected summary. */
+  refreshSelection?: () => Promise<boolean>;
   onRefresh?: () => void | Promise<void>;
 }
 
@@ -34,20 +40,24 @@ export async function handlePendingInputAction(
   const label = options.label ?? "build";
 
   try {
+    if (options.isCurrent?.() === false) return false;
     const actions = await options.dataService.getPendingInputActions(
       options.environment,
       options.buildUrl,
       { mode: "refresh" }
     );
+    const target = await resolveInputTarget(options, actions);
+    if (!target) return false;
     const action = await resolvePendingInputAction(actions, options.inputId, label, options.action);
-    if (!action) {
-      return false;
-    }
-
+    if (!action) return false;
+    if (options.expectedAction && JSON.stringify(options.expectedAction) !== JSON.stringify(action))
+      throw changedInput();
+    if (!action.id || actions.filter((input) => input.id === action.id).length !== 1)
+      throw changedInput();
     const submitted =
       options.action === "approve"
-        ? await approvePendingInput(options, action, label)
-        : await rejectPendingInput(options, action, label);
+        ? await approvePendingInput(target, action, label)
+        : await rejectPendingInput(target, action, label);
     if (!submitted) {
       return false;
     }
@@ -60,6 +70,48 @@ export async function handlePendingInputAction(
     );
     return false;
   }
+}
+
+async function resolveInputTarget(
+  options: PendingInputActionOptions,
+  actions: PendingInputAction[]
+) {
+  const run = options.run ?? parseBuildUrl(options.buildUrl, options.environment.url);
+  if (!run) throw changedInput();
+  let target = options;
+  if (options.isCurrent?.() === false) return undefined;
+  if (actions.length && !options.run?.queueId) {
+    const observed = await options.dataService.getBuildStopState(
+      options.environment,
+      options.buildUrl
+    );
+    if (!observed.building || !matchesStopRun(run, observed)) throw changedInput();
+    target = { ...options, run: { buildNumber: run.buildNumber, queueId: observed.queueId } };
+  }
+  return target;
+}
+
+function changedInput() {
+  return new Error("The selected build or input changed. Select a pending input again.");
+}
+
+async function verifyPendingInput(options: PendingInputActionOptions, action: PendingInputAction) {
+  const { dataService, environment, buildUrl, run, isCurrent, refreshSelection } = options;
+  if (!run || isCurrent?.() === false) throw changedInput();
+  if (refreshSelection && !(await refreshSelection())) throw changedInput();
+  const current = await dataService.getPendingInputActions(environment, buildUrl, {
+    mode: refreshSelection ? "cached" : "refresh"
+  });
+  const matches = current.filter((entry) => entry.id === action.id);
+  if (
+    matches.length !== 1 ||
+    JSON.stringify(matches[0]) !== JSON.stringify(action) ||
+    isCurrent?.() === false
+  )
+    throw changedInput();
+  const observed = await dataService.getBuildStopState(environment, buildUrl);
+  if (!observed.building || !matchesStopRun(run, observed) || isCurrent?.() === false)
+    throw changedInput();
 }
 
 async function approvePendingInput(
@@ -79,9 +131,11 @@ async function approvePendingInput(
       return false;
     }
   }
+  await verifyPendingInput(options, action);
   await options.dataService.approveInput(options.environment, options.buildUrl, action.id, {
     params,
     proceedText: action.proceedText,
+    ...(options.isCurrent && { isCurrent: options.isCurrent }),
     proceedUrl: action.proceedUrl
   });
   void vscode.window.showInformationMessage(`Approved input for ${label}.`);
@@ -147,11 +201,13 @@ async function rejectPendingInput(
   if (!(await confirmRejectInput(action, label))) {
     return false;
   }
+  await verifyPendingInput(options, action);
   await options.dataService.rejectInput(
     options.environment,
     options.buildUrl,
     action.id,
-    action.abortUrl
+    action.abortUrl,
+    ...(options.isCurrent ? [options.isCurrent] : [])
   );
   void vscode.window.showInformationMessage(`Rejected input for ${label}.`);
   return true;
@@ -220,7 +276,9 @@ async function resolvePendingInputAction(
 
   const picks = actions.map((entry) => ({
     label: entry.message || `Input ${entry.id}`,
-    description: entry.submitter ? `Submitter: ${entry.submitter}` : undefined,
+    description: [`Input ${entry.id}`, entry.submitter && `Submitter: ${entry.submitter}`]
+      .filter(Boolean)
+      .join(" · "),
     detail:
       entry.parameters.length > 0
         ? `Parameters: ${entry.parameters.map((param) => param.name).join(", ")}`

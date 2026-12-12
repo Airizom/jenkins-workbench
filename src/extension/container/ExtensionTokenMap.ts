@@ -111,6 +111,7 @@ import type { JenkinsWorkbenchUriHandler } from "../JenkinsWorkbenchUriHandler";
 import type { VscodeStatusNotifier } from "../VscodeStatusNotifier";
 
 export interface ExtensionTokenMap {
+  paletteTargets: import("../../commands/palette/PaletteTargets").PaletteTargets;
   environmentDiagnosticsService: EnvironmentDiagnosticsService;
   environmentDiagnosticsPanelLauncher: EnvironmentDiagnosticsPanelLauncher;
   multibranchScanService: MultibranchScanService;

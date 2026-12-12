@@ -28,6 +28,12 @@ import { assertTrustedJenkinsRequestUrl, parseJenkinsBaseOrigin } from "./Jenkin
 export class JenkinsHttpClient implements JenkinsClientContext {
   public readonly baseUrl: string;
   private readonly baseOrigin: string;
+  private readonly isCurrentController?: () => boolean;
+
+  private assertCurrentController() {
+    if (this.isCurrentController?.() === false)
+      throw new Error("The Jenkins environment changed. Select it again.");
+  }
   private readonly username?: string;
   private readonly token?: string;
   private readonly requestTimeoutMs?: number;
@@ -43,6 +49,7 @@ export class JenkinsHttpClient implements JenkinsClientContext {
   private readonly crumbService: JenkinsCrumbService;
 
   constructor(options: JenkinsClientOptions) {
+    this.isCurrentController = options.isCurrentController;
     this.baseUrl = options.baseUrl.trim();
     this.baseOrigin = parseJenkinsBaseOrigin(this.baseUrl);
     const username = options.username?.trim();
@@ -262,12 +269,16 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     headers: Record<string, string>,
     request: (headers: Record<string, string>) => Promise<T>
   ): Promise<T> {
+    // The initial crumb or a retry may outlive the controller picked by the user.
+    // Share this check across node, queue, job and build POSTs, including raw XML.
+    this.assertCurrentController();
     try {
       return await request(headers);
     } catch (error) {
-      return this.retryAfterCrumbError(error, (refreshed) =>
-        request(buildHeadersWithCrumb(contentHeaders, refreshed, this.baseHeaders))
-      );
+      return this.retryAfterCrumbError(error, (refreshed) => {
+        this.assertCurrentController();
+        return request(buildHeadersWithCrumb(contentHeaders, refreshed, this.baseHeaders));
+      });
     }
   }
 
@@ -323,13 +334,16 @@ export class JenkinsHttpClient implements JenkinsClientContext {
 
   private async requestWithSsoRetry<T>(url: string, requestFn: () => Promise<T>): Promise<T> {
     assertTrustedJenkinsRequestUrl(url, this.baseOrigin);
+    this.assertCurrentController();
     const authConfig = this.currentAuthConfig;
     try {
       return await requestFn();
     } catch (error) {
+      this.assertCurrentController();
       if (!(await this.refreshSsoAuthConfig(error, authConfig))) {
         throw error;
       }
+      this.assertCurrentController();
       return requestFn();
     }
   }

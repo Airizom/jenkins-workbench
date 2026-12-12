@@ -69,9 +69,11 @@ export class JenkinsJobIndex {
           // A deletion or rename also affects membership, paths and ordering.
           return undefined;
         }
-        if (change.color === entry.color) continue;
+        // A watch reports color, but cannot confirm a previously indexed buildability.
+        if (change.color === entry.color && entry.buildable === undefined) continue;
         entries ??= index.entries.slice();
-        entries[i] = { ...entry, color: change.color };
+        const { buildable: _previous, ...metadata } = entry;
+        entries[i] = { ...metadata, color: change.color };
       }
       return entries ? { ...index, entries } : index;
     });
@@ -89,6 +91,17 @@ export class JenkinsJobIndex {
     options?: JobSearchOptions
   ): Promise<JobSearchEntry[]> {
     return this.getCachedOrCollectEntries(environment, options, MULTIBRANCH_JOB_SEARCH_STRATEGY);
+  }
+
+  iterateMultibranchJobsForEnvironment(
+    environment: JenkinsEnvironmentRef,
+    options?: JobSearchOptions
+  ): AsyncIterable<JobSearchEntry[]> {
+    return this.iterateSearchEntriesForEnvironment(
+      environment,
+      options,
+      MULTIBRANCH_JOB_SEARCH_STRATEGY
+    );
   }
 
   iterateJobsForEnvironment(
@@ -378,6 +391,7 @@ export class JenkinsJobIndex {
       name: job.name,
       url: job.url,
       color: job.color,
+      ...(job.buildable !== undefined && { buildable: job.buildable }),
       kind: job.kind,
       fullName: path.map((segment) => segment.name).join(" / "),
       path

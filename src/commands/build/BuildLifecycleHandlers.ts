@@ -77,10 +77,21 @@ async function runPendingInputAction(
     return;
   }
 
+  const run =
+    selected.environment?.url &&
+    typeof selected.buildUrl === "string" &&
+    treeBuildActionTarget(selected);
+  if (!run) {
+    void vscode.window.showErrorMessage(
+      "Select a numbered Jenkins build to act on its pending inputs."
+    );
+    return;
+  }
   await handlePendingInputAction({
     dataService,
-    environment: selected.environment,
-    buildUrl: selected.buildUrl,
+    environment: run.environment,
+    buildUrl: run.buildUrl,
+    run,
     label: getTreeItemLabel(selected),
     action,
     onRefresh: () => {
@@ -262,7 +273,7 @@ export async function rebuildBuildWithChangesForTarget(
       environment,
       jobUrl,
       jobLabel,
-      sourceLabel: label,
+      sourceLabel: label.startsWith(`${jobLabel} `) ? label.slice(jobLabel.length + 1) : label,
       sourceBuildNumber: selected.buildNumber,
       ...seedRebuildParameterValues(parameters, details.actions)
     });

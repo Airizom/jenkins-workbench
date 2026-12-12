@@ -14,6 +14,8 @@ import {
   type HistoryTask
 } from "./HistoryService";
 
+export class ComparisonTargetChangedError extends Error {}
+
 export type ComparisonMode = "previous" | "successful" | "pick";
 
 interface ComparisonRequest extends HistoryTask {
@@ -24,6 +26,8 @@ interface ComparisonRequest extends HistoryTask {
   targetQueueId?: number;
   targetResult?: string;
   mode: ComparisonMode;
+  /** Interactive pickers request a single bounded page at a time. */
+  pageOffset?: number;
   observeTarget: BuildActionGuard;
   signal?: AbortSignal;
 }
@@ -38,7 +42,8 @@ export async function findComparisonBaselines(
   request: ComparisonRequest
 ) {
   const { environment, jobUrl, targetNumber, mode, signal } = request;
-  const limit = mode === "pick" ? PICKER_LIMIT : 1;
+  const limit =
+    request.pageOffset !== undefined ? HISTORY_PAGE_SIZE : mode === "pick" ? PICKER_LIMIT : 1;
   let queueId = request.targetQueueId;
   let targetResult = request.targetResult;
   const found = new Map<number, JenkinsBuild>();
@@ -65,7 +70,11 @@ export async function findComparisonBaselines(
     found.set(build.number, { ...build, url: run.url });
   }
 
-  for (let offset = 0; offset < HISTORY_SEARCH_LIMIT; offset += HISTORY_PAGE_SIZE) {
+  for (
+    let offset = request.pageOffset ?? 0;
+    offset < HISTORY_SEARCH_LIMIT;
+    offset += HISTORY_PAGE_SIZE
+  ) {
     const page = await history.run(request, () =>
       data.getBuildsForJob(environment, jobUrl, HISTORY_PAGE_SIZE, {
         detailLevel: "summary",
@@ -81,7 +90,7 @@ export async function findComparisonBaselines(
     }
     for (const build of page) considerBuild(build);
     bounded = page.length === HISTORY_PAGE_SIZE;
-    if (!bounded || found.size >= limit) break;
+    if (request.pageOffset !== undefined || !bounded || found.size >= limit) break;
   }
   const builds = [...found.values()].sort((a, b) => b.number - a.number).slice(0, limit);
   return { builds, incomplete, bounded, targetQueueId: queueId, targetResult };
@@ -109,7 +118,7 @@ function verifyComparisonTarget(
     build.building === true ||
     !request.observeTarget(build)
   )
-    throw new Error(
+    throw new ComparisonTargetChangedError(
       "Jenkins reported a different or running target build. Reopen the build to compare."
     );
 }

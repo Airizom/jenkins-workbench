@@ -19,7 +19,7 @@ Browse Jenkins jobs, run builds, and trace failures to your source code in VS Co
 
 ## Quick Start
 
-Install **Jenkins Workbench** in VS Code 1.85 or later. If your team already [shares an environment](#sharing-environments), expand it in the Jenkins sidebar, follow the sign-in prompt, and skip to step 7. Otherwise, have your Jenkins URL and sign-in details ready.
+Install **Jenkins Workbench** in VS Code 1.85 or later. If your team already [shares an environment](#sharing-environments), run **Jenkins: Sign In to Environment**, and skip to step 7. Otherwise, have your Jenkins URL and sign-in details ready.
 
 1. Open the Jenkins sidebar and click **+** or run **Jenkins: Add Environment** from the Command Palette.
 2. Choose **Workspace** for the current workspace or **Global** for all workspaces. Global environments can [sync across machines](#settings-sync).
@@ -27,9 +27,25 @@ Install **Jenkins Workbench** in VS Code 1.85 or later. If your team already [sh
 4. For HTTPS, keep **Verify certificates (recommended)** enabled. For a private certificate, see [TLS Certificate Errors](#tls-certificate-errors).
 5. Choose **Basic** for a username and Jenkins API token, or **Browser SSO** to sign in through your browser. Workbench also supports **Bearer token**, **Cookie header**, **Custom headers (JSON)**, and **None** for anonymous access.
 6. After saving, choose **Test Connection**. If a check fails, [Environment Diagnostics](#environment-diagnostics) helps you fix the saved connection.
-7. Expand **Jobs** under the environment, choose a job, and open a build to view its console, stages, and test results.
+7. Run **Jenkins: View Build Details** and choose a job and build to view its console, stages, and test results. You can also browse **Jobs** in the sidebar.
 
 **Jenkinsfile privacy** — [Automatic validation](#jenkinsfile-validation) can send unsaved edits to Jenkins. To disable the linter, set `jenkinsWorkbench.jenkinsfileValidation.enabled` to `false` before opening a Jenkinsfile.
+
+## Using the Command Palette
+
+Press **F1** or **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS), type `Jenkins:`, and choose a command. You can leave the Jenkins sidebar closed. Type part of a job, folder, branch, or environment name to narrow the results. Use the arrow keys and **Enter** to choose a row. In a checklist, move focus to the list with **Down**, toggle each row with **Space**, then press **Enter**. Use the **Back** button to change a target or **Escape** to cancel selection.
+
+| To do this with the keyboard | Choose these steps after opening the palette |
+|---|---|
+| Start a parameterized build | **Trigger Build** → job → manual entry or a saved preset → supply values → **Trigger** |
+| Open a historical run | **View Build Details** → job → **Enter Build Number…** → type the number and press **Enter** |
+| Compare two runs | **Compare With Build** → job and completed build, or the active build → earlier completed baseline |
+| Stop a build | **Abort/Stop Build** → check running builds → review the environment, job and build numbers → confirm |
+| Inspect an artifact | **Preview Artifact** → job → build → search by filename or relative path |
+
+**Check the target before accepting.** An active panel, visible tree selection, linked Git branch, or pinned job can help you find it. A read-only command such as **Copy Workbench Link** can use the active build directly. Commands launched from a specific tree row or panel keep that target. For a job without parameters, accepting it in **Trigger Build** starts the build.
+
+Search starts with up to 2,000 jobs per environment. Choose **Load More Jobs…** to extend it. **Load More Builds…** searches older history in pages up to 500 summaries. Enter a build number to go further. If the running-work list is incomplete, choose **Find running builds by job…**. For a suspended run outside that job’s latest 100 builds, choose **Enter Build Number…** and confirm the matching run. Use **Sign In to Environment** for a disconnected shared environment or **Test Connection / Environment Diagnostics** to investigate access failures. Other available environments remain searchable.
 
 ## Features
 
@@ -72,7 +88,7 @@ Choose **Trigger Build** on a job. Parameterized jobs support strings, booleans,
 
 After a trigger, rebuild, replay, or restart, the start notification offers **View Build Details**, **Preview Log**, and **Notify When Finished**. The preview updates until completion. To disable these prompts, set `jenkinsWorkbench.followTriggeredBuilds` to `false`.
 
-For a pending Pipeline input, approve or reject it in the tree. Multiline text and multiple selections are supported. Workbench opens the Jenkins input page for file, run, or plugin parameters when Jenkins provides too little information to render them locally.
+For a pending Pipeline input, run **Approve Input** or **Reject Input**, choose the build, and review the input before proceeding. Multiline text and multiple selections are supported. Workbench opens the Jenkins input page for file, run, or plugin parameters when Jenkins provides too little information to render them locally.
 
 #### Parameter Presets and Secrets
 
@@ -131,7 +147,7 @@ Large suites use a bounded active sample of 50,000 observations, divided across 
 
 ### Replay with a Local Jenkinsfile
 
-Open a workspace Jenkinsfile and choose **Jenkins: Replay with Local Jenkinsfile** from the Command Palette or editor menu. Select a Pipeline job; its latest completed build supplies the replay context. The job picker suggests the file’s linked current-branch job when available.
+Run **Jenkins: Replay with Local Jenkinsfile** from the Command Palette. Workbench uses the active workspace Jenkinsfile or offers matching files. Choose a Pipeline and a source build. **Latest Completed Build** appears first, even when a Jenkinsfile is active. The job picker suggests the file’s linked current-branch job when available. Launching from the Jenkinsfile editor menu with a file URI still uses the selected Pipeline’s latest completed build.
 
 To use a specific build, choose **Replay with Local Jenkinsfile** from its tree context menu or from **Actions…** in Build Details. The command uses the active workspace Jenkinsfile or offers matching files from your workspace. File detection follows `jenkinsWorkbench.jenkinsfileValidation.filePatterns`.
 
@@ -155,7 +171,7 @@ Tracking also applies to **Scan Linked Multibranch Now** and the initial scan af
 
 ### Bulk Tree Actions
 
-Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection or use the Command Palette to stop running builds, cancel queued items, watch or unwatch jobs, or pin or unpin jobs. Inline row icons always act on that row alone.
+Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection to stop running builds, cancel queued items, watch or unwatch jobs, or pin or unpin jobs. In the Command Palette, check the targets you want to include. Inline row icons always act on that row alone.
 
 Selections can include several Jenkins environments and different kinds of rows. Each action processes eligible rows, skips incompatible rows, and leaves jobs already in the requested watched/pinned state unchanged. Selecting a folder does not select its descendants. Repeated appearances of the same job, build, or queue item are processed once.
 
@@ -264,12 +280,11 @@ It accepts:
 - copied Workbench links
 - a bare build number (`123` or `#123`). The job comes from the job the command
   was run on (**Open Build by Number...** in a job's context menu), then the
-  build open in Build Details, then the Jenkins job linked to the current Git
-  branch. If none of these apply, you are asked for a job URL.
+  active Build Details panel, then the Jenkins job linked to the current Git
+  branch. If none of these apply, search for the job in the picker.
 
 **Copy Jenkins Link** and **Copy Workbench Link** are available on build, job,
-and pipeline items in the tree. From the command palette they copy the build
-shown in Build Details. The **Copy link...** button in the Build Details header
+and pipeline items in the tree. From the Command Palette they copy the active build or let you select a job or build. The **Copy link...** button in the Build Details header
 offers Jenkins, Workbench, and Markdown links. When a pipeline stage or step log
 is selected, Workbench and Markdown links reopen that stage or step. Workbench
 links use the URI scheme of the editor that copied them (for example
@@ -278,7 +293,7 @@ use a different editor.
 
 ### Followed Builds
 
-Choose **Follow This Build** in the tree or Build Details to get a completion notification, including for a run opened from a shared link. **Follow Queue Item** tracks a specific queue ID and switches to its build number when it starts.
+Choose **Follow This Build** in the Command Palette, tree, or Build Details to get a completion notification, including for a run opened from a shared link. **Follow Queue Item** tracks a specific queue ID and switches to its build number when it starts.
 
 Click the number of followed builds in the status bar or run **Jenkins: Show Followed Builds** to manage subscriptions. **Stop Following** ends notifications and leaves the Jenkins job running. Closing Build Details keeps the subscription active. Closing or reloading the VS Code window ends it.
 
@@ -624,7 +639,7 @@ A Jenkinsfile gets completions for the vars of the libraries it loads with `@Lib
 
 ## Commands
 
-Some commands appear only on the relevant tree item or in an editor. Right-click the item to see its available actions. For multiple items, see [Bulk Tree Actions](#bulk-tree-actions).
+Use the [Command Palette](#using-the-command-palette) to select targets for the actions below. Draft submission and validation require the matching editor. Tree pagination, **Open Build by Number...**, and **Hide Shared Environment** are contextual shortcuts. For multiple items, see [Bulk Tree Actions](#bulk-tree-actions).
 
 ### Environment Management
 
@@ -654,14 +669,14 @@ Workspace-only data in other workspaces is moved the next time the extension act
 
 | Command | Description |
 |---------|-------------|
-| `Jenkins: Trigger Build` | Start a new build for the selected job |
-| `Jenkins: Abort/Stop Build` | Stop a running build |
+| `Jenkins: Trigger Build` | Choose a buildable job or Pipeline, then supply parameters or use a preset |
+| `Jenkins: Abort/Stop Build` | Select and confirm one or more running builds |
 | `Jenkins: Terminate Build (Pipeline)` | Forcibly terminate the running steps of a Pipeline build that ignored Stop (`/term`) |
 | `Jenkins: Kill Build (Pipeline)` | Hard-kill a Pipeline build that ignored Terminate (`/kill`); post and finally blocks do not run |
 | `Jenkins: Replay Build` | Open an editable draft of the Pipeline script and replay with changes |
 | `Jenkins: Quick Replay Build` | Replay a Pipeline build immediately using the original script |
 | `Jenkins: Run Replay Draft` | Submit an edited replay draft from the editor |
-| `Jenkins: Replay with Local Jenkinsfile` | Submit a workspace Jenkinsfile directly, including unsaved changes |
+| `Jenkins: Replay with Local Jenkinsfile` | Choose a Pipeline and completed source run, then replay the local file including unsaved changes |
 | `Jenkins: Rebuild` | Rebuild with the same parameters |
 | `Jenkins: Rebuild with Changes…` | Edit the selected build's parameter values, then trigger the job with them |
 | `Jenkins: Delete Build` | Delete a completed build; kept builds offer Stop Keeping and Delete |
@@ -670,15 +685,15 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | `Jenkins: Edit Build Display Name` | Set a custom build name; leave it empty to reset to `#N` |
 | `Jenkins: Edit Build Description` | Edit the build description; multi-line descriptions open in a draft editor |
 | `Jenkins: Submit Build Description` | Submit the active build description draft |
-| `Jenkins: Preview Build Logs` | Open console output in a read-only preview |
-| `Jenkins: Follow This Build` | Get a completion notification from a running build's context menu or Build Details |
-| `Jenkins: Follow Queue Item` | From the queue item's context menu, track its build when it starts |
-| `Jenkins: Stop Following` | End a subscription from the tree or Build Details without stopping Jenkins work |
+| `Jenkins: Preview Build Logs` | Choose a build and preview console output with live updates for running builds |
+| `Jenkins: Follow This Build` | Choose a running build for completion notifications |
+| `Jenkins: Follow Queue Item` | Choose a queue item and track its build when it starts |
+| `Jenkins: Stop Following` | Select an existing subscription to end without stopping Jenkins work |
 | `Jenkins: Show Followed Builds` | List followed queue items and builds in this window, open a started build, or stop following an item |
-| `Jenkins: View Build Details` | Open the build details panel |
-| `Jenkins: Compare With Build` | Compare the selected build with another build of the same job |
+| `Jenkins: View Build Details` | Choose a job and build, use a latest-run shortcut, or open a build URL |
+| `Jenkins: Compare With Build` | Select a completed build and an earlier completed build of the same job |
 | `Jenkins: Open Last Failed Build` | Jump to the last failed build |
-| `Jenkins: Cancel Queue Item` | Remove a build from the queue |
+| `Jenkins: Cancel Queue Item` | Select and confirm queued items to cancel |
 | `Jenkins: Approve Input` | Approve a pending input step for a running build |
 | `Jenkins: Reject Input` | Reject a pending input step for a running build |
 | `Jenkins: Configure Build Diagnostics` | Bind a local repository and choose automatic, named-profile, or disabled diagnostics for a job |
@@ -706,10 +721,10 @@ Workspace-only data in other workspaces is moved the next time the extension act
 
 | Command | Description |
 |---------|-------------|
-| `Jenkins: Preview Artifact` | Open an artifact (image/text) from a build |
-| `Jenkins: Download Artifact` | Download an artifact to the workspace |
+| `Jenkins: Preview Artifact` | Choose a job, build, and artifact to preview without a workspace |
+| `Jenkins: Download Artifact` | Choose a build and artifact to download into an open workspace folder |
 | `Jenkins: Download All Artifacts as ZIP` | Download all artifacts from the selected build as a ZIP to the workspace |
-| `Jenkins: Preview Workspace File` | Open a file from the selected job workspace |
+| `Jenkins: Preview Workspace File` | Choose a classic job and browse its workspace directories to preview a file |
 
 ### Navigation & Search
 
@@ -719,16 +734,16 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | `Jenkins: Open Build by URL or Number...` | Open [Build Details](#open-and-share-builds) from a Jenkins URL, Workbench link, or build number |
 | `Jenkins: Open Build by Number...` | Enter a build number from a job or pipeline's context menu |
 | `Jenkins: Load More Builds` | Select the last row under a job to load 20 more runs, up to 500 |
-| `Jenkins: Copy Jenkins Link` | Copy the Jenkins URL for a tree item or the build open in Build Details |
+| `Jenkins: Copy Jenkins Link` | Copy the active build URL or select a job or build |
 | `Jenkins: Copy Workbench Link` | Copy an editor deep link for a job, pipeline, or build |
-| `Jenkins: Open in Jenkins` | Open the selected item in your browser |
+| `Jenkins: Open in Jenkins` | Open the active build or node, or choose an environment, folder, view, job, build, node, or queue task |
 
 ### Current Branch Commands
 
 | Command | Description |
 |---------|-------------|
 | `Jenkins: Link Current Repository to Multibranch Pipeline` | Link the active Git repository to a Jenkins multibranch pipeline |
-| `Jenkins: Link Repository Here` | Link a Git repository directly from a selected multibranch folder in the tree |
+| `Jenkins: Link Repository Here` | Choose a multibranch folder and the Git repository to link |
 | `Jenkins: Unlink Current Repository from Jenkins` | Remove the stored Jenkins link for a Git repository |
 | `Jenkins: Current Branch Actions` | Open the action picker for the active repository's current branch |
 | `Jenkins: Open Current Branch in Jenkins` | Open the resolved current-branch Jenkins job |
@@ -757,7 +772,7 @@ Commit watches are opt-in and workspace-scoped. They retain the original reposit
 
 | Command | Description |
 |---------|-------------|
-| `Jenkins: View Node Details` | Open the node details panel |
+| `Jenkins: View Node Details` | Choose an environment and search nodes by name, status, or label |
 | `Jenkins: View Node Capacity` | Open the environment-wide node capacity panel |
 | `Jenkins: Take Node Offline...` | Mark the selected Jenkins node temporarily offline |
 | `Jenkins: Bring Node Online` | Return a temporarily offline node to service |
@@ -788,22 +803,22 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 | `Jenkins: Show Failing Jobs` | Show only failing jobs |
 | `Jenkins: Show Running Jobs` | Show only running jobs |
 | `Jenkins: Filter Branches` | Filter branches in a multibranch folder |
-| `Jenkins: Clear Branch Filter` | Clear the branch filter |
+| `Jenkins: Clear Branch Filter` | Select an existing folder filter to clear |
 
 ### Organization
 
 | Command | Description |
 |---------|-------------|
 | `Jenkins: Pin Job` | Pin a job or pipeline into the pinned section at the top of an instance |
-| `Jenkins: Unpin Job` | Remove a pinned job or pipeline |
-| `Jenkins: Remove Missing Pins` | Remove stale pinned entries that no longer exist in Jenkins |
+| `Jenkins: Unpin Job` | Choose stored pins to remove, including inaccessible jobs |
+| `Jenkins: Remove Missing Pins` | Check pinned jobs and confirm removal of entries Jenkins reports as missing |
 
 ### Watch
 
 | Command | Description |
 |---------|-------------|
-| `Jenkins: Watch Job` | Watch a job for status changes |
-| `Jenkins: Unwatch Job` | Stop watching a job |
+| `Jenkins: Watch Job` | Select one or more jobs to watch for status changes |
+| `Jenkins: Unwatch Job` | Choose stored watches to remove without loading the Jenkins job index |
 
 ### Jenkinsfile Commands
 
