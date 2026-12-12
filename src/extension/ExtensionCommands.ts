@@ -33,7 +33,6 @@ export function registerExtensionCommands(
   const dataService = container.lazy("dataService");
   const artifactActionHandler = container.lazy("artifactActionHandler");
   const buildLogPreviewer = container.lazy("buildLogPreviewer");
-  const buildComparePanelLauncher = container.lazy("buildComparePanelLauncher");
   const buildDetailsPanelLauncher = container.lazy("buildDetailsPanelLauncher");
   const buildFollowUpService = container.lazy("buildFollowUpService");
   const buildCompletionTracker = container.lazy("buildCompletionTracker");
@@ -86,7 +85,7 @@ export function registerExtensionCommands(
     presetStore,
     artifactActionHandler,
     buildLogPreviewer,
-    buildComparePanelLauncher,
+    container.lazy("buildComparisonWorkflow"),
     buildDetailsPanelLauncher,
     buildFollowUpService,
     replayBuildWorkflow,
@@ -97,7 +96,6 @@ export function registerExtensionCommands(
       descriptionDraftManager: buildDescriptionDraftManager
     },
     bulk,
-    container.lazy("historyService"),
     palette
   );
 

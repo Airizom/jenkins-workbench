@@ -98,6 +98,15 @@ export class JenkinsBuildDataOperations {
     return this.context.getCache().getOrLoad(cacheKey, load, this.context.getCacheTtlMs());
   }
 
+  async getComparisonPredecessor(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    signal?: AbortSignal
+  ) {
+    const client = await this.context.getClient(environment);
+    return client.getComparisonPredecessor(buildUrl, signal);
+  }
+
   async getBuildDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,

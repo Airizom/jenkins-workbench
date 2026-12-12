@@ -1,6 +1,10 @@
 import type * as vscode from "vscode";
+import { comparisonSides } from "../../commands/build/BuildComparisonPair";
 import { formatError } from "../../formatters/ErrorFormatters";
+import { withoutBrowserSignIn } from "../../jenkins/client/JenkinsAuthenticationScope";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import { normalizeJenkinsUrlForComparison, stripUrlCredentials } from "../../jenkins/urls";
+import { createSerialTaskQueue } from "../../storage/SerialTaskQueue";
 import type { BuildInspectionBackend as BuildCompareBackend } from "../shared/backend/BuildInspectionBackend";
 import { LoadTokenTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
@@ -14,42 +18,90 @@ import type {
   BuildCompareConsoleSectionViewModel,
   BuildCompareViewModel
 } from "./shared/BuildCompareContracts";
-import type { BuildCompareOutgoingMessage } from "./shared/BuildComparePanelMessages";
+import type {
+  BuildCompareOutgoingMessage,
+  UpdateBuildCompareMessage
+} from "./shared/BuildComparePanelMessages";
 import type { BuildComparePanelSerializedState } from "./shared/BuildComparePanelWebviewState";
 
 export interface BuildComparePanelLoadOptions {
   label?: string;
   expectedRuns?: BuildCompareRunExpectations;
-  panelState?: unknown;
+  panelState?: BuildComparePanelSerializedState;
+  historyJobUrl?: string;
+  authorizeHistoryOwner?: (owner: string) => Promise<boolean>;
+  isCurrent?: () => boolean;
+  signal?: AbortSignal;
 }
 
 export type BuildComparePanelLoadResult = { status: "ok" } | { status: "missingAssets" };
 
-export interface BuildComparePanelRefreshOptions {
-  label?: string;
-  expectedRuns?: BuildCompareRunExpectations;
+export interface BuildComparePanelRefreshOptions extends BuildComparePanelLoadOptions {
+  external?: boolean;
+  commit?: (state: BuildComparePanelSerializedState) => void;
   panelState: BuildComparePanelSerializedState;
+}
+
+function persistedPair(
+  environment: JenkinsEnvironmentRef,
+  state: BuildComparePanelSerializedState,
+  expectedRuns?: BuildCompareRunExpectations
+) {
+  if (!expectedRuns) return state;
+  const baseline = expectedRuns.get(state.baselineBuildUrl);
+  const target = expectedRuns.get(state.targetBuildUrl);
+  return {
+    ...state,
+    controllerUrl: stripUrlCredentials(normalizeJenkinsUrlForComparison(environment.url)),
+    baselineQueueId: baseline?.queueId,
+    targetQueueId: target?.queueId,
+    baselineResult: baseline?.completion?.result ?? baseline?.savedResult,
+    targetResult: target?.completion?.result ?? target?.savedResult
+  };
 }
 
 export class BuildComparePanelController {
   private readonly view: BuildComparePanelView;
+  // Never queue the Jenkins reads. Only serialize the visible transition, so a
+  // later failure or busy message is stamped with the last delivered revision.
+  private readonly deliver = createSerialTaskQueue();
+  private disposed = false;
   private readonly loadTokenTracker = new LoadTokenTracker();
   private consoleLoadToken?: number;
   private consoleRead?: AbortController;
   private loadedConsoleSection?: BuildCompareConsoleSectionViewModel;
   private hasRenderedComparison = false;
+  private ready = false;
+  private committedUpdate?: UpdateBuildCompareMessage;
+  private pendingNotice?: BuildCompareOutgoingMessage;
 
-  constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri) {
+  constructor(
+    private readonly panel: vscode.WebviewPanel,
+    extensionUri: vscode.Uri
+  ) {
     this.view = new BuildComparePanelView(panel, extensionUri);
   }
 
   /** Invalidates in-flight loads so they stop posting to a disposed webview. */
   dispose(): void {
-    this.loadTokenTracker.next();
+    this.disposed = true;
+    this.resetComparison();
+  }
+
+  private resetComparison() {
+    const token = this.loadTokenTracker.next();
     this.consoleRead?.abort();
     this.consoleLoadToken = undefined;
     this.loadedConsoleSection = undefined;
     this.hasRenderedComparison = false;
+    this.ready = false;
+    this.committedUpdate = undefined;
+    this.pendingNotice = undefined;
+    return token;
+  }
+
+  get revision() {
+    return this.consoleLoadToken;
   }
 
   /** True once the React app shows a comparison that refresh/swap can update in place. */
@@ -62,14 +114,35 @@ export class BuildComparePanelController {
    * initial updateConsoleSection message is dropped if it arrives before the
    * React app attaches its window message listener.
    */
-  async handleWebviewReady(): Promise<void> {
-    if (!this.loadedConsoleSection) {
-      return;
-    }
-    await this.view.postMessage({
-      type: "updateConsoleSection",
-      console: this.loadedConsoleSection
+  handleWebviewReady(): Promise<void> {
+    return this.deliver(async () => {
+      if (this.disposed) return;
+      this.ready = true;
+      const replacement = this.committedUpdate;
+      if (replacement) await this.post(replacement);
+      const notice = this.pendingNotice;
+      if (notice && (await this.post(notice))) this.pendingNotice = undefined;
+      if (this.loadedConsoleSection)
+        await this.post({
+          type: "updateConsoleSection",
+          revision: this.revision,
+          console: this.loadedConsoleSection
+        });
     });
+  }
+
+  private async post(message: BuildCompareOutgoingMessage) {
+    if (this.disposed) return false;
+    try {
+      return await this.view.postMessage(message);
+    } catch {
+      return false;
+    }
+  }
+
+  private async notify(message: BuildCompareOutgoingMessage) {
+    const sent = await this.post(message);
+    this.pendingNotice = sent && this.ready ? undefined : message;
   }
 
   async load(
@@ -80,15 +153,15 @@ export class BuildComparePanelController {
     targetBuildUrl: string,
     options?: BuildComparePanelLoadOptions
   ): Promise<BuildComparePanelLoadResult> {
-    const token = this.loadTokenTracker.next();
-    this.consoleRead?.abort();
-    this.consoleLoadToken = undefined;
-    this.loadedConsoleSection = undefined;
-    this.hasRenderedComparison = false;
+    const token = this.resetComparison();
     const nonce = createNonce();
+    // A window may be reloaded while waiting for verification or after a
+    // rejected load. Keep the accepted identities even on temporary pages.
+    const panelState =
+      options?.panelState && persistedPair(environment, options.panelState, options.expectedRuns);
     const assets = this.view.resolveAssetsAndRenderLoading({
       nonce,
-      panelState: options?.panelState
+      panelState
     });
     if (!assets) {
       return { status: "missingAssets" };
@@ -103,7 +176,7 @@ export class BuildComparePanelController {
         environment,
         baselineBuildUrl,
         targetBuildUrl,
-        options?.expectedRuns
+        options
       );
     } catch (error) {
       if (!this.loadTokenTracker.isCurrent(token)) {
@@ -112,7 +185,7 @@ export class BuildComparePanelController {
       this.view.setTitle(options?.label);
       this.view.renderError(`Build comparison could not be loaded. ${formatError(error)}`, {
         nonce,
-        panelState: options?.panelState
+        panelState: panelState && persistedPair(environment, panelState, options?.expectedRuns)
       });
       throw error;
     }
@@ -125,7 +198,8 @@ export class BuildComparePanelController {
     );
     this.view.renderModel(model, assets, {
       nonce,
-      panelState: options?.panelState
+      panelState:
+        options?.panelState && persistedPair(environment, options.panelState, options.expectedRuns)
     });
     this.hasRenderedComparison = true;
     this.consoleLoadToken = token;
@@ -155,6 +229,18 @@ export class BuildComparePanelController {
   ): Promise<boolean> {
     const token = this.loadTokenTracker.next();
 
+    const active = () =>
+      !this.disposed && !options.signal?.aborted && this.loadTokenTracker.isCurrent(token);
+    if (options.external) {
+      await this.deliver(async () => {
+        if (active() && this.revision !== undefined)
+          await this.notify({
+            type: "replacementStarted",
+            revision: this.revision
+          } satisfies BuildCompareOutgoingMessage);
+      });
+      if (!active()) return false;
+    }
     let model: BuildCompareViewModel;
     try {
       model = await this.loadModel(
@@ -164,62 +250,123 @@ export class BuildComparePanelController {
         environment,
         baselineBuildUrl,
         targetBuildUrl,
-        options?.expectedRuns
+        options
       );
     } catch (error) {
-      if (!this.loadTokenTracker.isCurrent(token)) {
+      return this.deliver(async () => {
+        if (!active()) return false;
+        const message = options.external
+          ? `Open the requested builds again to retry. ${formatError(error)}`
+          : `Build comparison could not be refreshed. ${formatError(error)}`;
+        await this.notify({
+          type: "buildCompareRefreshFailed",
+          revision: this.revision,
+          message,
+          ...(options.external && { external: true })
+        } satisfies BuildCompareOutgoingMessage);
+        throw error;
+      });
+    }
+    return this.deliver(async () => {
+      if (!active()) return false;
+      const update: UpdateBuildCompareMessage = {
+        type: "updateBuildCompare",
+        model,
+        ...(options.external && { external: true }),
+        panelState: persistedPair(environment, options.panelState, options.expectedRuns)
+      };
+      const current = () => options.isCurrent?.() ?? true;
+      const delivered = current() && (await this.post(update));
+      // Once sent, this revision can be visible even if a newer request has
+      // started. Commit before releasing the queue to the next delivery.
+      if (this.disposed) return false;
+      if (!delivered) {
+        await this.notify({
+          type: "buildCompareRefreshFailed",
+          revision: this.revision,
+          ...(options.external && { external: true }),
+          message: current()
+            ? "VS Code could not display the new comparison. Open the requested builds again."
+            : "The Jenkins environment changed. Reopen the comparison."
+        });
         return false;
       }
-      await this.view.postMessage({
-        type: "buildCompareRefreshFailed",
-        message: `Build comparison could not be refreshed. ${formatError(error)}`
-      } satisfies BuildCompareOutgoingMessage);
-      throw error;
-    }
-    if (!this.loadTokenTracker.isCurrent(token)) {
-      return false;
-    }
-
-    // Keep the displayed comparison's console load until its replacement succeeds.
-    this.consoleRead?.abort();
-    this.consoleLoadToken = token;
-    this.loadedConsoleSection = undefined;
-    this.view.setTitle(
-      options.label ?? `${model.baseline.displayName} vs ${model.target.displayName}`
-    );
-    await this.view.postMessage({
-      type: "updateBuildCompare",
-      model,
-      panelState: options.panelState
-    } satisfies BuildCompareOutgoingMessage);
-    void this.loadConsoleSection(
-      token,
-      backend,
-      compareOptions,
-      environment,
-      baselineBuildUrl,
-      targetBuildUrl
-    );
-    return true;
+      // A controller invalidated while VS Code was accepting the message
+      // cannot own a visible model. Close it before starting any console reads.
+      if (!current()) {
+        this.panel.dispose();
+        return false;
+      }
+      this.pendingNotice = undefined;
+      this.committedUpdate = update;
+      this.consoleRead?.abort();
+      this.consoleLoadToken = token;
+      this.loadedConsoleSection = undefined;
+      options.commit?.(update.panelState);
+      this.view.setTitle(
+        options.label ?? `${model.baseline.displayName} vs ${model.target.displayName}`
+      );
+      void this.loadConsoleSection(
+        token,
+        backend,
+        compareOptions,
+        environment,
+        baselineBuildUrl,
+        targetBuildUrl
+      );
+      return true;
+    });
   }
 
-  private loadModel(
+  endAction() {
+    return this.deliver(async () => {
+      if (!this.disposed && this.revision !== undefined)
+        await this.notify({
+          type: "comparisonActionEnded",
+          revision: this.revision
+        } satisfies BuildCompareOutgoingMessage);
+    });
+  }
+
+  private async loadModel(
     token: number,
     backend: BuildCompareBackend,
     compareOptions: BuildCompareOptions,
     environment: JenkinsEnvironmentRef,
     baselineBuildUrl: string,
     targetBuildUrl: string,
-    expectedRuns?: BuildCompareRunExpectations
+    options?: BuildComparePanelLoadOptions
   ) {
-    return loadBuildCompareViewModel(backend, {
-      expectedRuns,
-      isCurrent: () => this.loadTokenTracker.isCurrent(token),
-      compareOptions,
-      environment,
-      baselineBuildUrl,
-      targetBuildUrl
-    });
+    const expectedRuns = options?.expectedRuns;
+    const isCurrent = () =>
+      this.loadTokenTracker.isCurrent(token) &&
+      !options?.signal?.aborted &&
+      (options?.isCurrent?.() ?? true);
+    const model = await withoutBrowserSignIn(() =>
+      loadBuildCompareViewModel(backend, {
+        expectedRuns,
+        historyJobUrl: options?.historyJobUrl,
+        authorizeHistoryOwner: options?.authorizeHistoryOwner,
+        isCurrent,
+        compareOptions,
+        environment,
+        baselineBuildUrl,
+        targetBuildUrl
+      })
+    );
+    if (!isCurrent()) throw new Error("The Jenkins environment changed. Reopen the comparison.");
+    model.revision = token;
+    model.access = "readOnly";
+    if (options?.historyJobUrl) model.access = "history";
+    else if (expectedRuns) {
+      try {
+        comparisonSides({ environment, expectedRuns, baselineBuildUrl, targetBuildUrl });
+        model.access = "sameJob";
+      } catch {
+        // Unknown or unverified pairs never enable the ad hoc selection actions.
+      }
+    }
+    return model;
   }
 
   private async loadConsoleSection(
@@ -233,13 +380,15 @@ export class BuildComparePanelController {
     if (this.consoleLoadToken !== token) return;
     const read = new AbortController();
     this.consoleRead = read;
-    const console = await loadBuildCompareConsoleViewModel(backend, {
-      compareOptions,
-      environment,
-      baselineBuildUrl,
-      targetBuildUrl,
-      signal: read.signal
-    });
+    const console = await withoutBrowserSignIn(() =>
+      loadBuildCompareConsoleViewModel(backend, {
+        compareOptions,
+        environment,
+        baselineBuildUrl,
+        targetBuildUrl,
+        signal: read.signal
+      })
+    );
     // If one reader failed early, cancel its sibling as well.
     if (console.status === "error") read.abort();
     if (this.consoleRead === read) this.consoleRead = undefined;
@@ -247,8 +396,9 @@ export class BuildComparePanelController {
       return;
     }
     this.loadedConsoleSection = console;
-    await this.view.postMessage({
+    await this.post({
       type: "updateConsoleSection",
+      revision: token,
       console
     } satisfies BuildCompareOutgoingMessage);
   }

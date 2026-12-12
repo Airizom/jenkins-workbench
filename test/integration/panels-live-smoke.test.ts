@@ -41,7 +41,7 @@ function assertPanelAssets(panel: vscode.WebviewPanel, name: string): void {
 /** Opt-in end-to-end smoke checks run only against the repository's local fixture. */
 describe("local Jenkins panel and refresh smoke", () => {
   (process.env.JENKINS_PANELS_LIVE ? it : it.skip)(
-    "loads all five panels, updates tree/watch/queue, and previews and downloads artifacts",
+    "loads all six panels, updates tree/watch/queue, and previews and downloads artifacts",
     async function () {
       this.timeout(process.env.JENKINS_PANELS_MANUAL_SMOKE ? 300_000 : 150_000);
       const extension = vscode.extensions.getExtension("airizom.jenkins-workbench");
@@ -356,13 +356,34 @@ describe("local Jenkins panel and refresh smoke", () => {
         );
         assert.ok(NodeDetailsPanel.currentPanel.lastDetails);
         assertPanelAssets(NodeDetailsPanel.currentPanel.panel, "Node Details");
-        await container
-          .get("buildComparePanelLauncher")
-          .show({ environment, baselineBuildUrl: first.url, targetBuildUrl: second.url });
-        assert.equal(BuildComparePanel.currentPanel.controller.canUpdateInPlace, true);
-        assertPanelAssets(BuildComparePanel.currentPanel.panel, "Build Compare");
-        await BuildComparePanel.currentPanel.swapBuilds();
-        assert.equal(BuildComparePanel.currentPanel.serializedState.baselineBuildUrl, second.url);
+        const predecessor = await data.getComparisonPredecessor(environment, second.url);
+        assert.equal(predecessor.previousBuild?.number, first.number);
+        const { BuildTreeItem } = await load("tree/TreeItems.js");
+        const { compareSelectedBuilds } = await load("commands/build/BuildComparisonHandlers.js");
+        const { comparisonLinks } = await load("services/links/ComparisonShareLinks.js");
+        await compareSelectedBuilds(container.get("buildComparisonWorkflow"), [
+          new BuildTreeItem(environment, second),
+          new BuildTreeItem(environment, first)
+        ]);
+        const comparison = BuildComparePanel.currentPanel;
+        assert.equal(comparison.controller.canUpdateInPlace, true);
+        assertPanelAssets(comparison.panel, "Build Compare");
+        assert.equal(comparison.serializedState.baselineBuildUrl, first.url);
+        const originalLink = comparisonLinks(comparison.pair).workbench;
+        await comparison.swapBuilds();
+        assert.equal(comparison.serializedState.baselineBuildUrl, second.url);
+        const handler = container.get("uriHandler");
+        const swappedLink = comparisonLinks(comparison.pair).workbench;
+        await handler.handleUri(vscode.Uri.parse(originalLink));
+        assert.equal(comparison.serializedState.baselineBuildUrl, first.url);
+        await handler.handleUri(vscode.Uri.parse(swappedLink));
+        assert.equal(comparison.serializedState.baselineBuildUrl, second.url);
+        await comparison.swapBuilds();
+        const oldRevision = comparison.controller.revision;
+        await comparison.run("successful");
+        assert.ok(comparison.controller.revision > oldRevision);
+        assert.equal(comparison.serializedState.baselineBuildUrl, first.url);
+
         await container
           .get("buildDetailsPanelLauncher")
           .show({ environment, buildUrl: second.url });
@@ -428,6 +449,23 @@ describe("local Jenkins panel and refresh smoke", () => {
         );
         assert.equal(controllers.get(failurePanel)?.model.baseline?.jobUrl, successUrl);
 
+        const failureController = controllers.get(failurePanel);
+        assert.ok(failureController);
+        await failureController.handle({
+          type: "historyAction",
+          revision: failureController.model.revision,
+          action: "compare",
+          value: failureController.model.selectedBuild
+        });
+        assert.equal(comparison.pair.historyJobUrl, failureUrl);
+        assert.equal(comparison.pair.targetBuildUrl, failure.url);
+        assert.ok(comparison.pair.baselineBuildUrl.startsWith(successUrl));
+        await comparison.run("history");
+        await waitFor(() => failurePanel.visible, "Could not return to the original Job History");
+        const diagnostics = container.get("environmentDiagnosticsPanelLauncher");
+        await diagnostics.show(environment);
+        const session = diagnostics.panels.values().next().value;
+        assertPanelAssets(session.panel, "Environment Diagnostics");
         await launcher.show(environment, successUrl);
         await waitFor(() => successPanel.visible, "History panel was not revealed");
         await waitFor(
@@ -473,7 +511,7 @@ describe("local Jenkins panel and refresh smoke", () => {
         );
 
         console.log(
-          "[panels-live] all five panels, watch updates, queue refresh, artifact preview/download, baseline selection and hidden-history cancellation passed"
+          "[panels-live] all six panels, watch updates, queue refresh, artifact preview/download, baseline selection and hidden-history cancellation passed"
         );
         if (process.env.JENKINS_PANELS_MANUAL_SMOKE)
           await new Promise((resolve) => setTimeout(resolve, 120_000));

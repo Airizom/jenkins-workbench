@@ -63,12 +63,19 @@ export function encodeDeepLinkPayload(fields: DeepLinkPayloadFields): string | u
       value[key] = field;
     }
   }
+  return encodePayloadRecord(value);
+}
+
+/** Callers explicitly select their fields. Both link formats share the same size budget. */
+export function encodePayloadRecord(
+  value: Record<string, string | number | boolean>
+): string | undefined {
   const encoded = Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
   return encoded.length <= MAX_DEEP_LINK_PAYLOAD_LENGTH ? encoded : undefined;
 }
 
 /** Parses the unambiguous deep-link form: payload=base64url(JSON fields). */
-export function parseDeepLinkPayload(query: string): Map<string, string> | undefined {
+export function parsePayloadRecord(query: string): Record<string, unknown> | undefined {
   if (!query.startsWith("payload=") || query.includes("&")) {
     return undefined;
   }
@@ -81,26 +88,33 @@ export function parseDeepLinkPayload(query: string): Map<string, string> | undef
     return undefined;
   }
   try {
-    const value: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    const bytes = Buffer.from(encoded, "base64url");
+    if (bytes.toString("base64url") !== encoded) return;
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       return undefined;
     }
-    const fields = value as Record<string, unknown>;
-    if (typeof fields.url !== "string" || fields.url.length === 0) {
-      return undefined;
-    }
-    const result = new Map<string, string>([["url", fields.url]]);
-    for (const key of DEEP_LINK_NODE_KEYS) {
-      const field = fields[key];
-      if (field !== undefined) {
-        if (typeof field !== "string") {
-          return undefined;
-        }
-        result.set(key, field);
-      }
-    }
-    return result;
+    return value as Record<string, unknown>;
   } catch {
     return undefined;
   }
+}
+
+export function parseDeepLinkPayload(query: string): Map<string, string> | undefined {
+  const fields = parsePayloadRecord(query);
+  if (!fields) return;
+  if (typeof fields.url !== "string" || fields.url.length === 0) {
+    return undefined;
+  }
+  const result = new Map<string, string>([["url", fields.url]]);
+  for (const key of DEEP_LINK_NODE_KEYS) {
+    const field = fields[key];
+    if (field !== undefined) {
+      if (typeof field !== "string") {
+        return undefined;
+      }
+      result.set(key, field);
+    }
+  }
+  return result;
 }

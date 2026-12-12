@@ -250,6 +250,27 @@ describe("useBuildCompareMessages", () => {
     assert.deepEqual(actions, [{ type: "replaceComparison", model }]);
   });
 
+  it("rejects older models, console results and failures after switching pairs", async () => {
+    const actions = await reduce({
+      type: "updateBuildCompare",
+      model: { revision: 8 },
+      panelState: {}
+    });
+    assert.ok(reducer);
+    const send = (action: BuildCompareAction) => actions.push(action);
+    for (const stale of [
+      { type: "updateBuildCompare", model: { revision: 7 }, panelState: {} },
+      { type: "updateConsoleSection", console: {}, revision: 7 },
+      { type: "comparisonActionEnded", revision: 7 },
+      { type: "buildCompareRefreshFailed", message: "boom", revision: 7 }
+    ])
+      reducer(stale as BuildCompareOutgoingMessage, send);
+    assert.equal(adoptedStates.length, 1);
+    assert.equal(actions.length, 1);
+    reducer({ type: "comparisonActionEnded", revision: 8 }, send);
+    assert.deepEqual(actions[1], { type: "actionEnded" });
+  });
+
   it("dispatches console section updates", async () => {
     const consoleSection = { status: "identical" };
 

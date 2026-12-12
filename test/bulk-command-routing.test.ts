@@ -60,8 +60,7 @@ function setup(palette?: BulkCommandDependencies["palette"]) {
         onDidRequestSubmit: () => ({ dispose: () => undefined })
       } as never
     },
-    bulk,
-    {} as never
+    bulk
   );
   registerQueueCommands(context, bulk);
   registerWatchCommands(context, bulk);

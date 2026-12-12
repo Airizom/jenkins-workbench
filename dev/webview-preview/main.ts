@@ -1,3 +1,4 @@
+import { isComparisonActionMessage } from "../../src/panels/buildCompare/shared/BuildComparePanelMessages";
 import { isRunBuildActionMessage } from "../../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
 import { buildCompareScenarios } from "./fixtures/buildCompare";
 import { buildDetailsScenarios } from "./fixtures/buildDetails";
@@ -79,6 +80,10 @@ globals.acquireVsCodeApi = () => ({
     if (panel === panels.buildDetails && isRunBuildActionMessage(message)) {
       const { requestId, targetToken, loadToken } = message;
       window.postMessage({ type: "buildActionComplete", requestId, targetToken, loadToken }, "*");
+    }
+    if (panel === panels.buildCompare && isComparisonActionMessage(message)) {
+      // The preview has no extension host picker. Simulate dismissal.
+      window.postMessage({ type: "comparisonActionEnded", revision: message.revision }, "*");
     }
     const action = (message as { action?: unknown } | null)?.action;
     if (panel.postScenarioOnReady && action === "ready")

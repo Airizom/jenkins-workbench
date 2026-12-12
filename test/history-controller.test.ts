@@ -65,6 +65,7 @@ function harness() {
   const controller = new HistoryController(panel as unknown as vscode.WebviewPanel, dependencies);
   return {
     controller,
+    dependencies,
     messages,
     visibility,
     environmentChange,
@@ -318,6 +319,122 @@ describe("history panel coordination", () => {
     });
     h.controller.dispose();
   });
+  it("binds a custom Job History baseline to its authorized job and configured route", async () => {
+    const h = harness();
+    const jobUrl = `${environment.url}job/main/`;
+    const resolve = vi.mocked(h.dependencies.baseline.resolve);
+    resolve.mockResolvedValue({
+      status: "available",
+      custom: true,
+      jobUrl,
+      build: { number: 7, url: "https://internal/job/main/7/", result: "SUCCESS", building: false }
+    });
+    h.controller.setContext(environment, `${environment.url}job/a/`);
+    await vi.waitFor(() => expect(h.latest().baseline?.build).toBeDefined());
+    h.messages.fire({
+      type: "historyAction",
+      revision: h.latest().revision,
+      action: "compare",
+      value: 3
+    });
+    await vi.waitFor(() =>
+      expect(h.compare).toHaveBeenCalledWith(
+        environment,
+        `${jobUrl}7/`,
+        window.builds[0].build.url,
+        expect.any(Map),
+        `${environment.url}job/a/`
+      )
+    );
+    h.controller.dispose();
+  });
+
+  it.each(["os=linux", "group$module"])(
+    "compares history within project child %s",
+    async (child) => {
+      const h = harness();
+      const owner = `${environment.url}job/project/${child}/`;
+      const builds = [5, 4].map((number) => ({
+        build: { number, url: `${owner}${number}/`, result: "SUCCESS", building: false },
+        report: { status: "available", cases: [] }
+      }));
+      h.load.mockResolvedValue({ builds, truncated: false });
+      h.controller.setContext(environment, owner);
+      await vi.waitFor(() => expect(h.latest().baseline).toBeDefined());
+      h.messages.fire({
+        type: "historyAction",
+        revision: h.latest().revision,
+        action: "compare",
+        value: 4
+      });
+      await vi.waitFor(() =>
+        expect(h.compare).toHaveBeenCalledWith(
+          environment,
+          `${owner}4/`,
+          `${owner}5/`,
+          expect.any(Map),
+          undefined
+        )
+      );
+      h.controller.dispose();
+    }
+  );
+
+  it("keeps same-job controls for a view alias of the configured baseline", async () => {
+    const h = harness();
+    vi.mocked(h.dependencies.baseline.resolve).mockResolvedValue({
+      status: "available",
+      custom: true,
+      jobUrl: "https://jenkins.test/job/a/",
+      build: { number: 1, url: "https://jenkins.test/job/a/1/", building: false, result: "SUCCESS" }
+    });
+    h.controller.setContext(environment, "https://jenkins.test/view/team/job/a/");
+    await vi.waitFor(() => expect(h.latest().baseline?.build).toBeDefined());
+    h.messages.fire({
+      type: "historyAction",
+      revision: h.latest().revision,
+      action: "compare",
+      value: 3
+    });
+    await vi.waitFor(() =>
+      expect(h.compare).toHaveBeenCalledWith(
+        environment,
+        "https://jenkins.test/job/a/1/",
+        window.builds[0].build.url,
+        expect.any(Map),
+        undefined
+      )
+    );
+    h.controller.dispose();
+  });
+  it("preserves exact verified custom plugin endpoints within Job History", async () => {
+    const h = harness();
+    const owner = "https://jenkins.test/view/team/custom-runs/job/a/";
+    const builds = [3, 2].map((number) => ({
+      build: { number, url: `${owner}${number}/`, result: "SUCCESS", building: false },
+      report: { status: "available", cases: [] }
+    }));
+    h.load.mockResolvedValue({ builds, truncated: false });
+    h.controller.setContext(environment, owner);
+    await vi.waitFor(() => expect(h.latest().baseline).toBeDefined());
+    h.messages.fire({
+      type: "historyAction",
+      revision: h.latest().revision,
+      action: "compare",
+      value: 2
+    });
+    await vi.waitFor(() =>
+      expect(h.compare).toHaveBeenCalledWith(
+        environment,
+        `${owner}2/`,
+        `${owner}3/`,
+        expect.any(Map),
+        undefined
+      )
+    );
+    h.controller.dispose();
+  });
+
   it("always compares the older build as baseline, whichever row is clicked", async () => {
     const h = harness();
     const builds = [5, 4, 3].map((number) => ({
@@ -336,7 +453,8 @@ describe("history panel coordination", () => {
       environment,
       "https://jenkins.test/job/a/3/",
       "https://jenkins.test/job/a/5/",
-      expect.any(Map)
+      expect.any(Map),
+      undefined
     );
     send("selectBuild", 3);
     await vi.waitFor(() => expect(h.latest().selectedBuild).toBe(3));
@@ -347,7 +465,8 @@ describe("history panel coordination", () => {
       environment,
       "https://jenkins.test/job/a/3/",
       "https://jenkins.test/job/a/4/",
-      expect.any(Map)
+      expect.any(Map),
+      undefined
     );
     h.controller.dispose();
   });

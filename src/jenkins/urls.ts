@@ -573,6 +573,37 @@ export function resolveExactJobUrlForEnvironment(
     : appendJobPathSegments(environmentUrl, location.job.segments);
 }
 
+/** Saved comparison and baseline routes must be credential-free HTTP(S) paths. */
+export function parseSavedComparisonUrl(value: string, base?: string) {
+  try {
+    const url = new URL(value, base);
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (url.protocol !== "http:" && url.protocol !== "https:")
+    )
+      return;
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Identity of the job owning a run, including its matrix configuration or Maven module. */
+export function comparisonJobIdentity(
+  environmentUrl: string,
+  jobUrl: string,
+  source: JenkinsBuildUrlSource = "reported"
+) {
+  const location = parseItemLocation(jobUrl, environmentUrl, "task", source);
+  if (!location || location === UNRESOLVABLE_ITEM) return;
+  const project = appendJobPathSegments(environmentUrl, location.job.segments);
+  const child = location.parts[location.job.jobEnd];
+  return child ? `${project}${encodeURIComponent(decodeURIComponent(child))}/` : project;
+}
+
 /** Matrix configurations and Maven modules are jobs addressed directly below their project. */
 export function isProjectChildSegment(segment: string): boolean {
   try {

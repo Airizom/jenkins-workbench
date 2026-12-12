@@ -39,7 +39,7 @@ Press **F1** or **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS), type `Jenkins:`, an
 |---|---|
 | Start a parameterized build | **Trigger Build** → job → manual entry or a saved preset → supply values → **Trigger** |
 | Open a historical run | **View Build Details** → job → **Enter Build Number…** → type the number and press **Enter** |
-| Compare two runs | **Compare With Build** → job and completed build, or the active build → earlier completed baseline |
+| Compare two runs | **Compare With Build** → select a job and target (or use Build Details) → choose a suggestion, enter `#425`, or paste a build URL |
 | Stop a build | **Abort/Stop Build** → check running builds → review the environment, job and build numbers → confirm |
 | Inspect an artifact | **Preview Artifact** → job → build → search by filename or relative path |
 
@@ -112,13 +112,25 @@ Open **Actions…** in the header to work with the displayed build, including on
 - **Abort/Stop Build** asks for confirmation. For a stuck Pipeline, **Terminate Build** and **Kill Build** check that the Pipeline is still running. Kill can skip cleanup and always requires confirmation.
 - **Rebuild** uses the Jenkins Rebuild plugin. **Rebuild with Changes…** opens the job’s parameter editor with values from this build. Re-enter passwords and choose files again. This action uses `buildWithParameters` and works without the Rebuild plugin. For a job without parameters, you can switch to Rebuild.
 - **Replay Build** opens an editable Pipeline draft. **Quick Replay Build** reuses the script unchanged. **Replay with Local Jenkinsfile** uses the displayed run and your current workspace file, including unsaved edits. Replay depends on Jenkins support and permissions.
-- For a completed build, **Compare with Previous Build** uses the highest earlier completed build number in the same job. **Compare with Last Successful Build** skips earlier runs until it finds a success. **Compare With Build…** lists up to 40 earlier completed runs. All three search up to the latest 500 build summaries and report when the search limit prevents a match.
+- For a completed build, choose **Compare with Previous Build**, **Compare with Last Successful Build**, or **Compare With Build…** to [pick an earlier baseline](#compare-builds). The displayed run stays selected as the target.
 - **Open Job History** opens the owning job. **Reveal Job in Jenkins Tree** and **Reveal Build in Jenkins Tree** keep your filters in place. If a build falls outside the latest 500 runs, Workbench selects its job and explains why. If a filter hides the job, adjust the filter and try again.
 - Keep the build forever or release it, edit its display name or description, or delete a completed build.
 
 Inspect Pipeline stages as they load, restart eligible stages of failed or unstable Declarative runs, and review test results after completion. The live console supports auto-scroll, search, export, and [links to source](#build-diagnostics).
 
-Build Compare highlights differences in parameters, changes, stages, and tests, and finds the first point where the console logs diverge.
+#### Compare Builds
+
+Build Compare shows what changed from the **baseline** to the **target**. Review parameters, commits, stage timings, and test results, then jump to the first difference in the console logs. For example, to investigate when a stage slowed down, keep the failed run as the target and try progressively older baselines in **Actions… → Change Baseline…**.
+
+- From the Command Palette, run **Jenkins: Compare With Build**. Choose a job and completed target or use the active Build Details run. In either build picker, choose a row, **Enter Build Number…** (`425` or `#425`), or **Paste Build URL…**.
+- From Build Details or a completed tree row, choose **Compare With Build…** to go directly to baseline selection. Filter by number, display name, or result. Use **Load More Builds…** for older results, Back to revisit a choice, or Escape to cancel.
+- In the Jenkins tree, Ctrl-click (Cmd-click on macOS) two completed runs of the same job and choose **Compare Selected Builds**. The lower build number becomes the baseline regardless of selection order.
+
+**Previous completed** means the highest earlier completed build number, skipping gaps and running builds. **Last successful (stable)** requires `SUCCESS`. **Last failed** requires `FAILURE`. An `UNSTABLE` run can be the previous completed build or a manually selected baseline. When one build matches several suggestions, its row lists all the reasons.
+
+Automatic history discovery searches up to the latest **500 summaries** in pages of 100. For older targets, Jenkins may also supply a direct reference to the previous run. Enter a number or paste a URL to reach any accessible older build without paging through intervening history. Classic URLs, build subpages, view links, Blue Ocean builds, supported Jenkins permalinks, and Workbench build links all resolve within the selected environment and job. A pasted permalink uses Jenkins' current interpretation of that alias, then pins the numbered run. A baseline must precede the target.
+
+In **Actions…**, change either side, use the previous or last successful shortcut, open either run in Build Details, or [copy a comparison link](#comparison-links). Changing the target keeps an eligible baseline and prompts for another when needed. Cancelling or failing to load a replacement leaves the current comparison available. **Swap sides** explicitly reverses the displayed differences.
 
 ![Build Compare panel contrasting two branch builds: one new test failure, one still failing, three added tests, commits, a regressed stage, and a diverging console.](docs/images/compare.png)
 
@@ -132,7 +144,9 @@ Downstream discovery checks configured downstream jobs first, then other accessi
 
 ![Job History panel for a branch: an automatically detected main baseline, build success rate, and per-test failure rates with new and still-failing labels.](docs/images/history.png)
 
-Open **Jenkins: Open Job History** from the Command Palette or a job/branch context menu. A multibranch parent prompts for a branch. The panel shows the latest 20 completed builds by default; choose 10, 20, or 50, search tests, or select a build to inspect its baseline evidence. Build and test outcome links open Build Details, and Compare actions use the selected build as the target.
+Open **Jenkins: Open Job History** from the Command Palette or a job/branch context menu. A multibranch parent prompts for a branch. The panel shows the latest 20 completed builds by default; choose 10, 20, or 50, search tests, or select a build to inspect its baseline evidence. Build and test outcome links open Build Details. Comparing two rows uses the lower build number as the baseline. **Compare with baseline** uses the selected build as the target.
+
+For a verified sibling branch or a custom baseline job, use **Actions… → Open Job History** to change the selection. Refresh, Swap sides, and both Open Details actions remain available. Editing and sharing a pair directly in Build Compare requires two runs of the same job.
 
 Build Details loads history separately when a visible, completed build has failing tests. Jenkins-reported failure age appears immediately in test rows. Expand **Failure history** for filters and baseline controls, or a test row's history for individual outcomes.
 
@@ -319,6 +333,12 @@ const link = `vscode://airizom.jenkins-workbench/build?payload=${payload}`;
 Legacy `?url=...` links remain supported. When the Jenkins URL itself has a
 query string, place outer node parameters before `url` so the nested query
 remains part of the URL.
+
+#### Comparison Links
+
+From Build Compare, choose **Actions… → Copy Comparison Link…** and select a Workbench or Markdown link. A Markdown link looks like `[Compare payments-api #425 → #428](vscode://airizom.jenkins-workbench/compare?payload=…)`. The generated scheme follows your editor. A recipient needs the same Jenkins controller configured, including its context path, and access to both runs.
+
+The `/compare` payload is base64url-encoded UTF-8 JSON. Version 1 contains `version: 1`, `environmentUrl`, `baselineBuildUrl`, and `targetBuildUrl`. Both build URLs are numbered and ordered chronologically. An optional `swapped: true` restores a reversed display. Links omit credentials, query strings, fragments, and local environment IDs. Share them only with people who should see the controller and job names.
 
 ## Tasks
 
@@ -691,7 +711,8 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | `Jenkins: Stop Following` | Select an existing subscription to end without stopping Jenkins work |
 | `Jenkins: Show Followed Builds` | List followed queue items and builds in this window, open a started build, or stop following an item |
 | `Jenkins: View Build Details` | Choose a job and build, use a latest-run shortcut, or open a build URL |
-| `Jenkins: Compare With Build` | Select a completed build and an earlier completed build of the same job |
+| `Jenkins: Compare With Build` | Choose a completed target and earlier baseline by suggestion, history, number, or URL |
+| `Jenkins: Compare Selected Builds` | Compare two completed rows selected in the Jenkins tree, older first |
 | `Jenkins: Open Last Failed Build` | Jump to the last failed build |
 | `Jenkins: Cancel Queue Item` | Select and confirm queued items to cancel |
 | `Jenkins: Approve Input` | Approve a pending input step for a running build |
@@ -847,6 +868,12 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 3. **Use a Service Account** — Consider a dedicated Jenkins user with minimal required permissions
 
 ## Troubleshooting
+
+### Historical Build Selection
+
+- **Search limit reached** means the picker reached the latest 500 summaries. **Incomplete build history** means Jenkins omitted or returned unverifiable data, or a history request failed. Neither rules out an older build. Use **Enter Build Number…** or **Paste Build URL…**. A completed search with no matching build means no eligible run was found in the accessible history.
+- If a number is missing or inaccessible, check the job, permissions, and Jenkins retention policy. Correct the input or use Back to choose another build. A deleted run cannot be recovered from a comparison link.
+- If a run changed, restarted, or was replaced, reopen it before comparing. If the environment changed, select the current controller again. For a shared link, check the configured base URL and run **Jenkins: Sign In to Environment** if required.
 
 ### Environment Diagnostics
 

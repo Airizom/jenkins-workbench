@@ -111,6 +111,9 @@ import type { JenkinsWorkbenchUriHandler } from "../JenkinsWorkbenchUriHandler";
 import type { VscodeStatusNotifier } from "../VscodeStatusNotifier";
 
 export interface ExtensionTokenMap {
+  buildComparisonSelection: import("../../commands/build/BuildComparisonWorkflow").BuildComparisonSelection;
+  buildComparisonWorkflow: import("../../commands/build/BuildComparisonWorkflow").BuildComparisonWorkflow;
+  compareDeepLinkHandler: import("../JenkinsWorkbenchDeepLinkCompareHandler").JenkinsWorkbenchDeepLinkCompareHandler;
   paletteTargets: import("../../commands/palette/PaletteTargets").PaletteTargets;
   environmentDiagnosticsService: EnvironmentDiagnosticsService;
   environmentDiagnosticsPanelLauncher: EnvironmentDiagnosticsPanelLauncher;

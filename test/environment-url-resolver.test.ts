@@ -195,7 +195,8 @@ describe("JenkinsWorkbenchUriHandler with the environment resolver", () => {
     const handler = new JenkinsWorkbenchUriHandler(
       createResolver([primary]),
       { openBuildDetails } as never,
-      { revealJob } as never
+      { revealJob } as never,
+      { openComparison: vi.fn() }
     );
 
     await handler.handleUri({
@@ -225,7 +226,8 @@ describe("JenkinsWorkbenchUriHandler with the environment resolver", () => {
     const handler = new JenkinsWorkbenchUriHandler(
       createResolver([other]),
       { openBuildDetails: vi.fn() } as never,
-      { revealJob } as never
+      { revealJob } as never,
+      { openComparison: vi.fn() }
     );
 
     await handler.handleUri({

@@ -8,6 +8,11 @@ import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef"
 import { reportedBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import type { JenkinsBuild } from "../../jenkins/types";
 import {
+  comparisonJobIdentity,
+  normalizeJenkinsUrlForComparison,
+  resolveBuildMutationTarget
+} from "../../jenkins/urls";
+import {
   type BuildRunExpectation,
   selectedBuildRun
 } from "../../shared/build/BuildCompletionEvidence";
@@ -38,7 +43,8 @@ export interface HistoryDependencies {
     environment: JenkinsEnvironmentRef,
     baselineBuildUrl: string,
     targetBuildUrl: string,
-    expectedRuns: Map<string, BuildRunExpectation>
+    expectedRuns: Map<string, BuildRunExpectation>,
+    historyJobUrl?: string
   ) => Promise<void>;
   openJob: (environment: JenkinsEnvironmentRef, jobUrl: string) => Promise<void>;
 }
@@ -341,23 +347,51 @@ export class HistoryController {
       const selected = this.observations.find(
         (item) => item.build.number === this.model.selectedBuild
       )?.build;
-      const compare = (older: JenkinsBuild, newer: JenkinsBuild) =>
-        this.dependencies.compare(
-          environment,
-          older.url,
-          newer.url,
-          new Map([
-            [older.url, selectedBuildRun(older)],
-            [newer.url, selectedBuildRun(newer)]
-          ])
+      const verifiedRun = (run: JenkinsBuild, owner: string) => {
+        const route = resolveBuildMutationTarget(environment.url, run.url, run.number);
+        const job = comparisonJobIdentity(environment.url, owner);
+        if (route) {
+          const parent = new URL("../", route.identity).href;
+          if (job === parent) return { ...route, job };
+          // Some plugins provide no classic route. Require the exact trusted
+          // Job History parent and its literal numbered endpoint on this server.
+          const literal = normalizeJenkinsUrlForComparison(owner, environment.url);
+          if (
+            !job &&
+            literal === parent &&
+            route.url === route.identity &&
+            route.url === normalizeJenkinsUrlForComparison(run.url, environment.url)
+          )
+            return { ...route, job: literal };
+        }
+        throw new Error(
+          "Jenkins could not verify the build belongs to the selected Job History job."
         );
+      };
+      const compare = (older: JenkinsBuild, newer: JenkinsBuild, baselineJob?: string) => {
+        const first = verifiedRun(older, baselineJob ?? jobUrl);
+        const second = verifiedRun(newer, jobUrl);
+        if (first.identity === second.identity) throw new Error("Select two distinct builds.");
+        const sameJob = first.job === second.job;
+        const reverse = sameJob && older.number > newer.number;
+        return this.dependencies.compare(
+          environment,
+          reverse ? second.url : first.url,
+          reverse ? first.url : second.url,
+          new Map([
+            [first.url, selectedBuildRun(older)],
+            [second.url, selectedBuildRun(newer)]
+          ]),
+          sameJob ? undefined : jobUrl
+        );
+      };
       // Within one job the older build is always the baseline, whichever row was clicked.
       if (selected && selected.url !== build.url) {
         const [older, newer] =
           build.number < selected.number ? [build, selected] : [selected, build];
         await compare(older, newer);
-      } else if (selected && this.model.baseline?.build)
-        await compare(this.model.baseline.build, selected);
+      } else if (selected && this.model.baseline?.build && this.model.baseline.jobUrl)
+        await compare(this.model.baseline.build, selected, this.model.baseline.jobUrl);
     }
   }
 }

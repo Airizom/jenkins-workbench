@@ -18,6 +18,8 @@ function installPanel(
   const fields: Record<string, unknown> = { panel: { dispose } };
   if (panelClass === BuildDetailsPanel) {
     fields.controller = { getEnvironment: () => environment };
+  } else if (panelClass === BuildComparePanel) {
+    fields.pair = { environment };
   } else {
     fields.environment = environment;
   }

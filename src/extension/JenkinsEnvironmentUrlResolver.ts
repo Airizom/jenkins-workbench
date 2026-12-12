@@ -22,7 +22,7 @@ interface EnvironmentMatch {
 }
 
 interface EnvironmentPickItem extends vscode.QuickPickItem {
-  match: EnvironmentMatch;
+  match: ResolvedEnvironmentUrl;
 }
 
 const ADD_ENVIRONMENT_ACTION = "Add Environment…";
@@ -58,14 +58,53 @@ export class JenkinsEnvironmentUrlResolver {
       return undefined;
     }
 
-    if (matches.length === 1) {
-      return toResolved(matches[0]);
-    }
+    return this.choose(matches.map(toResolved));
+  }
+
+  /** Comparisons may only use visible, configured controllers. Never start an add flow. */
+  private async comparisonMatches(url: URL): Promise<ResolvedEnvironmentUrl[]> {
+    if (url.protocol !== "https:" && url.protocol !== "http:") return [];
+    const environments = await this.environmentStore.listEnvironmentsWithScope();
+    return findMatches(environments, url).map(toResolved);
+  }
+
+  async resolveComparison(
+    url: URL,
+    expected?: JenkinsEnvironmentRef
+  ): Promise<ResolvedEnvironmentUrl | undefined> {
+    const matches = await this.comparisonMatches(url);
+    if (!matches.length) throw new Error("No configured Jenkins environment matches this URL.");
+    const selected = expected
+      ? matches.find(
+          ({ environment }) =>
+            environment.scope === expected.scope &&
+            environment.environmentId === expected.environmentId
+        )
+      : await this.choose(matches);
+    if (expected && !selected)
+      throw new Error("This build belongs to another Jenkins environment.");
+    if (!selected) return;
+    await this.assertComparisonReady(expected ?? selected.environment);
+    return selected;
+  }
+
+  async assertComparisonReady({ scope, environmentId, url }: JenkinsEnvironmentRef): Promise<void> {
+    const requirement = await this.environmentStore.getSignInRequirement(scope, environmentId);
+    if (!this.environmentStore.isCurrentController(scope, environmentId, url))
+      throw new Error("The selected Jenkins environment changed. Select it again.");
+    if (requirement !== "none")
+      throw new Error("Authentication required. Run Sign In to Environment and try again.");
+  }
+
+  private async choose(
+    matches: ResolvedEnvironmentUrl[]
+  ): Promise<ResolvedEnvironmentUrl | undefined> {
+    if (matches.length === 1) return matches[0];
 
     const items: EnvironmentPickItem[] = matches.map((match) => ({
       label: formatEnvironmentDisplayName(match.environment),
       description: match.environment.scope,
-      detail: match.normalizedUrl,
+      detail: match.environmentUrl,
       match
     }));
 
@@ -73,7 +112,7 @@ export class JenkinsEnvironmentUrlResolver {
       placeHolder: "Select the Jenkins environment for this link"
     });
 
-    return selection ? toResolved(selection.match) : undefined;
+    return selection?.match;
   }
 
   async hasMatch(url: URL): Promise<boolean> {

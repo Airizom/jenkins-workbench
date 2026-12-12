@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import { ArrowDownIcon } from "../../../../shared/webview/icons";
-import { postVsCodeMessage } from "../../../../shared/webview/lib/vscodeApi";
+
 import type {
   BuildCompareBuildViewModel,
   BuildCompareConsoleSectionViewModel
@@ -31,8 +31,12 @@ function resolveConsoleFallback(
 
 function OpenBuildButtons({
   baseline,
-  target
+  target,
+  onOpenDetails,
+  busy
 }: {
+  onOpenDetails: (side: "baseline" | "target") => void;
+  busy?: boolean;
   baseline: BuildCompareBuildViewModel;
   target: BuildCompareBuildViewModel;
 }) {
@@ -48,7 +52,8 @@ function OpenBuildButtons({
           key={side}
           variant="outline"
           size="sm"
-          onClick={() => postVsCodeMessage({ type: "openBuildDetails", side })}
+          disabled={busy}
+          onClick={() => onOpenDetails(side)}
         >
           Open {side} build {build.buildNumberLabel}
         </Button>
@@ -78,9 +83,13 @@ export function ConsoleDivergenceSection({
   section,
   baseline,
   target,
+  onOpenDetails,
+  busy,
   ...disclosure
 }: {
   section: BuildCompareConsoleSectionViewModel;
+  onOpenDetails: (side: "baseline" | "target") => void;
+  busy?: boolean;
   baseline: BuildCompareBuildViewModel;
   target: BuildCompareBuildViewModel;
 } & SectionCardDisclosureProps) {
@@ -117,7 +126,12 @@ export function ConsoleDivergenceSection({
       {fallback ? (
         <>
           <p className="text-xs text-muted-foreground">{fallback}</p>
-          <OpenBuildButtons baseline={baseline} target={target} />
+          <OpenBuildButtons
+            baseline={baseline}
+            target={target}
+            onOpenDetails={onOpenDetails}
+            busy={busy}
+          />
         </>
       ) : null}
     </SectionCard>

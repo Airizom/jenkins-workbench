@@ -1,4 +1,6 @@
+import { completionTime } from "../../history/HistoryAnalysis";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import type { JenkinsBuildDetails } from "../../jenkins/types";
 import { normalizeJenkinsUrlForComparison, resolveBuildMutationTarget } from "../../jenkins/urls";
 import { isBuildQueueId, matchesSelectedRun } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildInspectionBackend as BuildCompareBackend } from "../shared/backend/BuildInspectionBackend";
@@ -10,6 +12,7 @@ import {
 import { loadOptionalData } from "./BuildCompareLoadState";
 import type { BuildCompareOptions, BuildCompareRunExpectations } from "./BuildCompareOptions";
 import { buildParametersSection } from "./BuildCompareParametersSection";
+import { historyOwnerIdentity } from "./BuildCompareRestore";
 import { buildBuildViewModel } from "./BuildCompareSectionShared";
 import { buildStagesSection } from "./BuildCompareStagesSection";
 import { buildTestsSection } from "./BuildCompareTestsSection";
@@ -22,6 +25,91 @@ interface BuildCompareLoadOptions {
   isCurrent?: () => boolean;
   baselineBuildUrl: string;
   targetBuildUrl: string;
+  historyJobUrl?: string;
+  authorizeHistoryOwner?: (owner: string) => Promise<boolean>;
+}
+
+function matchesRunIdentity(
+  environment: JenkinsEnvironmentRef,
+  url: string,
+  buildNumber: number,
+  details: JenkinsBuildDetails
+) {
+  // History and restored comparisons can use Jenkins' advertised alias
+  // outside the configured proxy mount. Preserve the reachable route.
+  const configured = normalizeJenkinsUrlForComparison(url, environment.url).startsWith(
+    normalizeJenkinsUrlForComparison(environment.url)
+  );
+  const requested = resolveBuildMutationTarget(
+    environment.url,
+    url,
+    buildNumber,
+    configured ? "configured" : "reported"
+  );
+  const reported =
+    details.url && resolveBuildMutationTarget(environment.url, details.url, details.number);
+  return (
+    requested &&
+    reported &&
+    reported.identity === requested.identity &&
+    details.number === buildNumber
+  );
+}
+
+function pinRunEvidence(
+  options: BuildCompareLoadOptions,
+  url: string,
+  expected: NonNullable<ReturnType<BuildCompareRunExpectations["get"]>>,
+  details: JenkinsBuildDetails
+) {
+  const hasQueue = isBuildQueueId(details.queueId);
+  const conflict =
+    hasQueue && isBuildQueueId(expected.queueId) && details.queueId !== expected.queueId;
+  options.expectedRuns?.set(url, {
+    ...expected,
+    queueId: expected.queueId ?? (hasQueue ? details.queueId : undefined),
+    ...(conflict && { requireQueueId: true }),
+    ...(!expected.completion?.result &&
+      !expected.savedResult &&
+      details.building === false &&
+      details.result && { savedResult: details.result })
+  });
+}
+
+// Restored cross-job pairs have a reauthorized job relationship but no
+// trusted completion observations. Validate timing in the original direction.
+async function verifyHistoryTiming(
+  options: BuildCompareLoadOptions,
+  historyJobUrl: string,
+  baselineDetails: JenkinsBuildDetails,
+  targetDetails: JenkinsBuildDetails
+) {
+  const ownerOf = (url: string, number: number) => {
+    const run = resolveBuildMutationTarget(options.environment.url, url, number, "configured");
+    if (!run) throw new Error("Jenkins could not verify the saved build.");
+    return new URL("../", run.identity).href;
+  };
+  const targetJob = ownerOf(options.targetBuildUrl, targetDetails.number);
+  const baselineJob = ownerOf(options.baselineBuildUrl, baselineDetails.number);
+  const [branch, reference, otherJob] =
+    targetJob === historyOwnerIdentity(options.environment.url, historyJobUrl, "reported")
+      ? ([targetDetails, baselineDetails, baselineJob] as const)
+      : ([baselineDetails, targetDetails, targetJob] as const);
+  const precedes = (first: typeof branch, second: typeof branch) => {
+    const completed = completionTime(first);
+    return (
+      completed !== undefined &&
+      Number.isFinite(second.timestamp) &&
+      completed <= (second.timestamp ?? 0)
+    );
+  };
+  if (
+    !precedes(reference, branch) &&
+    !(precedes(branch, reference) && (await options.authorizeHistoryOwner?.(otherJob)))
+  )
+    throw new Error(
+      "The saved baseline did not finish before the target started. Reopen Job History."
+    );
 }
 
 export async function loadBuildCompareViewModel(
@@ -35,24 +123,17 @@ export async function loadBuildCompareViewModel(
       ...(expected && { bypassCache: true })
     });
     if (expected) {
-      // History and restored comparisons can use Jenkins' advertised alias
-      // outside the configured proxy mount. Preserve the reachable route.
-      const configured = normalizeJenkinsUrlForComparison(url, options.environment.url).startsWith(
-        normalizeJenkinsUrlForComparison(options.environment.url)
-      );
-      const requested = resolveBuildMutationTarget(
-        options.environment.url,
-        url,
-        expected.buildNumber,
-        configured ? "configured" : "reported"
-      );
-      const reported =
-        details.url &&
-        resolveBuildMutationTarget(options.environment.url, details.url, details.number);
+      const sameRun = matchesRunIdentity(options.environment, url, expected.buildNumber, details);
+      // The panel stages a separate expectation map. Pin evidence as each
+      // numbered read completes, even if its peer fails before Retry.
+      if (sameRun && options.isCurrent?.()) {
+        pinRunEvidence(options, url, expected, details);
+      }
       if (
-        !requested ||
-        !reported ||
-        reported.identity !== requested.identity ||
+        !sameRun ||
+        (expected.requireQueueId && details.queueId !== expected.queueId) ||
+        (!expected.completion && (details.building !== false || !details.result?.trim())) ||
+        (expected.savedResult !== undefined && details.result !== expected.savedResult) ||
         !matchesSelectedRun(expected, details)
       ) {
         throw new Error(
@@ -62,16 +143,23 @@ export async function loadBuildCompareViewModel(
     }
     return details;
   };
+  const loadPair = async () => {
+    const [baseline, target] = await Promise.allSettled([
+      loadDetails(options.baselineBuildUrl),
+      loadDetails(options.targetBuildUrl)
+    ]);
+    if (baseline.status === "rejected") throw baseline.reason;
+    if (target.status === "rejected") throw target.reason;
+    return [baseline.value, target.value] as const;
+  };
   const [
-    baselineDetails,
-    targetDetails,
+    [baselineDetails, targetDetails],
     baselineTestReport,
     targetTestReport,
     baselineWorkflowRun,
     targetWorkflowRun
   ] = await Promise.all([
-    loadDetails(options.baselineBuildUrl),
-    loadDetails(options.targetBuildUrl),
+    loadPair(),
     loadOptionalData(() =>
       backend.tests.getTestReport(options.environment, options.baselineBuildUrl)
     ),
@@ -85,6 +173,10 @@ export async function loadBuildCompareViewModel(
       backend.status.getWorkflowRun(options.environment, options.targetBuildUrl)
     )
   ]);
+
+  if (options.historyJobUrl && !options.expectedRuns?.get(options.targetBuildUrl)?.completion) {
+    await verifyHistoryTiming(options, options.historyJobUrl, baselineDetails, targetDetails);
+  }
 
   const model: BuildCompareViewModel = {
     title: "Build Compare",
@@ -102,14 +194,13 @@ export async function loadBuildCompareViewModel(
     errors: []
   };
 
-  // Commit newly learned identity only for the successful, current pair. A
-  // failed or superseded refresh must not change the last good comparison.
+  // Only a successful, current pair establishes trusted completion.
   if (options.expectedRuns && options.isCurrent?.() !== false) {
     for (const [url, details] of [
       [options.baselineBuildUrl, baselineDetails],
       [options.targetBuildUrl, targetDetails]
     ] as const) {
-      // History and revived panels have no search expectations. The first
+      // Some launches have no previously recorded queue ID. The first
       // successful pair establishes them for refresh, swap and Open Details.
       const previous = options.expectedRuns.get(url);
       options.expectedRuns.set(url, {

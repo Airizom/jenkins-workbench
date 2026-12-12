@@ -86,8 +86,9 @@ function TestSearch({
 
 export function TestDiffSection({
   section,
+  pairKey = "",
   ...disclosure
-}: { section: BuildCompareTestsSectionViewModel } & SectionCardDisclosureProps) {
+}: { section: BuildCompareTestsSectionViewModel; pairKey?: string } & SectionCardDisclosureProps) {
   const [query, setQuery] = useState("");
   const groups = DIFF_GROUPS.map((group) => {
     const all = section[group.itemsKey] as BuildCompareTestDiffItem[];
@@ -135,7 +136,7 @@ export function TestDiffSection({
         .filter((group) => group.items.length > 0)
         .map((group) => (
           <DiffList
-            key={`${group.title}:${listKey}`}
+            key={`${pairKey}:${group.title}:${listKey}`}
             title={group.title}
             items={group.items}
             total={group.total}
@@ -145,7 +146,7 @@ export function TestDiffSection({
         ))}
       {ambiguous.length > 0 ? (
         <AmbiguousDiffList
-          key={`ambiguous:${listKey}`}
+          key={`${pairKey}:ambiguous:${listKey}`}
           items={ambiguous}
           total={section.ambiguousTests.length}
         />

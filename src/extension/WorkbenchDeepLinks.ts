@@ -1,8 +1,74 @@
+import { normalizeJenkinsUrlForComparison, stripUrlCredentials } from "../jenkins/urls";
 import type { PipelineNodeSelection } from "../panels/BuildDetailsPanelLauncher";
-import { encodeDeepLinkPayload, parseDeepLinkPayload, parseUriQueryParams } from "./UriQueryParams";
+import {
+  encodeDeepLinkPayload,
+  encodePayloadRecord,
+  parseDeepLinkPayload,
+  parsePayloadRecord,
+  parseUriQueryParams
+} from "./UriQueryParams";
 
 /** `publisher.name` from package.json; deep links address the extension by this id. */
 export const JENKINS_WORKBENCH_EXTENSION_ID = "airizom.jenkins-workbench";
+
+/** Kept separate from single-build input so a comparison cannot be pasted as a run. */
+export interface WorkbenchComparisonLink {
+  environmentUrl: string;
+  baselineBuildUrl: string;
+  targetBuildUrl: string;
+  swapped?: boolean;
+}
+
+const COMPARISON_KEYS = new Set([
+  "version",
+  "environmentUrl",
+  "baselineBuildUrl",
+  "targetBuildUrl",
+  "swapped"
+]);
+
+function publicUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !parseHttpUrl(raw)) return;
+  return normalizeJenkinsUrlForComparison(stripUrlCredentials(raw));
+}
+
+/** Serialize an allowlist of fields. Never include the host's environment object. */
+export function formatWorkbenchComparisonLink(
+  uriScheme: string,
+  link: WorkbenchComparisonLink
+): string | undefined {
+  const environmentUrl = publicUrl(link.environmentUrl);
+  const baselineBuildUrl = publicUrl(link.baselineBuildUrl);
+  const targetBuildUrl = publicUrl(link.targetBuildUrl);
+  if (!environmentUrl || !baselineBuildUrl || !targetBuildUrl) return;
+  const payload = encodePayloadRecord({
+    version: 1,
+    environmentUrl,
+    baselineBuildUrl,
+    targetBuildUrl,
+    ...(link.swapped && { swapped: true })
+  });
+  return payload
+    ? `${uriScheme}://${JENKINS_WORKBENCH_EXTENSION_ID}/compare?payload=${payload}`
+    : undefined;
+}
+
+export function parseWorkbenchComparisonLink(query: string): WorkbenchComparisonLink | undefined {
+  const fields = parsePayloadRecord(query);
+  if (fields?.version !== 1 || Object.keys(fields).some((key) => !COMPARISON_KEYS.has(key))) return;
+  const { environmentUrl, baselineBuildUrl, targetBuildUrl, swapped } = fields;
+  if (
+    typeof environmentUrl !== "string" ||
+    publicUrl(environmentUrl) !== environmentUrl ||
+    typeof baselineBuildUrl !== "string" ||
+    publicUrl(baselineBuildUrl) !== baselineBuildUrl ||
+    typeof targetBuildUrl !== "string" ||
+    publicUrl(targetBuildUrl) !== targetBuildUrl ||
+    (swapped !== undefined && typeof swapped !== "boolean")
+  )
+    return;
+  return { environmentUrl, baselineBuildUrl, targetBuildUrl, ...(swapped && { swapped }) };
+}
 
 export type WorkbenchDeepLinkAction = "build" | "job";
 

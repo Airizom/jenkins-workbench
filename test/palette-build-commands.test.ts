@@ -2,6 +2,7 @@ import type * as vscode from "vscode";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaletteTargets } from "../src/commands/palette/PaletteTargets";
 import { HistoryService } from "../src/history/HistoryService";
+import { browserSignInAllowed } from "../src/jenkins/client/JenkinsAuthenticationScope";
 import type { JenkinsDataService, JobSearchEntry } from "../src/jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuild } from "../src/jenkins/types";
@@ -42,7 +43,10 @@ const { registerBuildCommands } = await import("../src/commands/BuildCommands");
 const { registerBuildLinkCommands } = await import("../src/commands/BuildLinkCommands");
 const { pickBuild, pickBuildJob } = await import("../src/commands/palette/BuildPicker");
 const { buildTarget } = await import("../src/commands/palette/BuildReferences");
-const { compareBuildTarget } = await import("../src/commands/build/BuildComparisonHandlers");
+const { BuildComparisonWorkflow, BuildComparisonSelection } = await import(
+  "../src/commands/build/BuildComparisonWorkflow"
+);
+const { comparisonPair } = await import("../src/commands/build/BuildComparisonPair");
 
 const environment: JenkinsEnvironmentRef = {
   scope: "workspace",
@@ -95,7 +99,10 @@ function setup(...steps: RegExp[]) {
         throw new Error(`No match for ${next}: ${items.map((i) => i.label).join(", ")}`);
       return selected.value;
     },
-    input
+    input: async (...args: unknown[]) => {
+      const text = await input(...args);
+      return typeof args[4] === "function" ? args[4](text, controller.signal) : text;
+    }
   } as unknown as PickerFlow;
   const getBuildsForJob = vi.fn<JenkinsDataService["getBuildsForJob"]>(async () => [
     run(10, { building: true, result: undefined }),
@@ -135,7 +142,10 @@ function setup(...steps: RegExp[]) {
   const choose = vi.fn(async (_title: string, select: (flow: PickerFlow) => Promise<unknown>) =>
     select(flow)
   );
-  const urls = { resolve: vi.fn(async () => ({ environment, environmentUrl: environment.url })) };
+  const urls = {
+    resolveComparison: vi.fn(async () => ({ environment, environmentUrl: environment.url })),
+    resolve: vi.fn(async () => ({ environment, environmentUrl: environment.url }))
+  };
   const palette = {
     data,
     history,
@@ -156,7 +166,7 @@ function setup(...steps: RegExp[]) {
     editDescription: vi.fn()
   };
   const follow = { prepare: vi.fn(async () => ({})), announceAndFollow: vi.fn() };
-  const compare = { show: vi.fn() };
+  const compare = { show: vi.fn(), beginSelection: () => new AbortController() };
   const details = { show: vi.fn() };
   const replay = { openReplay: vi.fn() };
   const sourceUri = shim.Uri.file("/repo/Jenkinsfile");
@@ -174,7 +184,7 @@ function setup(...steps: RegExp[]) {
     {} as never,
     artifacts,
     logs as never,
-    compare as never,
+    new BuildComparisonWorkflow(new BuildComparisonSelection(palette), compare),
     details as never,
     follow as never,
     replay as never,
@@ -185,7 +195,6 @@ function setup(...steps: RegExp[]) {
       descriptionDraftManager: { onDidRequestSubmit: () => ({ dispose: vi.fn() }) } as never
     },
     {} as never,
-    history,
     palette
   );
   const currentBuild = { getCurrentBuild: vi.fn() };
@@ -609,6 +618,244 @@ describe("build command routing", () => {
 });
 
 describe("comparison and sharing", () => {
+  it("selects a target and baseline by number outside the latest 500 with two direct reads", async () => {
+    const { input, getBuildsForJob, getBuildDetails, compare } = setup(
+      /Enter Build Number/,
+      /Enter Build Number/
+    );
+    getBuildsForJob.mockImplementation(async () =>
+      Array.from({ length: 100 }, (_, i) => run(2000 - i))
+    );
+    input.mockResolvedValueOnce("#125").mockResolvedValueOnce("120");
+    await invoke("compareWithBuild");
+    expect(getBuildDetails.mock.calls.map(([, url]) => url)).toEqual([run(125).url, run(120).url]);
+    expect(getBuildsForJob.mock.calls.map((call) => call[3]?.offset)).toEqual([0]);
+    expect(compare.show).toHaveBeenCalledWith(
+      expect.objectContaining({ baselineBuildUrl: run(120).url, targetBuildUrl: run(125).url })
+    );
+  });
+
+  it("verifies literal matrix URLs through the selected encoded job endpoint", async () => {
+    const { palette, flow, input, getBuildDetails } = setup(/Paste Build URL/);
+    const matrix = { ...job, jobUrl: `${environment.url}job/project/os%3Dlinux/` };
+    const pasted = `${environment.url}job/project/os=linux/7/`;
+    input.mockResolvedValue(pasted);
+    getBuildDetails.mockResolvedValueOnce(run(7, { url: pasted }));
+    const result = await pickBuild(palette, flow, { comparison: true, running: false }, matrix);
+    expect(result.buildUrl).toBe(`${matrix.jobUrl}7/`);
+    expect(getBuildDetails.mock.calls[0][1]).toBe(result.buildUrl);
+  });
+
+  it("opens comparison URLs from explicit tree rows without choosing another job", async () => {
+    const { input, compare, jobPicker, urls } = setup(/Paste Build URL/);
+    input.mockResolvedValue(`${run(7).url}console`);
+    await invoke("compareWithBuild", buildTarget(job, run(9, { result: "FAILURE" })));
+    expect(jobPicker).not.toHaveBeenCalled();
+    expect(urls.resolveComparison).toHaveBeenCalledOnce();
+    expect(compare.show).toHaveBeenCalledWith(
+      expect.objectContaining({ baselineBuildUrl: run(7).url, targetBuildUrl: run(9).url })
+    );
+  });
+
+  it.each([
+    { action: "target" as const, steps: [/#9$/], expected: [7, 9] },
+    { action: "target" as const, steps: [/#7$/, /Enter Build Number/], expected: [5, 7] },
+    { action: "baseline" as const, steps: [/Enter Build Number/], expected: [5, 8] },
+    { action: "previous" as const, steps: [], expected: [7, 8] }
+  ])("stages $action changes in displayed order $expected", async ({ action, steps, expected }) => {
+    const { palette, input, compare, rows } = setup(...steps);
+    input.mockResolvedValue("5");
+    const pair = comparisonPair(buildTarget(job, run(7)), buildTarget(job, run(8)));
+    const workflow = new BuildComparisonSelection(palette);
+    const changed = await workflow.change(pair, action, new AbortController().signal);
+    expect(changed).toMatchObject({
+      baselineBuildUrl: run(expected[0]).url,
+      targetBuildUrl: run(expected[1]).url
+    });
+    expect(rows).toHaveLength(steps.length);
+    expect(pair.baselineBuildUrl).toBe(run(7).url);
+    expect(pair.targetBuildUrl).toBe(run(8).url);
+    expect(compare.show).not.toHaveBeenCalled();
+  });
+  it.each([/Enter Build Number/, /Paste Build URL/])(
+    "preserves summary evidence during manual selection (%s)",
+    async (entry) => {
+      for (const queueId of [undefined, 999]) {
+        const { palette, flow, input, getBuildDetails } = setup(entry);
+        input.mockResolvedValue(entry.test("Enter Build Number") ? "7" : run(7).url);
+        getBuildDetails.mockResolvedValueOnce(run(7, { queueId }));
+        const selected = pickBuild(palette, flow, { comparison: true, running: false }, job);
+        if (queueId) await expect(selected).rejects.toThrow(/changed/);
+        else expect((await selected).queueId).toBe(2007);
+      }
+    }
+  );
+  it.each([{ queueId: 999 }, { building: true }])(
+    "removes a disproved summary after manual lookup (%o)",
+    async (changes) => {
+      const { palette, flow, input, getBuildDetails, rows } = setup(/Enter Build Number/, /#8$/);
+      input.mockResolvedValue("7");
+      getBuildDetails.mockResolvedValueOnce(run(7, changes));
+      const choose = () => pickBuild(palette, flow, { comparison: true, running: false }, job);
+      await expect(choose()).rejects.toThrow(/changed|running/);
+      await choose();
+      expect(rows[1].some((row) => row.label.endsWith("#7"))).toBe(false);
+    }
+  );
+
+  it("keeps other queue observations for direct recovery after a page conflict", async () => {
+    const { palette, flow, input, getBuildDetails, getBuildsForJob } = setup(
+      /Load More/,
+      /Enter Build Number/
+    );
+    getBuildsForJob
+      .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => run(124 - i)))
+      .mockResolvedValueOnce([run(25, { queueId: 800 })]);
+    input.mockResolvedValue("#26");
+    getBuildDetails.mockResolvedValueOnce(run(26, { queueId: 999 }));
+    await expect(
+      pickBuild(palette, flow, { comparison: true, running: false }, job)
+    ).rejects.toThrow(/changed/);
+  });
+
+  it.each([{}, { building: true }, { building: undefined, result: undefined }])(
+    "requires positive queue evidence to clear a contradiction (%o)",
+    async (status) => {
+      const { palette, flow, input, getBuildDetails } = setup(
+        /Enter Build Number/,
+        /Enter Build Number/,
+        /Enter Build Number/
+      );
+      input.mockResolvedValue("7");
+      getBuildDetails
+        .mockResolvedValueOnce(run(7, { queueId: 999, ...status }))
+        .mockResolvedValueOnce(run(7, { queueId: undefined }));
+      const choose = () => pickBuild(palette, flow, { comparison: true, running: false }, job);
+      await expect(choose()).rejects.toThrow(/changed/);
+      await expect(choose()).rejects.toThrow(/changed/);
+      expect((await choose()).queueId).toBe(2007);
+    }
+  );
+
+  it("keeps comparison job discovery noninteractive without affecting ordinary commands", async () => {
+    const { jobPicker, compare } = setup(/#8$/, /#7$/);
+    jobPicker.mockImplementation(async () => {
+      expect(browserSignInAllowed()).toBe(false);
+      return { environment, entry };
+    });
+    await invoke("compareWithBuild");
+    expect(compare.show).toHaveBeenCalledOnce();
+    expect(browserSignInAllowed()).toBe(true);
+  });
+
+  it("keeps permalink and numbered verification noninteractive", async () => {
+    const { palette, flow, input, getBuildPermalink, getBuildDetails } = setup(/Paste Build URL/);
+    input.mockResolvedValue(`${jobUrl}lastSuccessfulBuild/`);
+    const read = async () => {
+      expect(browserSignInAllowed()).toBe(false);
+      return run(7);
+    };
+    getBuildPermalink.mockImplementation(read);
+    getBuildDetails.mockImplementation(read);
+    await pickBuild(palette, flow, { comparison: true, running: false }, job);
+    expect(getBuildPermalink).toHaveBeenCalledOnce();
+    expect(getBuildDetails).toHaveBeenCalledOnce();
+    expect(browserSignInAllowed()).toBe(true);
+  });
+
+  it("retains queue evidence learned while choosing a new target", async () => {
+    const { palette, getBuildDetails } = setup(/#9$/);
+    getBuildDetails.mockResolvedValueOnce(run(7, { queueId: undefined }));
+    const pair = comparisonPair(
+      buildTarget(job, run(7, { queueId: undefined })),
+      buildTarget(job, run(8))
+    );
+    const next = await new BuildComparisonSelection(palette).change(
+      pair,
+      "target",
+      new AbortController().signal
+    );
+    expect(next?.expectedRuns?.get(run(7).url)?.queueId).toBe(2007);
+  });
+
+  it("selects a replacement when a retained baseline was recycled", async () => {
+    const { palette, getBuildDetails, rows } = setup(/#9$/, /#8$/);
+    getBuildDetails.mockResolvedValueOnce(run(7, { queueId: 999 }));
+    const selection = new BuildComparisonSelection(palette);
+    const pair = comparisonPair(buildTarget(job, run(7)), buildTarget(job, run(8)));
+    const next = await selection.change(pair, "target", new AbortController().signal);
+    expect(next).toMatchObject({ baselineBuildUrl: run(8).url, targetBuildUrl: run(9).url });
+    expect(rows[1].some((row) => row.label.endsWith("#7"))).toBe(false);
+  });
+  it("excludes a recycled panel run from summaries and rejects manual reselection", async () => {
+    const { palette, input, rows } = setup(/Enter Build Number/);
+    input.mockResolvedValue("7");
+    const pair = comparisonPair(
+      buildTarget(job, run(7, { queueId: 909 })),
+      buildTarget(job, run(8))
+    );
+    await expect(
+      new BuildComparisonSelection(palette).change(pair, "baseline", new AbortController().signal)
+    ).rejects.toThrow(/changed/);
+    expect(rows[0].some((row) => row.label.endsWith("#7"))).toBe(false);
+  });
+  it("seeds retained evidence outside history before the first verification", async () => {
+    const { palette, getBuildsForJob, getBuildDetails, input } = setup(/#9$/, /Enter Build Number/);
+    input.mockResolvedValue("7");
+    getBuildsForJob.mockResolvedValue([run(9), run(8)]);
+    getBuildDetails
+      .mockResolvedValueOnce(run(7, { queueId: 999, building: true }))
+      .mockResolvedValueOnce(run(7, { queueId: undefined }));
+    const pair = comparisonPair(buildTarget(job, run(7)), buildTarget(job, run(8)));
+    await expect(
+      new BuildComparisonSelection(palette).change(pair, "target", new AbortController().signal)
+    ).rejects.toThrow(/changed/);
+    expect(getBuildDetails).toHaveBeenCalledTimes(2);
+  });
+  it("keeps queue conflicts when a view-scoped picker switches to classic numbered URLs", async () => {
+    const { palette, getBuildsForJob, getBuildDetails, input } = setup(/#9$/, /Enter Build Number/);
+    input.mockResolvedValue("7");
+    getBuildsForJob.mockResolvedValue([run(9), run(8)]);
+    getBuildDetails
+      .mockResolvedValueOnce(run(7, { queueId: 999 }))
+      .mockResolvedValueOnce(run(7, { queueId: undefined }));
+    const view = run(8).url.replace("/job/folder/", "/view/team/job/folder/");
+    const pair = comparisonPair(buildTarget(job, run(7)), buildTarget(job, run(8, { url: view })));
+    await expect(
+      new BuildComparisonSelection(palette).change(pair, "target", new AbortController().signal)
+    ).rejects.toThrow(/changed/);
+    expect(getBuildsForJob).toHaveBeenCalledOnce();
+    expect(getBuildDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("records a conflicting permalink before requesting the numbered endpoint", async () => {
+    const { palette, flow, input, getBuildPermalink, getBuildDetails, rows } = setup(
+      /Paste Build URL/,
+      /Enter Build Number/
+    );
+    input.mockResolvedValueOnce(`${jobUrl}lastSuccessfulBuild/`).mockResolvedValue("7");
+    getBuildPermalink.mockResolvedValueOnce(run(7, { queueId: 999 }));
+    const choose = () => pickBuild(palette, flow, { comparison: true, running: false }, job);
+    await expect(choose()).rejects.toThrow(/changed/);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    getBuildDetails.mockResolvedValueOnce(run(7, { queueId: undefined }));
+    await expect(choose()).rejects.toThrow(/changed/);
+    expect(rows[1].some((row) => row.label.endsWith("#7"))).toBe(false);
+  });
+  it("cancels automatic panel selection after disposal or a controller change", async () => {
+    const { palette, current, getBuildsForJob } = setup();
+    const pair = comparisonPair(buildTarget(job, run(7)), buildTarget(job, run(8)));
+    const workflow = new BuildComparisonSelection(palette);
+    const abort = new AbortController();
+    abort.abort();
+    expect(await workflow.change(pair, "previous", abort.signal)).toBeUndefined();
+    expect(getBuildsForJob).not.toHaveBeenCalled();
+    current.mockReturnValue(false);
+    await expect(workflow.change(pair, "baseline", new AbortController().signal)).rejects.toThrow(
+      /environment changed/
+    );
+  });
+
   it("suggests eligible earlier completed baselines, never the selected or newer runs", async () => {
     const { rows, compare } = setup(/#9$/, /#8$/);
     await invoke("compareWithBuild");
@@ -630,20 +877,9 @@ describe("comparison and sharing", () => {
     expect(compare.show.mock.calls[0][0].expectedRuns.get(run(8).url)?.queueId).toBe(2008);
   });
   it("rejects self-comparison even when a caller supplies an explicit baseline", async () => {
-    const { palette, compare } = setup();
     const target = buildTarget(job, run(7));
-    await compareBuildTarget(
-      palette.data,
-      compare,
-      palette.history,
-      target,
-      "pick",
-      () => true,
-      undefined,
-      target
-    );
-    expect(compare.show).not.toHaveBeenCalled();
-    expect(showErrorMessage).toHaveBeenCalledOnce();
+    expect(() => comparisonPair(target, target)).toThrow(/same build/);
+    expect(() => comparisonPair(buildTarget(job, run(8)), target)).toThrow(/newer/);
   });
   it("uses a job picker for bare numbers and supports both link targets", async () => {
     const { details, input } = setup(/Job or Pipeline/, /^Build$/, /#8$/);

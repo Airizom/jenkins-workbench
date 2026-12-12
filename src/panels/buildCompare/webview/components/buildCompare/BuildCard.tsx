@@ -1,7 +1,7 @@
 import { ResultBadge } from "../../../../shared/webview/components/ResultBadge";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import { Card } from "../../../../shared/webview/components/ui/card";
-import { postVsCodeMessage } from "../../../../shared/webview/lib/vscodeApi";
+
 import type { BuildCompareBuildViewModel } from "../../../shared/BuildCompareContracts";
 
 /**
@@ -11,12 +11,16 @@ import type { BuildCompareBuildViewModel } from "../../../shared/BuildCompareCon
 export function BuildCard({
   build,
   side,
-  showJob
+  showJob,
+  busy,
+  onOpenDetails
 }: {
   build: BuildCompareBuildViewModel;
   side: "baseline" | "target";
   /** Set when the two builds come from different jobs. */
   showJob: boolean;
+  busy: boolean;
+  onOpenDetails: (side: "baseline" | "target") => void;
 }) {
   return (
     <Card className="flex min-w-0 flex-col gap-2 px-4 py-3">
@@ -52,7 +56,8 @@ export function BuildCard({
           variant="outline"
           size="xs"
           aria-label={`Open build details for ${side} build ${build.buildNumberLabel}`}
-          onClick={() => postVsCodeMessage({ type: "openBuildDetails", side })}
+          disabled={busy}
+          onClick={() => onOpenDetails(side)}
         >
           Open details
         </Button>

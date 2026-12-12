@@ -1,6 +1,5 @@
 import type { JenkinsWorkbenchDeepLinkJobHandler } from "../../extension/JenkinsWorkbenchDeepLinkJobHandler";
 import type { ComparisonMode } from "../../history/BuildComparisonHistory";
-import type { BuildComparePanelLauncher } from "../../panels/BuildComparePanelLauncher";
 import type { BuildAction } from "../../panels/buildDetails/shared/BuildActionContracts";
 import type { HistoryDependencies } from "../../panels/jobHistory/HistoryController";
 import type { BuildManagementWorkflow } from "../../services/build/BuildManagementWorkflow";
@@ -9,7 +8,7 @@ import type { BuildActionGuard } from "../../shared/build/BuildCompletionEvidenc
 import type { BulkActionService } from "../bulk/BulkActionService";
 import type { BuildActionTarget } from "./BuildCommandTargets";
 import type { BuildCommandRefreshHost } from "./BuildCommandTypes";
-import { compareBuildTarget } from "./BuildComparisonHandlers";
+import type { BuildComparisonWorkflow } from "./BuildComparisonWorkflow";
 import {
   quickReplayBuildForTarget,
   rebuildBuildForTarget,
@@ -20,10 +19,10 @@ import type { ReplayBuildWorkflow } from "./ReplayBuildWorkflow";
 
 interface Dependencies {
   management: Pick<BuildManagementWorkflow, "deleteBuild" | "editBuild" | "setKeepForever">;
-  historyDependencies: Pick<HistoryDependencies, "data" | "history" | "openJob">;
+  historyDependencies: Pick<HistoryDependencies, "data" | "openJob">;
   follow: BuildFollowUpService;
   refreshHost: BuildCommandRefreshHost;
-  compare: BuildComparePanelLauncher;
+  compare: Pick<BuildComparisonWorkflow, "open">;
   navigation: Pick<JenkinsWorkbenchDeepLinkJobHandler, "revealPanelJob" | "revealBuild">;
   bulk: Pick<BulkActionService, "runForBuild">;
   localReplay: Pick<LocalJenkinsfileReplayWorkflow, "runForTarget">;
@@ -43,7 +42,7 @@ export class BuildDetailsActionService {
   constructor(deps: Dependencies) {
     this.execute = async (action, target, active, signal, refresh) => {
       const {
-        historyDependencies: { data, history, openJob },
+        historyDependencies: { data, openJob },
         management,
         follow,
         refreshHost,
@@ -55,8 +54,7 @@ export class BuildDetailsActionService {
       } = deps;
       const { environment, jobUrl, buildUrl, buildNumber, queueId } = target;
       if (!active()) return false;
-      const compareRun = (mode: ComparisonMode) =>
-        compareBuildTarget(data, compare, history, target, mode, active, signal);
+      const compareRun = (mode: ComparisonMode) => compare.open(target, mode, active, signal);
       const stop = async (step: "stop" | "terminate" | "kill") =>
         (await bulk.runForBuild(step, target, active, refresh)) && !refresh;
       // Only mutations that change the displayed build request a status refresh.

@@ -19,9 +19,24 @@ vi.doMock("vscode", () => ({
   QuickPickItemKind: { Separator: -1 },
   window: { showInformationMessage, showErrorMessage, createQuickPick }
 }));
-const { compareBuildTarget, compareWithBuild } = await import(
-  "../src/commands/build/BuildComparisonHandlers"
+const { compareWithBuild } = await import("../src/commands/build/BuildComparisonHandlers");
+
+const { BuildComparisonWorkflow, BuildComparisonSelection } = await import(
+  "../src/commands/build/BuildComparisonWorkflow"
 );
+const { PaletteTargets } = await import("../src/commands/palette/PaletteTargets");
+function workflow(
+  data: Pick<JenkinsDataService, "getBuildsForJob">,
+  launcher: { show: () => Promise<void> },
+  history: HistoryService
+) {
+  return new BuildComparisonWorkflow(
+    new BuildComparisonSelection(
+      new PaletteTargets({ data, history, store: { isCurrentController: () => true } } as never)
+    ),
+    { ...launcher, beginSelection: () => new AbortController() }
+  );
+}
 
 const environment: JenkinsEnvironmentRef = {
   environmentId: "env",
@@ -58,7 +73,7 @@ function setup(...pages: JenkinsBuild[][]) {
     mode: "previous" | "successful" | "pick",
     selection = target,
     signal?: AbortSignal
-  ) => compareBuildTarget(data, launcher, history, selection, mode, () => true, signal);
+  ) => workflow(data, launcher, history).open(selection, mode, () => true, signal);
   return { data, getBuildsForJob, history, launcher, run };
 }
 
@@ -66,13 +81,23 @@ function picker(onShow?: () => void) {
   const accept = new shim.EventEmitter<void>();
   const hide = new shim.EventEmitter<void>();
   const quickPick = {
-    items: [] as { label: string; buildUrl?: string }[],
+    items: [] as { label: string; value?: { buildUrl?: string } }[],
+    activeItems: [],
+    onDidTriggerButton: new shim.EventEmitter<unknown>().event,
     selectedItems: [] as { label: string; buildUrl?: string }[],
     onDidAccept: accept.event,
     onDidHide: hide.event,
     hide: vi.fn(),
     dispose: vi.fn(),
-    show: onShow ?? (() => accept.fire())
+    show:
+      onShow ??
+      (() =>
+        setTimeout(() => {
+          quickPick.selectedItems = quickPick.items
+            .filter((row) => row.value?.buildUrl)
+            .slice(0, 1);
+          accept.fire();
+        }, 0))
   };
   createQuickPick.mockReturnValue(quickPick);
   return { quickPick, hide };
@@ -84,7 +109,7 @@ describe("build comparisons", () => {
   it("keeps target evidence acquired by the panel during the comparison search", async () => {
     const { data, history, launcher } = setup([build(119)]);
     const active = Object.assign(() => true, { evidence: { buildNumber: 120, queueId: 54 } });
-    await compareBuildTarget(data, launcher, history, target, "previous", active);
+    await workflow(data, launcher, history).open(target, "previous", active);
     expect(launcher.show).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedRuns: new Map([
@@ -103,14 +128,17 @@ describe("build comparisons", () => {
       .mockResolvedValueOnce(page(120).map((b) => ({ ...b, result: "FAILURE", queueId: 54 })))
       .mockRejectedValueOnce(new Error("offline"));
     const active = vi.fn(() => true);
-    await compareBuildTarget(data, launcher, history, target, "successful", active);
+    await workflow(data, launcher, history).open(target, "successful", active);
     expect(active).toHaveBeenCalledWith(expect.objectContaining({ number: 120, queueId: 54 }));
-    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("offline"));
+    expect(showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining("offline"),
+      "Choose Another Build…"
+    );
   });
   it("reports the target queue even when no baseline exists", async () => {
     const { data, history, launcher } = setup([{ ...build(120), queueId: 54 }]);
     const active = vi.fn(() => true);
-    await compareBuildTarget(data, launcher, history, target, "successful", active);
+    await workflow(data, launcher, history).open(target, "successful", active);
     expect(active).toHaveBeenCalledWith(expect.objectContaining({ number: 120, queueId: 54 }));
     expect(launcher.show).not.toHaveBeenCalled();
   });
@@ -155,7 +183,7 @@ describe("build comparisons", () => {
         detailLevel: "summary",
         bypassCache: true,
         requireHistoryPage: true,
-        signal: undefined
+        signal: expect.any(AbortSignal)
       });
     }
     expect(launcher.show).toHaveBeenCalledWith({
@@ -234,15 +262,19 @@ describe("build comparisons", () => {
     );
   });
 
-  it("offers up to 40 earlier, distinct picker entries, even across pages", async () => {
+  it("offers a complete page beyond 40 and retains manual entry", async () => {
     const { quickPick } = picker();
-    const { run, launcher, getBuildsForJob } = setup(page(215), page(116));
+    const { run, launcher, getBuildsForJob } = setup(page(119));
     await run("pick");
-    expect(getBuildsForJob).toHaveBeenCalledTimes(2);
-    expect(quickPick.items.filter((item) => item.buildUrl).map((item) => item.label)).toEqual(
-      page(119, 40).map((item) => `#${item.number}`)
-    );
-    expect(quickPick.items[0].label).toBe("Suggested");
+    expect(getBuildsForJob).toHaveBeenCalledTimes(1);
+    expect(quickPick.items.filter((item) => item.value?.buildUrl)).toHaveLength(100);
+    for (const label of [
+      "Suggested Baselines",
+      "Load More Builds",
+      "Enter Build Number",
+      "Paste Build URL"
+    ])
+      expect(quickPick.items.some((item) => item.label.includes(label))).toBe(true);
     expect(quickPick.dispose).toHaveBeenCalledOnce();
     expect(launcher.show).toHaveBeenCalledWith(
       expect.objectContaining({ baselineBuildUrl: build(119).url })
@@ -252,7 +284,7 @@ describe("build comparisons", () => {
   it("retains the tree command picker and canonicalizes both endpoints", async () => {
     picker();
     const { data, history, launcher } = setup([build(119)]);
-    await compareWithBuild(data, launcher, history, {
+    await compareWithBuild(workflow(data, launcher, history), {
       ...target,
       buildUrl: "https://private.example/job/folder/job/topic%252Fbranch/120/"
     } as BuildTreeItem);
@@ -270,7 +302,7 @@ describe("build comparisons", () => {
     await run("pick", { ...target, buildNumber: 119 });
     expect(getBuildsForJob).not.toHaveBeenCalled();
     expect(launcher.show).not.toHaveBeenCalled();
-    expect(showInformationMessage).toHaveBeenCalledWith(expect.stringContaining("Jenkins job"));
+    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("Jenkins job"));
   });
 
   it("rejects a running target before requesting any history", async () => {
@@ -278,24 +310,31 @@ describe("build comparisons", () => {
     await run("pick", { ...target, isBuilding: true });
     expect(getBuildsForJob).not.toHaveBeenCalled();
     expect(launcher.show).not.toHaveBeenCalled();
-    expect(showInformationMessage).toHaveBeenCalledWith(expect.stringContaining("completed"));
+    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("completed"));
   });
 
   it("distinguishes an exhausted search from the 500-entry bound and malformed pages", async () => {
     const exhausted = setup([build(120), build(115, "FAILURE")]);
     await exhausted.run("successful");
     expect(showInformationMessage).toHaveBeenLastCalledWith(
-      expect.stringContaining("No earlier successful build was found")
+      expect.stringContaining("No earlier successful build was found"),
+      "Choose Another Build…"
     );
     const bounded = setup(...Array.from({ length: 5 }, (_, i) => page(650 - i * 100)));
     await bounded.run("previous");
     expect(bounded.getBuildsForJob.mock.calls.map((call) => call[3]?.offset)).toEqual([
       0, 100, 200, 300, 400
     ]);
-    expect(showInformationMessage).toHaveBeenLastCalledWith(expect.stringContaining("500"));
+    expect(showInformationMessage).toHaveBeenLastCalledWith(
+      expect.stringContaining("500"),
+      "Choose Another Build…"
+    );
     const malformed = setup([{ ...build(117), building: undefined }]);
     await malformed.run("previous");
-    expect(showInformationMessage).toHaveBeenLastCalledWith(expect.stringContaining("incomplete"));
+    expect(showInformationMessage).toHaveBeenLastCalledWith(
+      expect.stringContaining("incomplete"),
+      "Choose Another Build…"
+    );
     for (const test of [exhausted, bounded, malformed])
       expect(test.launcher.show).not.toHaveBeenCalled();
   });
@@ -307,7 +346,7 @@ describe("build comparisons", () => {
       createJenkinsClientContext({
         requestJson: async <T>(url: string, options?: { signal?: AbortSignal }) => {
           requests.push(url);
-          expect(options?.signal).toBe(abort.signal);
+          expect(options?.signal).toBeInstanceOf(AbortSignal);
           return { builds: [] } as T;
         }
       })
@@ -316,8 +355,11 @@ describe("build comparisons", () => {
       getClient: async () => client
     } as unknown as JenkinsDataRuntimeContext);
     const { history, launcher } = setup();
-    await compareBuildTarget(data, launcher, history, target, "previous", () => true, abort.signal);
-    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("missing allBuilds"));
+    await workflow(data, launcher, history).open(target, "previous", () => true, abort.signal);
+    expect(showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining("missing allBuilds"),
+      "Choose Another Build…"
+    );
     expect(showInformationMessage).not.toHaveBeenCalled();
     const tree = new URL(requests[0]).searchParams.get("tree");
     expect(tree).toMatch(/^allBuilds\[.*\]\{0,100\}$/);
@@ -325,12 +367,26 @@ describe("build comparisons", () => {
     expect(launcher.show).not.toHaveBeenCalled();
   });
 
+  it("reuses the automatic search when recovering with manual selection", async () => {
+    picker();
+    const { run, launcher, getBuildsForJob } = setup([build(119, "FAILURE")]);
+    showInformationMessage.mockResolvedValueOnce("Choose Another Build…");
+    await run("successful");
+    expect(getBuildsForJob).toHaveBeenCalledTimes(1);
+    expect(launcher.show).toHaveBeenCalledWith(
+      expect.objectContaining({ baselineBuildUrl: build(119).url })
+    );
+  });
+
   it("reports one API error and does not launch", async () => {
     const { run, getBuildsForJob, launcher } = setup();
     getBuildsForJob.mockRejectedValueOnce(new Error("denied"));
     await run("previous");
     expect(showErrorMessage).toHaveBeenCalledOnce();
-    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("denied"));
+    expect(showErrorMessage).toHaveBeenCalledWith(
+      expect.stringContaining("denied"),
+      "Choose Another Build…"
+    );
     expect(launcher.show).not.toHaveBeenCalled();
   });
 

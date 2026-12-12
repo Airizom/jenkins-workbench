@@ -146,7 +146,7 @@ describe("BuildCompareApp global loading state", () => {
 
     assert.match(html, /<button[^>]*aria-label="Refresh comparison"[^>]*>/);
     assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="Refresh comparison"/);
-    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>Swap sides</);
+    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="Swap sides"/);
     assert.equal(isGloballyLoading(html), true);
   });
 
@@ -154,7 +154,7 @@ describe("BuildCompareApp global loading state", () => {
     const html = render(createState({ tests: "loading" }));
 
     assert.match(html, /<button[^>]*disabled=""[^>]*aria-label="Refresh comparison"/);
-    assert.match(html, /<button[^>]*disabled=""[^>]*>Swap sides</);
+    assert.match(html, /<button[^>]*disabled=""[^>]*aria-label="Swap sides"/);
   });
 
   it("shows a section error's message only in its section and names it in the banner", () => {
@@ -207,5 +207,31 @@ describe("BuildCompareApp global loading state", () => {
 
     assert.equal(isGloballyLoading(html), false);
     assert.doesNotMatch(html, /role="progressbar"/);
+  });
+});
+
+describe("Build Compare actions", () => {
+  it("offers the shared investigation actions in the keyboard-accessible menu", () => {
+    const html = render({ ...createState({}), access: "sameJob", revision: 1 });
+    assert.match(html, /aria-haspopup="menu"/);
+    for (const action of [
+      "Change Baseline…",
+      "Change Target…",
+      "Compare with Previous Build",
+      "Compare with Last Successful Build",
+      "Open Baseline Build Details",
+      "Open Target Build Details",
+      "Copy Comparison Link…"
+    ])
+      assert.ok(html.includes(action));
+    assert.doesNotMatch(html, /Open Job History/);
+  });
+
+  it("directs authorized cross-job comparisons to Job History", () => {
+    const html = render({ ...createState({}), access: "history", revision: 1 });
+    assert.match(html, /Open Job History/);
+    assert.match(html, /Manage this cross-job baseline in Job History/);
+    assert.match(html, /Open Baseline Build Details/);
+    assert.doesNotMatch(html, /Change Baseline|Change Target|Copy Comparison Link/);
   });
 });

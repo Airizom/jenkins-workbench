@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { describe, it, vi } from "vitest";
+import { withoutBrowserSignIn } from "../src/jenkins/client/JenkinsAuthenticationScope";
 import { JenkinsBuildConsoleClient } from "../src/jenkins/client/JenkinsBuildConsoleClient";
 import { JenkinsRequestError } from "../src/jenkins/errors";
 import type { JenkinsStreamResponse } from "../src/jenkins/request";
@@ -88,6 +89,18 @@ describe("JenkinsHttpClient SSO stream retry", () => {
     assert.equal(result.moreData, false);
   });
 
+  it("reports expired SSO without a browser for comparison reads on a shared client", async () => {
+    jsonAttempts = 0;
+    const url = "https://jenkins.example.com/job/app/1/api/json";
+    const client = createSsoHttpClient("https://jenkins.example.com/", "session=stale");
+    await assert.rejects(
+      withoutBrowserSignIn(() => client.requestJson(url)),
+      /Sign In to Environment/
+    );
+    assert.equal(jsonAttempts, 1);
+    assert.deepEqual(await client.requestJson(url), { ok: true });
+    assert.equal(jsonAttempts, 3);
+  });
   it("invokes the JSON retry budget hook before the second HTTP attempt", async () => {
     jsonAttempts = 0;
     const client = createSsoHttpClient("https://jenkins.example.com/", "session=stale");

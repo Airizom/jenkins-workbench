@@ -117,7 +117,13 @@ Use the [local fixture](dev/jenkins/README.md). Keep the Jenkins sidebar closed 
 - [ ] Exercise compiler warnings/errors, grouped stack traces, a custom multiline matcher, malformed matcher validation, and a running build that appends findings without duplicates.
 - [ ] Exercise a long/noisy console and verify the byte and Problem caps are reported explicitly.
 - [ ] In both plain and Jenkins-annotated HTML console modes, verify source links compose with search highlighting, ANSI styling, and external Jenkins links.
-- [ ] Compare two builds and verify parameter, change, stage, test, and console-difference sections.
+- [ ] Compare failed runs with previous completed and last successful runs. Pick an older failure for a successful target. Check duplicate suggestions, gaps, running builds, and unstable results.
+- [ ] In the tree, Build Details, Command Palette, and Build Compare, filter and page through builds. Enter numbers with and without `#` beyond 500 summaries. Paste Jenkins, permalink, Blue Ocean, and Workbench build URLs. Correct bad input and test Back, Escape, incomplete history, and unavailable builds.
+- [ ] Select two completed tree rows in both orders. Check duplicate aliases, mixed types, running builds, and different jobs or controllers. Confirm bulk actions still work.
+- [ ] Change each side, including a target that requires another baseline. Cancel and retry during loading. Check direction, disclosure state, test search, refresh, and restoration. Confirm an older console scan cannot replace newer data.
+- [ ] Compare parameters, commits, stage timings, missing test reports, and large console logs. Navigate by keyboard at narrow widths under light, dark, and high-contrast themes.
+- [ ] Open copied Workbench and Markdown comparisons before and after Swap sides. Reject malformed links and unknown controllers. Verify existing build and job links.
+- [ ] Open automatic and custom cross-job baselines from Job History, swap, refresh, open both details, and return to Job History. Confirm same-job editing and sharing are unavailable for these pairs.
 - [ ] Open Job History, change the sample window, select and reset a baseline, then hide the panel and verify that history work stops.
 - [ ] Open a completed build with Jenkins Coverage data and verify its summary, modified-file data, and editor decorations.
 

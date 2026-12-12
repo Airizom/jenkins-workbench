@@ -1,17 +1,19 @@
 import * as vscode from "vscode";
+import { comparisonSides } from "../commands/build/BuildComparisonPair";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
-import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
-import type { BuildDetailsPanelLauncher } from "./BuildDetailsPanelLauncher";
+import { normalizeJenkinsUrlForComparison, stripUrlCredentials } from "../jenkins/urls";
+import { selectionError } from "../ui/PickerFlow";
 import type {
-  BuildCompareOptions,
-  BuildCompareRunExpectations
-} from "./buildCompare/BuildCompareOptions";
+  BuildComparePanelLauncherOptions as Dependencies,
+  BuildComparePanelLaunchRequest as Pair
+} from "./BuildComparePanelLauncher";
+import { BuildComparePanelController } from "./buildCompare/BuildComparePanelController";
+import { authorizeHistoryOwner, restoreComparison } from "./buildCompare/BuildCompareRestore";
 import {
-  BuildComparePanelController,
-  type BuildComparePanelLoadResult
-} from "./buildCompare/BuildComparePanelController";
-import {
+  type BuildCompareOutgoingMessage,
+  type ComparisonAction,
   isBuildCompareReadyMessage,
+  isComparisonActionMessage,
   isOpenBuildDetailsMessage,
   isRefreshBuildCompareMessage,
   isSwapBuildsMessage
@@ -22,7 +24,6 @@ import {
   isBuildComparePanelState,
   updateBuildComparePanelState
 } from "./buildCompare/shared/BuildComparePanelWebviewState";
-import type { BuildInspectionBackend as BuildCompareBackend } from "./shared/backend/BuildInspectionBackend";
 import { disposePanelResources } from "./shared/PanelRuntimeHelpers";
 import { getWebviewAssetsRoot } from "./shared/webview/WebviewAssets";
 import {
@@ -33,25 +34,7 @@ import {
 } from "./shared/webview/WebviewHtml";
 import { configureWebviewPanel } from "./shared/webview/WebviewPanelChrome";
 
-interface BuildComparePanelShowOptions {
-  backend: BuildCompareBackend;
-  buildDetailsPanelLauncher: BuildDetailsPanelLauncher;
-  getCompareOptions: () => BuildCompareOptions;
-  environment: JenkinsEnvironmentRef;
-  expectedRuns?: BuildCompareRunExpectations;
-  baselineBuildUrl: string;
-  targetBuildUrl: string;
-  extensionUri: vscode.Uri;
-  label?: string;
-}
-
-interface BuildComparePanelReviveOptions {
-  backend: BuildCompareBackend;
-  buildDetailsPanelLauncher: BuildDetailsPanelLauncher;
-  getCompareOptions: () => BuildCompareOptions;
-  environmentStore: JenkinsEnvironmentStore;
-  extensionUri: vscode.Uri;
-}
+type PanelAction = ComparisonAction | "refresh" | "swap";
 
 export class BuildComparePanel {
   private static currentPanel: BuildComparePanel | undefined;
@@ -59,13 +42,13 @@ export class BuildComparePanel {
   private readonly controller: BuildComparePanelController;
   private readonly disposables: vscode.Disposable[] = [];
   private serializedState?: BuildComparePanelSerializedState;
-  private backend?: BuildCompareBackend;
-  private getCompareOptions?: () => BuildCompareOptions;
-  private environment?: JenkinsEnvironmentRef;
-  private label?: string;
-  private expectedRuns: BuildCompareRunExpectations = new Map();
+  private pair?: Pair;
+  private operation?: AbortController;
+  /** A retry must verify the same numbered runs, even for moving shortcuts. */
+  private retryCandidate?: { revision: number; action: PanelAction; pair: Pair };
+  private readonly staged = new Set<{ environment: JenkinsEnvironmentRef; invalid: boolean }>();
 
-  static async show(options: BuildComparePanelShowOptions): Promise<void> {
+  static async show(options: Dependencies & Pair): Promise<void> {
     if (!BuildComparePanel.currentPanel) {
       const panel = vscode.window.createWebviewPanel(
         "jenkinsWorkbench.buildCompare",
@@ -78,102 +61,139 @@ export class BuildComparePanel {
         }
       );
       configureWebviewPanel(panel, options.extensionUri, "terminal");
-      BuildComparePanel.currentPanel = new BuildComparePanel(
-        panel,
-        options.extensionUri,
-        options.buildDetailsPanelLauncher
-      );
+      BuildComparePanel.currentPanel = new BuildComparePanel(panel, options.extensionUri, options);
     }
-
-    const activePanel = BuildComparePanel.currentPanel;
-    activePanel.panel.reveal(undefined, true);
-    activePanel.label = options.label;
-    activePanel.expectedRuns = new Map(options.expectedRuns);
-    activePanel.environment = options.environment;
-    activePanel.backend = options.backend;
-    activePanel.getCompareOptions = options.getCompareOptions;
-    activePanel.serializedState = createBuildComparePanelState(
-      options.environment,
-      options.baselineBuildUrl,
-      options.targetBuildUrl
-    );
-    await activePanel.load();
+    const active = BuildComparePanel.currentPanel;
+    active.panel.reveal(undefined, true);
+    active.operation?.abort();
+    active.retryCandidate = undefined;
+    const loading = options.beginSelection?.() ?? new AbortController();
+    active.operation = loading;
+    const { environment, baselineBuildUrl, targetBuildUrl, expectedRuns, label, historyJobUrl } =
+      options;
+    const next = {
+      environment,
+      baselineBuildUrl,
+      targetBuildUrl,
+      expectedRuns: new Map(expectedRuns),
+      label,
+      historyJobUrl
+    };
+    try {
+      if (active.controller.canUpdateInPlace) {
+        await active.refreshInPlace(next, loading.signal, true);
+        return;
+      }
+      active.pair = next;
+      active.serializedState = createBuildComparePanelState(
+        environment,
+        baselineBuildUrl,
+        targetBuildUrl
+      );
+      await active.load();
+    } finally {
+      if (active.operation === loading) {
+        active.operation = undefined;
+        if (loading.signal.aborted) await active.controller.endAction();
+      }
+    }
   }
 
   static async revive(
     panel: vscode.WebviewPanel,
     state: unknown,
-    options: BuildComparePanelReviveOptions
+    options: Dependencies
   ): Promise<void> {
     configureWebviewPanel(panel, options.extensionUri, "terminal");
     panel.title = BuildComparePanel.PANEL_TITLE;
 
-    const revived = new BuildComparePanel(
-      panel,
-      options.extensionUri,
-      options.buildDetailsPanelLauncher
-    );
+    const revived = new BuildComparePanel(panel, options.extensionUri, options);
     BuildComparePanel.currentPanel = revived;
-    revived.backend = options.backend;
-    revived.getCompareOptions = options.getCompareOptions;
-
-    const restored = await resolveRestoredPanelEnvironment({
-      panel: revived.panel,
-      extensionUri: revived.extensionUri,
-      entryName: "buildCompare",
-      state,
-      isValidState: isBuildComparePanelState,
-      environmentStore: options.environmentStore,
-      messages: createPanelRestoreMessages({
-        title: BuildComparePanel.PANEL_TITLE,
-        viewNoun: "build comparison view",
-        reopenHint: "Open the comparison again from Jenkins Workbench to continue."
-      })
+    const operation = new AbortController();
+    revived.operation = operation;
+    const messages = createPanelRestoreMessages({
+      title: BuildComparePanel.PANEL_TITLE,
+      viewNoun: "build comparison view",
+      reopenHint: "Open the comparison again from Jenkins Workbench to continue."
     });
-    if (!restored.ok) {
-      return;
+    try {
+      const restored = await resolveRestoredPanelEnvironment({
+        panel,
+        extensionUri: options.extensionUri,
+        entryName: "buildCompare",
+        state,
+        isValidState: isBuildComparePanelState,
+        environmentStore: options.environmentStore,
+        messages
+      });
+      if (!restored.ok || operation.signal.aborted) return;
+      const pair = await restoreComparison(
+        restored.environment,
+        restored.state,
+        options.resolveHistoryJob,
+        () => !operation.signal.aborted && revived.current(restored.environment),
+        options.verifyHistoryOwner
+      );
+      if (operation.signal.aborted) return;
+      if (!pair)
+        throw new Error("The saved builds or their Job History baseline could not be verified.");
+      revived.pair = pair;
+      revived.serializedState = updateBuildComparePanelState(
+        restored.state,
+        pair.baselineBuildUrl,
+        pair.targetBuildUrl
+      );
+      await revived.load(true);
+    } catch (error) {
+      if (!operation.signal.aborted) {
+        assignWebviewPanelManifestErrorHtml(panel, options.extensionUri, "buildCompare", {
+          title: messages.title,
+          message: selectionError(error),
+          hint: messages.hint
+        });
+      }
+    } finally {
+      if (revived.operation === operation) revived.operation = undefined;
     }
-
-    revived.environment = restored.environment;
-    revived.serializedState = restored.state;
-    await revived.load({ suppressErrors: true });
   }
 
-  /** Closes the panel when it shows the given environment, e.g. after its URL changed. */
   static closeForEnvironment(scope: JenkinsEnvironmentRef["scope"], environmentId: string): void {
     const current = BuildComparePanel.currentPanel;
-    if (!current) {
-      return;
+    for (const stage of current?.staged ?? []) {
+      if (stage.environment.scope === scope && stage.environment.environmentId === environmentId)
+        stage.invalid = true;
     }
-    const environment = current.environment;
+    const environment = current?.pair?.environment;
     if (environment?.scope === scope && environment.environmentId === environmentId) {
-      current.panel.dispose();
+      current?.panel.dispose();
     }
   }
 
   private constructor(
     private readonly panel: vscode.WebviewPanel,
     private readonly extensionUri: vscode.Uri,
-    private readonly buildDetailsPanelLauncher: BuildDetailsPanelLauncher
+    private readonly dependencies: Dependencies
   ) {
     this.controller = new BuildComparePanelController(panel, extensionUri);
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.webview.onDidReceiveMessage(
       (message: unknown) => {
-        if (isSwapBuildsMessage(message)) {
-          void this.swapBuilds();
-          return;
-        }
-        if (isOpenBuildDetailsMessage(message)) {
-          void this.openBuildDetails(message.side);
-          return;
-        }
-        if (isRefreshBuildCompareMessage(message)) {
-          void this.refresh();
-          return;
-        }
         if (isBuildCompareReadyMessage(message)) {
           void this.controller.handleWebviewReady();
+          return;
+        }
+        if (this.operation || !this.pair) return;
+        const revision = this.controller.revision;
+        if (isRefreshBuildCompareMessage(message) && message.revision === revision) {
+          void this.run("refresh");
+        } else if (revision !== undefined) {
+          if (isSwapBuildsMessage(message) && message.revision === revision) {
+            void this.swapBuilds();
+          } else if (isOpenBuildDetailsMessage(message) && message.revision === revision) {
+            void this.openBuildDetails(message.side);
+          } else if (isComparisonActionMessage(message) && message.revision === revision) {
+            void this.run(message.action, message.retry);
+          }
         }
       },
       null,
@@ -181,118 +201,223 @@ export class BuildComparePanel {
     );
   }
 
+  private current(environment: JenkinsEnvironmentRef) {
+    return this.dependencies.environmentStore.isCurrentController(
+      environment.scope,
+      environment.environmentId,
+      environment.url
+    );
+  }
+
   private dispose(): void {
-    BuildComparePanel.currentPanel = undefined;
+    if (BuildComparePanel.currentPanel === this) BuildComparePanel.currentPanel = undefined;
+    this.operation?.abort();
+    this.pair = undefined;
+    this.retryCandidate = undefined;
     this.controller.dispose();
     disposePanelResources(this.disposables);
   }
 
-  private async load(options?: { suppressErrors?: boolean }): Promise<void> {
-    if (!this.backend || !this.getCompareOptions || !this.environment || !this.serializedState) {
-      return;
-    }
-
-    let result: BuildComparePanelLoadResult;
+  private async load(suppressErrors = false): Promise<void> {
+    const pair = this.pair;
+    const panelState = this.serializedState;
+    if (!pair || !panelState || !this.current(pair.environment)) return;
+    const { backend, getCompareOptions, resolveHistoryJob } = this.dependencies;
+    const current = () => this.pair === pair && this.current(pair.environment);
     try {
-      result = await this.controller.load(
-        this.backend,
-        this.getCompareOptions(),
-        this.environment,
-        this.serializedState.baselineBuildUrl,
-        this.serializedState.targetBuildUrl,
+      const result = await this.controller.load(
+        backend,
+        getCompareOptions(),
+        pair.environment,
+        pair.baselineBuildUrl,
+        pair.targetBuildUrl,
         {
-          label: this.label,
-          expectedRuns: this.expectedRuns,
-          panelState: this.serializedState
+          ...pair,
+          panelState: this.stateForPair(panelState, pair),
+          isCurrent: current,
+          authorizeHistoryOwner: (owner) =>
+            authorizeHistoryOwner(pair, owner, resolveHistoryJob, current)
         }
       );
+      if (result.status === "missingAssets" && pair === this.pair) {
+        assignWebviewPanelManifestErrorHtml(this.panel, this.extensionUri, "buildCompare", {
+          ...createMissingPanelAssetsMessages({
+            title: BuildComparePanel.PANEL_TITLE,
+            panelLabel: "Build Compare"
+          }),
+          panelState
+        });
+      }
     } catch (error) {
-      // The controller already rendered an error page with a Retry button.
-      if (options?.suppressErrors) {
+      // The controller already rendered the initial-load error with a Retry button.
+      if (!suppressErrors) throw error;
+    }
+  }
+
+  private stateForPair(state: BuildComparePanelSerializedState, pair: Pair) {
+    return pair.historyJobUrl
+      ? {
+          ...state,
+          historyJobUrl: stripUrlCredentials(
+            normalizeJenkinsUrlForComparison(pair.historyJobUrl, pair.environment.url)
+          )
+        }
+      : state;
+  }
+
+  private swapBuilds() {
+    return this.run("swap");
+  }
+
+  private async run(action: PanelAction, retry = false): Promise<void> {
+    const pair = this.pair;
+    if (!pair || this.operation) return;
+    const operation = this.dependencies.beginSelection?.() ?? new AbortController();
+    this.operation = operation;
+    const { signal } = operation;
+    const revision = this.controller.revision;
+    // Refresh and Swap always refer to the committed revision. Repeating
+    // either must retain evidence learned during its last failed load.
+    const pinned = this.retryCandidate;
+    this.retryCandidate = undefined;
+    try {
+      this.requireCurrent(pair.environment);
+      if (revision === undefined) {
+        if (action === "refresh") await this.load(true);
         return;
       }
-      throw error;
-    }
-
-    if (result.status === "missingAssets") {
-      assignWebviewPanelManifestErrorHtml(this.panel, this.extensionUri, "buildCompare", {
-        ...createMissingPanelAssetsMessages({
-          title: BuildComparePanel.PANEL_TITLE,
-          panelLabel: "Build Compare"
-        }),
-        panelState: this.serializedState
-      });
-    }
-  }
-
-  /**
-   * Re-runs the comparison. Once content is rendered, the update is posted to
-   * the webview so its scroll position and UI state survive; failures surface
-   * inline there. Before that (initial-load error page), it reloads fully.
-   */
-  private async refresh(): Promise<void> {
-    if (!this.serializedState) {
-      return;
-    }
-    if (!this.controller.canUpdateInPlace) {
-      await this.load({ suppressErrors: true });
-      return;
-    }
-    await this.refreshInPlace(this.serializedState);
-  }
-
-  private async swapBuilds(): Promise<void> {
-    if (!this.serializedState) {
-      return;
-    }
-    const swappedState = updateBuildComparePanelState(
-      this.serializedState,
-      this.serializedState.targetBuildUrl,
-      this.serializedState.baselineBuildUrl
-    );
-    if (!this.controller.canUpdateInPlace) {
-      this.serializedState = swappedState;
-      await this.load({ suppressErrors: true });
-      return;
-    }
-    await this.refreshInPlace(swappedState);
-  }
-
-  /** Commits the requested build pair only after it loads successfully. */
-  private async refreshInPlace(nextState: BuildComparePanelSerializedState): Promise<void> {
-    if (!this.backend || !this.getCompareOptions || !this.environment) {
-      return;
-    }
-    try {
-      const applied = await this.controller.refresh(
-        this.backend,
-        this.getCompareOptions(),
-        this.environment,
-        nextState.baselineBuildUrl,
-        nextState.targetBuildUrl,
-        { label: this.label, expectedRuns: this.expectedRuns, panelState: nextState }
-      );
-      if (applied) {
-        this.serializedState = nextState;
+      const next = await this.resolveAction(pair, action, revision, signal, retry, pinned);
+      if (signal.aborted) return;
+      if (next) {
+        this.requireCurrent(pair.environment);
+        await this.refreshInPlace(next, signal, false, { action, revision });
+      } else {
+        await this.panel.webview.postMessage({
+          type: "comparisonActionEnded",
+          revision
+        } satisfies BuildCompareOutgoingMessage);
       }
-    } catch {
-      // The webview shows the failure inline and keeps the last good comparison.
+    } catch (error) {
+      if (!signal.aborted && revision !== undefined) {
+        await this.panel.webview.postMessage({
+          type: "buildCompareRefreshFailed",
+          revision,
+          message: selectionError(error)
+        } satisfies BuildCompareOutgoingMessage);
+      }
+    } finally {
+      this.finishAction(operation, revision);
     }
+  }
+
+  private requireCurrent(environment: JenkinsEnvironmentRef) {
+    if (!this.current(environment))
+      throw new Error("The Jenkins environment changed. Reopen the comparison.");
+  }
+
+  private finishAction(operation: AbortController, revision: number | undefined) {
+    if (this.operation !== operation) return;
+    this.operation = undefined;
+    if (operation.signal.aborted && revision !== undefined && this.controller.revision === revision)
+      void this.panel.webview.postMessage({
+        type: "comparisonActionEnded",
+        revision
+      } satisfies BuildCompareOutgoingMessage);
+  }
+
+  private async resolveAction(
+    pair: Pair,
+    action: PanelAction,
+    revision: number,
+    signal: AbortSignal,
+    retry: boolean,
+    pinned: BuildComparePanel["retryCandidate"]
+  ): Promise<Pair | undefined> {
+    if (
+      (retry || action === "swap" || action === "refresh") &&
+      pinned?.action === action &&
+      pinned.revision === revision
+    )
+      return pinned.pair;
+    if (action === "swap") {
+      return {
+        ...pair,
+        label: undefined,
+        baselineBuildUrl: pair.targetBuildUrl,
+        targetBuildUrl: pair.baselineBuildUrl
+      };
+    }
+    if (action === "refresh") return pair;
+    const { workflow, openHistory } = this.dependencies;
+    if (action === "history") {
+      if (pair.historyJobUrl) await openHistory?.(pair.environment, pair.historyJobUrl);
+      return;
+    }
+    // Recheck authority in the host even for actions hidden by the menu.
+    if (pair.historyJobUrl) return;
+    comparisonSides(pair);
+    if (action === "copy") await workflow.copy(pair, signal);
+    else if (!retry || !pinned) return workflow.change(pair, action, signal);
+    return undefined;
+  }
+
+  /** Stage evidence and serialized state independently of the visible pair. */
+  private async refreshInPlace(
+    next: Pair,
+    signal: AbortSignal,
+    external = false,
+    retry?: { action: PanelAction; revision: number }
+  ): Promise<void> {
+    if (!this.serializedState) return;
+    const { backend, getCompareOptions } = this.dependencies;
+    const candidate = { ...next, expectedRuns: new Map(next.expectedRuns) };
+    if (retry) this.retryCandidate = { ...retry, pair: candidate };
+    const panelState = external
+      ? createBuildComparePanelState(next.environment, next.baselineBuildUrl, next.targetBuildUrl)
+      : updateBuildComparePanelState(
+          this.serializedState,
+          next.baselineBuildUrl,
+          next.targetBuildUrl
+        );
+    const stage = { environment: next.environment, invalid: false };
+    this.staged.add(stage);
+    await this.controller
+      .refresh(
+        backend,
+        getCompareOptions(),
+        next.environment,
+        next.baselineBuildUrl,
+        next.targetBuildUrl,
+        {
+          ...candidate,
+          external,
+          commit: (state) => {
+            this.retryCandidate = undefined;
+            this.pair = candidate;
+            this.serializedState = state;
+          },
+          panelState: this.stateForPair(panelState, candidate),
+          signal,
+          isCurrent: () => !stage.invalid && this.current(next.environment)
+        }
+      )
+      .catch(() => false) // The controller reports model load errors inline.
+      .finally(() => this.staged.delete(stage));
   }
 
   private async openBuildDetails(side: "baseline" | "target"): Promise<void> {
-    if (!this.environment || !this.serializedState) {
-      return;
+    const pair = this.pair;
+    if (!pair || !this.current(pair.environment)) return;
+    const buildUrl = side === "baseline" ? pair.baselineBuildUrl : pair.targetBuildUrl;
+    try {
+      await this.dependencies.buildDetailsPanelLauncher.show({
+        environment: pair.environment,
+        buildUrl,
+        selectedRun: pair.expectedRuns?.get(buildUrl),
+        label: side === "baseline" ? "Baseline" : "Target"
+      });
+    } catch (error) {
+      if (pair === this.pair) void vscode.window.showErrorMessage(selectionError(error));
     }
-    const buildUrl =
-      side === "baseline"
-        ? this.serializedState.baselineBuildUrl
-        : this.serializedState.targetBuildUrl;
-    await this.buildDetailsPanelLauncher.show({
-      environment: this.environment,
-      buildUrl,
-      selectedRun: this.expectedRuns.get(buildUrl),
-      label: side === "baseline" ? "Baseline" : "Target"
-    });
   }
 }

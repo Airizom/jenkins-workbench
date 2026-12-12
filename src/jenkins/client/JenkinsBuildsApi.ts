@@ -1,5 +1,5 @@
 import type { PreparedBuildParametersRequest } from "../BuildParameterRequests";
-import { JenkinsRequestError } from "../errors";
+import { IncompleteBuildHistoryError, JenkinsRequestError } from "../errors";
 import type { JenkinsTestReportOptions } from "../JenkinsTestReportOptions";
 import type { JenkinsBufferResponse, JenkinsStreamResponse } from "../request";
 import {
@@ -108,12 +108,22 @@ export class JenkinsBuildsApi {
     // Jenkins limits the exported `builds` list to 100 runs before applying tree ranges.
     // Explicit offset requests use `allBuilds` so bounded history can page beyond that limit.
     if (options?.requireHistoryPage && !Array.isArray(response?.allBuilds)) {
-      throw new JenkinsRequestError(
+      throw new IncompleteBuildHistoryError(
         "Jenkins returned incomplete build history (missing allBuilds)."
       );
     }
     const builds = options?.offset === undefined ? response.builds : response.allBuilds;
     return Array.isArray(builds) ? builds : [];
+  }
+
+  /** One target-relative summary, even for a build outside the paged history window. */
+  getComparisonPredecessor(buildUrl: string, signal?: AbortSignal) {
+    const tree =
+      "number,url,queueId,result,building,previousBuild[number,url,queueId,result,building,timestamp,duration,displayName]";
+    return this.context.requestJson<JenkinsBuild & { previousBuild?: JenkinsBuild | null }>(
+      buildApiUrlFromItem(buildUrl, tree),
+      { signal }
+    );
   }
 
   async getBuildDetails(

@@ -74,7 +74,11 @@ describe("ConsoleDivergenceSection", () => {
     const { ConsoleDivergenceSection } = await import(
       "../src/panels/buildCompare/webview/components/buildCompare/ConsoleDivergenceSection"
     );
-    const props = { baseline: build("Baseline", "#1"), target: build("Target", "#2") };
+    const props = {
+      onOpenDetails: vi.fn(),
+      baseline: build("Baseline", "#1"),
+      target: build("Target", "#2")
+    };
     const first = consoleSection(10);
 
     ConsoleDivergenceSection({ ...props, section: first });

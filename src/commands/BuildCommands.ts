@@ -1,7 +1,5 @@
 import * as vscode from "vscode";
-import type { HistoryService } from "../history/HistoryService";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
-import type { BuildComparePanelLauncher } from "../panels/BuildComparePanelLauncher";
 import type { BuildDetailsPanelLauncher } from "../panels/BuildDetailsPanelLauncher";
 import type { BuildDescriptionDraftManager } from "../services/BuildDescriptionDraftManager";
 import type { BuildManagementWorkflow } from "../services/build/BuildManagementWorkflow";
@@ -11,7 +9,8 @@ import type {
   ArtifactTreeItem,
   BuildTreeItem,
   JobTreeItem,
-  PipelineTreeItem
+  PipelineTreeItem,
+  WorkbenchTreeElement
 } from "../tree/TreeItems";
 import type { ArtifactActionHandler } from "../ui/ArtifactActionHandler";
 import type { BuildLogPreviewer } from "../ui/BuildLogPreviewer";
@@ -38,6 +37,8 @@ import {
   triggerBuild
 } from "./build/BuildCommandHandlers";
 import type { BuildCommandRefreshHost } from "./build/BuildCommandTypes";
+import { compareSelectedBuilds } from "./build/BuildComparisonHandlers";
+import type { BuildComparisonWorkflow } from "./build/BuildComparisonWorkflow";
 import {
   quickReplayBuildForTarget,
   rebuildBuildForTarget,
@@ -60,7 +61,7 @@ import type { LocalJenkinsfileReplayWorkflow } from "./build/LocalJenkinsfileRep
 import type { ReplayBuildWorkflow } from "./build/ReplayBuildWorkflow";
 import { pickPendingInput } from "./palette/ActiveWork";
 import { pickBuild, pickBuildJob } from "./palette/BuildPicker";
-import { artifactFromPalette, buildHandler, compareFromPalette } from "./palette/BuildSelection";
+import { artifactFromPalette, buildHandler } from "./palette/BuildSelection";
 import { pickJobForAction } from "./palette/JobPicker";
 import { openInJenkinsFromPalette } from "./palette/OpenInJenkins";
 import type { PaletteTargets } from "./palette/PaletteTargets";
@@ -76,7 +77,7 @@ export function registerBuildCommands(
   presetStore: JenkinsParameterPresetStore,
   artifactActionHandler: ArtifactActionHandler,
   buildLogPreviewer: BuildLogPreviewer,
-  buildComparePanelLauncher: BuildComparePanelLauncher,
+  comparison: BuildComparisonWorkflow,
   buildDetailsPanelLauncher: BuildDetailsPanelLauncher,
   buildFollowUp: BuildFollowUpService,
   replayBuildWorkflow: ReplayBuildWorkflow,
@@ -84,7 +85,6 @@ export function registerBuildCommands(
   refreshHost: BuildCommandRefreshHost,
   buildManagement: BuildManagementCommandDependencies,
   bulk: BulkCommandDependencies,
-  historyService: HistoryService,
   palette?: PaletteTargets
 ): void {
   const { workflow: buildManagementWorkflow, descriptionDraftManager } = buildManagement;
@@ -216,9 +216,12 @@ export function registerBuildCommands(
       item === undefined && palette ? openInJenkinsFromPalette(palette) : openInJenkins(item)
     ),
     vscode.commands.registerCommand("jenkinsWorkbench.compareWithBuild", (item?: BuildTreeItem) =>
-      item === undefined && palette
-        ? compareFromPalette(palette, buildComparePanelLauncher)
-        : compareWithBuild(dataService, buildComparePanelLauncher, historyService, item)
+      compareWithBuild(comparison, item)
+    ),
+    vscode.commands.registerCommand(
+      "jenkinsWorkbench.compareSelectedBuilds",
+      (item?: WorkbenchTreeElement, selection?: readonly WorkbenchTreeElement[]) =>
+        compareSelectedBuilds(comparison, bulk.treeBulkSelection.resolve(item, selection))
     ),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.showBuildDetails",

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Compare two selected builds in the Jenkins tree. In Build Compare, change either run, use historical shortcuts, or copy a Workbench or Markdown link that preserves the displayed direction.
+
+### Changed
+
+- Build Details, the tree, and the Command Palette share a comparison picker with previous, successful, and failed suggestions. Enter historical build numbers or paste build URLs beyond the 500-summary search window. Cross-job baselines remain managed through Job History.
+
 ## [1.71.0] - 2026-12-11
 
 ### Added

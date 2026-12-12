@@ -3,6 +3,11 @@ import * as vscode from "vscode";
 import { afterEach, describe, it, vi } from "vitest";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
+import type {
+  BuildComparePanelLaunchRequest,
+  BuildComparePanelLauncherOptions
+} from "../src/panels/BuildComparePanelLauncher";
+import { restoreComparison } from "../src/panels/buildCompare/BuildCompareRestore";
 import { BuildComparePanel } from "../src/panels/BuildComparePanel";
 import type { BuildCompareOptions } from "../src/panels/buildCompare/BuildCompareOptions";
 import { BuildComparePanelController } from "../src/panels/buildCompare/BuildComparePanelController";
@@ -11,7 +16,10 @@ import {
   renderBuildCompareLoadErrorHtml
 } from "../src/panels/buildCompare/BuildComparePanelView";
 import type { BuildCompareOutgoingMessage } from "../src/panels/buildCompare/shared/BuildComparePanelMessages";
-import { createBuildComparePanelState } from "../src/panels/buildCompare/shared/BuildComparePanelWebviewState";
+import {
+  createBuildComparePanelState,
+  isBuildComparePanelState
+} from "../src/panels/buildCompare/shared/BuildComparePanelWebviewState";
 import type { BuildInspectionBackend } from "../src/panels/shared/backend/BuildInspectionBackend";
 
 const ENVIRONMENT: JenkinsEnvironmentRef = {
@@ -364,6 +372,66 @@ describe("BuildComparePanelController.refresh", () => {
 });
 
 describe("renderBuildCompareLoadErrorHtml", () => {
+  afterEach(() => vi.restoreAllMocks());
+  it.each([true, false])(
+    "pins launch evidence across retry and reload with queue IDs %s",
+    async (queue) => {
+      const controller = new BuildComparePanelController(createPanel().panel, {} as vscode.Uri);
+      const loading = vi
+        .spyOn(BuildComparePanelView.prototype, "resolveAssetsAndRenderLoading")
+        .mockReturnValue({ scriptUri: "", styleUris: [] });
+      const failed = vi
+        .spyOn(BuildComparePanelView.prototype, "renderError")
+        .mockImplementation(() => {});
+      const backend = createBackend(() => false);
+      vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
+        number: url === BASELINE_URL ? 1 : 2,
+        url,
+        queueId: queue ? 999 : undefined,
+        building: false,
+        result: queue ? "SUCCESS" : "FAILURE"
+      }));
+      const expectedRuns = new Map([
+        [
+          BASELINE_URL,
+          { buildNumber: 1, queueId: queue ? 101 : undefined, completion: { result: "SUCCESS" } }
+        ],
+        [
+          TARGET_URL,
+          { buildNumber: 2, queueId: queue ? 102 : undefined, completion: { result: "SUCCESS" } }
+        ]
+      ]);
+      await assert.rejects(
+        controller.load(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+          expectedRuns,
+          panelState
+        }),
+        /different/
+      );
+      for (const saved of [
+        loading.mock.calls.at(-1)?.[0]?.panelState,
+        failed.mock.calls.at(-1)?.[1]?.panelState
+      ]) {
+        assert.ok(isBuildComparePanelState(saved));
+        assert.equal(saved.controllerUrl, ENVIRONMENT.url);
+        const restored = await restoreComparison(ENVIRONMENT, saved, undefined, () => true);
+        assert.equal(restored?.expectedRuns?.get(BASELINE_URL)?.queueId, queue ? 101 : undefined);
+        assert.equal(restored?.expectedRuns?.get(TARGET_URL)?.queueId, queue ? 102 : undefined);
+        assert.equal(saved.baselineResult, "SUCCESS");
+        assert.equal(saved.targetResult, "SUCCESS");
+        assert.equal(restored?.expectedRuns?.get(TARGET_URL)?.completion, undefined);
+        await assert.rejects(
+          controller.load(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+            expectedRuns: restored?.expectedRuns,
+            panelState: saved
+          }),
+          /different/
+        );
+      }
+      controller.dispose();
+    }
+  );
+
   it("offers a nonce-gated Retry that posts a refresh message and escapes the error", () => {
     const html = renderBuildCompareLoadErrorHtml({
       cspSource: "vscode-resource:",
@@ -377,5 +445,596 @@ describe("renderBuildCompareLoadErrorHtml", () => {
     assert.match(html, /"type":"refreshBuildCompare"/);
     assert.match(html, /Failed &lt;script&gt;/);
     assert.match(html, /setState\?\.\(\{"environmentId":"env-1"/);
+  });
+});
+
+describe("editing the committed comparison", () => {
+  const job = new URL("../", TARGET_URL).href;
+  const branchUrl = "https://jenkins.example/job/web-app/job/topic/7/";
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  async function open(
+    crossJob = false,
+    reciprocal = false,
+    branch = branchUrl,
+    ownerUrl = new URL("../", branch).href,
+    reportQueue = true
+  ) {
+    const messages = new vscode.EventEmitter<unknown>();
+    const disposal = new vscode.EventEmitter<void>();
+    const { panel, posted } = createPanel();
+    Object.assign(panel, {
+      onDidDispose: disposal.event,
+      reveal: vi.fn(),
+      dispose: vi.fn(() => disposal.fire())
+    });
+    Object.assign(panel.webview, { onDidReceiveMessage: messages.event });
+    const backend = createBackend(() => false);
+    const details = vi
+      .spyOn(backend.status, "getBuildDetails")
+      .mockImplementation(async (_, url) => {
+        const number = Number(new URL(url).pathname.split("/").at(-2));
+        return {
+          number,
+          url,
+          queueId: reportQueue ? 100 + number : undefined,
+          building: false,
+          result: "SUCCESS",
+          timestamp: number * 1000,
+          duration: 5
+        };
+      });
+    vi.spyOn(BuildComparePanelView.prototype, "resolveAssetsAndRenderLoading").mockReturnValue({
+      scriptUri: "",
+      styleUris: []
+    });
+    const rendered = vi
+      .spyOn(BuildComparePanelView.prototype, "renderModel")
+      .mockImplementation(() => {});
+    const change = vi.fn<BuildComparePanelLauncherOptions["workflow"]["change"]>();
+    const copy = vi.fn<BuildComparePanelLauncherOptions["workflow"]["copy"]>();
+    const show = vi.fn();
+    const openHistory = vi.fn();
+    const current = vi.fn(() => true);
+    const beginSelection = vi.fn(() => new AbortController());
+    const deps = {
+      beginSelection,
+      backend,
+      extensionUri: vscode.Uri.file("/extension"),
+      buildDetailsPanelLauncher: { show },
+      environmentStore: {
+        getEnvironments: async () => [{ id: ENVIRONMENT.environmentId, url: ENVIRONMENT.url }],
+        isCurrentController: current
+      },
+      workflow: { change, copy },
+      resolveHistoryJob: async (_env: JenkinsEnvironmentRef, url: string) =>
+        url === new URL("../", branch).href
+          ? { ownerUrl, baselineUrl: job }
+          : reciprocal
+            ? { ownerUrl: url, baselineUrl: new URL("../", branch).href }
+            : undefined,
+      openHistory,
+      getCompareOptions: () => OPTIONS
+    } as unknown as BuildComparePanelLauncherOptions;
+    const state = crossJob ? { ...panelState, targetBuildUrl: branch } : { ...panelState };
+    if (reciprocal)
+      [state.baselineBuildUrl, state.targetBuildUrl] = [
+        state.targetBuildUrl,
+        state.baselineBuildUrl
+      ];
+    await BuildComparePanel.revive(panel, state, deps);
+    await tick();
+    assert.equal(
+      beginSelection.mock.calls.length,
+      0,
+      "Restoration is independent of pending selection intents"
+    );
+    const initial = rendered.mock.calls[0][0];
+    const revision = initial.revision;
+    assert.equal(initial.access, crossJob ? "history" : "sameJob");
+    const send = (action: string, rev = revision) =>
+      messages.fire({ type: "comparisonAction", action, revision: rev });
+    return {
+      messages,
+      send,
+      posted: posted as BuildCompareOutgoingMessage[],
+      revision,
+      deps,
+      panel,
+      dispose: () => disposal.fire(),
+      change,
+      copy,
+      show,
+      details,
+      current,
+      openHistory
+    };
+  }
+
+  function selection(baseline: number, target: number): BuildComparePanelLaunchRequest {
+    const baselineBuildUrl = `${job}${baseline}/`;
+    const targetBuildUrl = `${job}${target}/`;
+    return {
+      baselineBuildUrl,
+      targetBuildUrl,
+      environment: ENVIRONMENT,
+      expectedRuns: new Map([
+        [baselineBuildUrl, { buildNumber: baseline, completion: {} }],
+        [targetBuildUrl, { buildNumber: target, completion: {} }]
+      ])
+    };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("commits an already-delivered model before reporting a newer launch failure", async () => {
+    const p = await open();
+    try {
+      const delivered = createDeferred<boolean>();
+      const post = p.panel.webview.postMessage;
+      vi.spyOn(p.panel.webview, "postMessage").mockImplementation(async (message) => {
+        await post(message);
+        if (message.type === "updateBuildCompare") return delivered.promise;
+        return true;
+      });
+      const first = BuildComparePanel.show({ ...p.deps, ...selection(1, 3) });
+      await tick();
+      const update = p.posted.find((m) => m.type === "updateBuildCompare");
+      assert.ok(update?.external);
+      p.send("copy");
+      assert.equal(p.copy.mock.calls.length, 0);
+      p.details.mockRejectedValueOnce(new Error("deleted"));
+      const second = BuildComparePanel.show({ ...p.deps, ...selection(1, 4) });
+      delivered.resolve(true);
+      await Promise.all([first, second]);
+      const fail = p.posted.at(-1);
+      assert.ok(fail?.type === "buildCompareRefreshFailed" && fail.external);
+      assert.equal(fail.revision, update.model.revision);
+      const starts = p.posted.filter((m) => m.type === "replacementStarted");
+      assert.deepEqual(
+        starts.map((m) => m.revision),
+        [p.revision, update.model.revision]
+      );
+      p.send("copy", update.model.revision);
+      await tick();
+      assert.equal(p.copy.mock.calls[0][0].targetBuildUrl, `${job}3/`);
+    } finally {
+      p.dispose();
+    }
+  });
+  it("replays the latest committed comparison after webview reload", async () => {
+    const p = await open();
+    try {
+      p.messages.fire({ type: "buildCompareReady" });
+      await tick();
+      await BuildComparePanel.show({ ...p.deps, ...selection(1, 3) });
+      await tick();
+      p.messages.fire({ type: "buildCompareReady" });
+      await tick();
+      const updates = p.posted.filter((m) => m.type === "updateBuildCompare");
+      assert.equal(updates.length, 2);
+      assert.deepEqual(updates[1], updates[0]);
+    } finally {
+      p.dispose();
+    }
+  });
+  it("replays the replacement if ready arrives during delivery", async () => {
+    const p = await open();
+    try {
+      const held = createDeferred<boolean>();
+      const post = p.panel.webview.postMessage;
+      let count = 0;
+      vi.spyOn(p.panel.webview, "postMessage").mockImplementation(async (message) => {
+        if (message.type === "updateBuildCompare" && ++count === 1) return held.promise;
+        return post(message);
+      });
+      const showing = BuildComparePanel.show({ ...p.deps, ...selection(1, 3) });
+      await tick();
+      p.messages.fire({ type: "buildCompareReady" });
+      held.resolve(true);
+      await showing;
+      await tick();
+      assert.equal(count, 2);
+      assert.ok(
+        p.posted.some(
+          (m) => m.type === "updateBuildCompare" && m.model.target.buildNumberLabel === "#3"
+        )
+      );
+    } finally {
+      p.dispose();
+    }
+  });
+  it.each(["rejected", "false"])(
+    "reports %s delivery without committing or leaving busy controls",
+    async (kind) => {
+      const p = await open();
+      try {
+        const post = p.panel.webview.postMessage;
+        vi.spyOn(p.panel.webview, "postMessage").mockImplementation(async (message) => {
+          if (message.type !== "updateBuildCompare") return post(message);
+          if (kind === "rejected") throw new Error("Not available");
+          return false;
+        });
+        await BuildComparePanel.show({ ...p.deps, ...selection(1, 3) });
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        p.send("copy");
+        await tick();
+        assert.equal(p.copy.mock.calls[0][0].targetBuildUrl, TARGET_URL);
+      } finally {
+        p.dispose();
+      }
+    }
+  );
+  it("invalidates an incoming environment removed while VS Code accepts the model", async () => {
+    const p = await open();
+    try {
+      const held = createDeferred<boolean>();
+      const post = p.panel.webview.postMessage;
+      vi.spyOn(p.panel.webview, "postMessage").mockImplementation(async (message) => {
+        if (message.type === "updateBuildCompare") return held.promise;
+        return post(message);
+      });
+      const environment = { ...ENVIRONMENT, environmentId: "second" };
+      const showing = BuildComparePanel.show({ ...p.deps, ...selection(1, 3), environment });
+      await tick();
+      BuildComparePanel.closeForEnvironment(environment.scope, environment.environmentId);
+      held.resolve(true);
+      await showing;
+      assert.equal(vi.mocked(p.panel.dispose).mock.calls.length, 1);
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("keeps the committed pair and title when an external launch fails", async () => {
+    const p = await open();
+    try {
+      const title = p.panel.title;
+      p.details.mockRejectedValueOnce(new Error("deleted"));
+      await BuildComparePanel.show({ ...p.deps, ...selection(1, 3) });
+      assert.equal(p.panel.title, title);
+      assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+      p.send("copy");
+      await tick();
+      assert.equal(p.copy.mock.calls[0][0].targetBuildUrl, TARGET_URL);
+      await BuildComparePanel.show({ ...p.deps, ...selection(1, 4) });
+      const update = p.posted.find((m) => m.type === "updateBuildCompare");
+      assert.equal(update?.model.target.buildNumberLabel, "#4");
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("restores the original Job History owner when both jobs authorize a swapped pair", async () => {
+    const p = await open(true, true);
+    try {
+      p.send("history");
+      await tick();
+      assert.equal(p.openHistory.mock.calls[0][1], new URL("../", branchUrl).href);
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("applies a staged replacement and opens only the committed, freshly verified build", async () => {
+    const p = await open();
+    try {
+      p.change.mockResolvedValueOnce(selection(1, 3));
+      p.send("target");
+      await tick();
+      const update = p.posted.find((m) => m.type === "updateBuildCompare");
+      assert.ok(update);
+      assert.equal(update.model.target.buildNumberLabel, "#3");
+      assert.equal(update.panelState.targetQueueId, 103);
+      assert.equal(update.model.console.status, "loading");
+      p.send("previous", p.revision);
+      assert.equal(p.change.mock.calls.length, 1);
+      p.messages.fire({
+        type: "openBuildDetails",
+        side: "target",
+        revision: update.model.revision
+      });
+      assert.equal(p.show.mock.calls[0][0].selectedRun.queueId, 103);
+      p.send("copy", update.model.revision);
+      await tick();
+      assert.equal(p.copy.mock.calls[0][0].targetBuildUrl, `${job}3/`);
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it.each(["refreshBuildCompare", "swapBuilds"])(
+    "preserves newly observed queues after a partial %s failure",
+    async (type) => {
+      const p = await open(false, false, undefined, undefined, false);
+      const run = (number: number, queueId: number) => ({
+        number,
+        url: `${job}${number}/`,
+        queueId,
+        building: false,
+        result: "SUCCESS"
+      });
+      const send = () => p.messages.fire({ type, revision: p.revision });
+      try {
+        const first = type === "swapBuilds" ? 2 : 1;
+        const second = 3 - first;
+        p.details
+          .mockRejectedValueOnce(new Error("temporary"))
+          .mockResolvedValueOnce(run(second, 103));
+        send();
+        await tick();
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        p.details.mockResolvedValueOnce(run(first, 101)).mockResolvedValueOnce(run(second, 999));
+        send();
+        await tick();
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        assert.ok(!p.posted.some((m) => m.type === "updateBuildCompare"));
+        p.details.mockResolvedValueOnce(run(first, 101)).mockResolvedValueOnce(run(second, 103));
+        send();
+        await tick();
+        const update = p.posted.find((m) => m.type === "updateBuildCompare");
+        assert.equal(update?.panelState.targetQueueId, 103);
+        assert.equal(update?.panelState.targetBuildUrl, `${job}${second}/`);
+      } finally {
+        p.dispose();
+      }
+    }
+  );
+
+  it.each(["previous", "target"])(
+    "retries the pinned %s pair without rerunning selection",
+    async (action) => {
+      const p = await open();
+      try {
+        const candidate = selection(1, 3);
+        candidate.expectedRuns?.set(`${job}3/`, {
+          buildNumber: 3,
+          queueId: action === "target" ? undefined : 103,
+          completion: { result: "SUCCESS" }
+        });
+        p.change.mockResolvedValueOnce(candidate).mockResolvedValueOnce(selection(1, 4));
+        p.details.mockRejectedValueOnce(new Error("temporary"));
+        p.send(action);
+        await tick();
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        const retry = () =>
+          p.messages.fire({ type: "comparisonAction", action, revision: p.revision, retry: true });
+        p.details
+          .mockResolvedValueOnce({
+            number: 1,
+            url: `${job}1/`,
+            queueId: 101,
+            result: "SUCCESS",
+            building: false
+          })
+          .mockResolvedValueOnce({
+            number: 3,
+            url: `${job}3/`,
+            queueId: 999,
+            result: "SUCCESS",
+            building: false
+          });
+        retry();
+        await tick();
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        assert.ok(!p.posted.some((m) => m.type === "updateBuildCompare"));
+        // A missing queue ID cannot clear the contradiction from the last attempt.
+        p.details
+          .mockResolvedValueOnce({
+            number: 1,
+            url: `${job}1/`,
+            queueId: 101,
+            result: "SUCCESS",
+            building: false
+          })
+          .mockResolvedValueOnce({
+            number: 3,
+            url: `${job}3/`,
+            result: "SUCCESS",
+            building: false
+          });
+        retry();
+        await tick();
+        assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+        assert.ok(!p.posted.some((m) => m.type === "updateBuildCompare"));
+        retry();
+        await tick();
+        const update = p.posted.find((m) => m.type === "updateBuildCompare");
+        assert.equal(update?.panelState.targetQueueId, 103);
+        assert.equal(update?.panelState.targetBuildUrl, `${job}3/`);
+        assert.equal(p.change.mock.calls.length, 1);
+        retry();
+        await tick();
+        assert.equal(p.change.mock.calls.length, 1);
+      } finally {
+        p.dispose();
+      }
+    }
+  );
+
+  it("prevents duplicate operations and preserves both sides on cancellation or load failure", async () => {
+    const p = await open();
+    try {
+      const pending = createDeferred<BuildComparePanelLaunchRequest | undefined>();
+      p.change.mockReturnValueOnce(pending.promise);
+      p.send("baseline");
+      p.send("target");
+      p.messages.fire({ type: "swapBuilds", revision: p.revision });
+      assert.equal(p.change.mock.calls.length, 1);
+      pending.resolve(undefined);
+      await tick();
+      assert.equal(p.posted.at(-1)?.type, "comparisonActionEnded");
+      p.change.mockResolvedValueOnce(selection(1, 3));
+      p.details.mockRejectedValueOnce(new Error("deleted"));
+      p.send("successful");
+      await tick();
+      assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+      assert.ok(!p.posted.some((m) => m.type === "updateBuildCompare"));
+      p.send("copy");
+      await tick();
+      assert.equal(p.copy.mock.calls[0][0].targetBuildUrl, TARGET_URL);
+      assert.equal(p.copy.mock.calls[0][0].expectedRuns?.get(TARGET_URL)?.queueId, 102);
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("rejects changes when the controller changes while the picker is open", async () => {
+    const p = await open();
+    try {
+      const pending = createDeferred<BuildComparePanelLaunchRequest | undefined>();
+      p.change.mockReturnValueOnce(pending.promise);
+      p.send("target");
+      p.current.mockReturnValue(false);
+      pending.resolve(selection(1, 3));
+      await tick();
+      assert.equal(p.details.mock.calls.length, 2);
+      assert.equal(p.posted.at(-1)?.type, "buildCompareRefreshFailed");
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it("aborts in-progress selection on disposal and ignores a late result", async () => {
+    const p = await open();
+    const pending = createDeferred<BuildComparePanelLaunchRequest | undefined>();
+    p.change.mockReturnValueOnce(pending.promise);
+    p.send("target");
+    p.dispose();
+    assert.equal(p.change.mock.calls[0][2].aborted, true);
+    pending.resolve(selection(1, 4));
+    await tick();
+    assert.equal(p.details.mock.calls.length, 2);
+    assert.ok(!p.posted.some((m) => m.type === "updateBuildCompare"));
+  });
+
+  it("allows Job History navigation and swap while rejecting forged cross-job edits and sharing", async () => {
+    const p = await open(true);
+    try {
+      for (const action of ["target", "copy", "previous", "history"]) {
+        p.send(action);
+        await tick();
+      }
+      assert.equal(p.change.mock.calls.length, 0);
+      assert.equal(p.copy.mock.calls.length, 0);
+      assert.equal(p.openHistory.mock.calls[0][1], new URL("../", branchUrl).href);
+      p.messages.fire({ type: "swapBuilds", revision: p.revision });
+      await tick();
+      const update = p.posted.find((m) => m.type === "updateBuildCompare");
+      assert.equal(update?.panelState.baselineBuildUrl, branchUrl);
+      assert.equal(update?.model.access, "history");
+    } finally {
+      p.dispose();
+    }
+  });
+
+  it.each([
+    "https://jenkins.example/view/team/custom-runs/job/a/7/",
+    "https://jenkins.example/job/app/custom-runs/7/"
+  ])("restores the verified timing and navigation of an exact plugin owner %s", async (branch) => {
+    const p = await open(true, false, branch);
+    try {
+      p.send("history");
+      await tick();
+      assert.equal(p.openHistory.mock.calls[0][1], new URL("../", branch).href);
+    } finally {
+      p.dispose();
+    }
+  });
+  it.each(["view/team/custom-runs/job/a", "job/app/custom-runs"])(
+    "rejects ad hoc restoration of two literal plugin routes under %s",
+    async (path) => {
+      const parent = new URL(path, ENVIRONMENT.url).href;
+      const state = {
+        ...panelState,
+        baselineBuildUrl: `${parent}/7/`,
+        targetBuildUrl: `${parent}/8/`
+      };
+      assert.equal(await restoreComparison(ENVIRONMENT, state, undefined, () => true), undefined);
+    }
+  );
+
+  it("navigates restored canonical builds to the verified stored owner alias", async () => {
+    const owner = new URL("../", branchUrl.replace("job/web-app", "view/team/job/web-app")).href;
+    const p = await open(true, false, branchUrl, owner);
+    try {
+      p.send("history");
+      await tick();
+      assert.equal(p.openHistory.mock.calls[0][1], owner);
+    } finally {
+      p.dispose();
+    }
+  });
+  it("reauthorizes a view-scoped custom baseline without trusting arbitrary owner routes", async () => {
+    const view = branchUrl.replace("job/web-app", "view/team/job/web-app");
+    const historyJobUrl = new URL("../", view).href;
+    const resolve = vi.fn(async (_: JenkinsEnvironmentRef, url: string) =>
+      url === historyJobUrl ? { ownerUrl: url, baselineUrl: job } : undefined
+    );
+    const state = { ...panelState, targetBuildUrl: branchUrl, historyJobUrl };
+    const result = await restoreComparison(ENVIRONMENT, state, resolve, () => true);
+    assert.equal(result?.historyJobUrl, historyJobUrl);
+    for (const hint of [
+      "https://other.example/job/web-app/job/topic/",
+      "https://jenkins.example/job/wrong/"
+    ]) {
+      resolve.mockClear();
+      assert.equal(
+        await restoreComparison(
+          ENVIRONMENT,
+          { ...state, historyJobUrl: hint },
+          resolve,
+          () => true
+        ),
+        undefined
+      );
+      assert.ok(!resolve.mock.calls.some(([, url]) => url === hint));
+    }
+  });
+  it("verifies both orientations of a saved cross-job relationship and rejects unrelated jobs", async () => {
+    const state = { ...panelState, baselineBuildUrl: branchUrl };
+    const result = await restoreComparison(
+      ENVIRONMENT,
+      state,
+      async (_, url) => (url === job ? undefined : { ownerUrl: url, baselineUrl: job }),
+      () => true
+    );
+    assert.equal(result?.historyJobUrl, new URL("../", branchUrl).href);
+    assert.equal(result?.baselineBuildUrl, branchUrl);
+    assert.equal(
+      await restoreComparison(
+        ENVIRONMENT,
+        state,
+        async () => undefined,
+        () => true
+      ),
+      undefined
+    );
+    assert.equal(
+      await restoreComparison(
+        ENVIRONMENT,
+        { ...panelState, controllerUrl: "https://other.example/" },
+        undefined,
+        () => true
+      ),
+      undefined
+    );
+    for (const baselineBuildUrl of [
+      TARGET_URL,
+      "http://[",
+      "javascript:bad",
+      "https://untrusted@jenkins.example/job/app/3/",
+      `${TARGET_URL}console`
+    ]) {
+      assert.equal(
+        await restoreComparison(
+          ENVIRONMENT,
+          { ...panelState, baselineBuildUrl },
+          undefined,
+          () => true
+        ),
+        undefined
+      );
+    }
   });
 });

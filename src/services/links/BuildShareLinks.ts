@@ -124,7 +124,7 @@ function describeNode(node: PipelineNodeSelection): string {
   return name ? `Opens ${node.kind} "${name}"` : `Opens the selected ${node.kind}`;
 }
 
-function escapeMarkdownLabel(label: string): string {
+export function escapeMarkdownLabel(label: string): string {
   return label.replace(/[\\[\]]/g, (match) => `\\${match}`);
 }
 

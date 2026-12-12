@@ -129,7 +129,12 @@ export interface BuildCompareConsoleSectionViewModel extends CompareSectionBaseV
   targetLines: BuildCompareConsoleSnippetLine[];
 }
 
+export type ComparisonAccess = "sameJob" | "history" | "readOnly";
+
 export interface BuildCompareViewModel {
+  /** Host-issued, per rendered model. Neither field grants the webview authority. */
+  revision?: number;
+  access?: ComparisonAccess;
   title: string;
   baseline: BuildCompareBuildViewModel;
   target: BuildCompareBuildViewModel;

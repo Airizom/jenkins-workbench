@@ -1,4 +1,5 @@
 import type * as vscode from "vscode";
+import type { BuildComparisonSelection } from "../commands/build/BuildComparisonWorkflow";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { BuildComparePanel } from "./BuildComparePanel";
@@ -15,6 +16,8 @@ export interface BuildComparePanelLaunchRequest {
   baselineBuildUrl: string;
   targetBuildUrl: string;
   label?: string;
+  /** Set only for the verified cross-job baseline selected by Job History. */
+  historyJobUrl?: string;
 }
 
 export interface BuildComparePanelLauncherOptions {
@@ -23,36 +26,41 @@ export interface BuildComparePanelLauncherOptions {
   getCompareOptions: () => BuildCompareOptions;
   environmentStore: JenkinsEnvironmentStore;
   extensionUri: vscode.Uri;
+  beginSelection?: () => AbortController;
+  workflow: Pick<BuildComparisonSelection, "change" | "copy">;
+  openHistory?: (environment: JenkinsEnvironmentRef, jobUrl: string) => Promise<void>;
+  verifyHistoryOwner?: (
+    environment: JenkinsEnvironmentRef,
+    owner: string,
+    active: () => boolean
+  ) => Promise<boolean>;
+  resolveHistoryJob?: (
+    environment: JenkinsEnvironmentRef,
+    jobUrl: string,
+    expectedBaseline: string
+  ) => Promise<{ ownerUrl: string; baselineUrl: string } | undefined>;
 }
 
 export class BuildComparePanelLauncher {
-  constructor(private readonly options: BuildComparePanelLauncherOptions) {}
+  private pending?: AbortController;
+  private readonly options: BuildComparePanelLauncherOptions;
+
+  constructor(options: BuildComparePanelLauncherOptions) {
+    this.options = { ...options, beginSelection: () => this.beginSelection() };
+  }
+
+  /** One owner across links, commands, Job History and in-panel actions. */
+  beginSelection(): AbortController {
+    this.pending?.abort();
+    this.pending = new AbortController();
+    return this.pending;
+  }
 
   async show(request: BuildComparePanelLaunchRequest): Promise<void> {
-    await BuildComparePanel.show({
-      ...this.getSharedPanelOptions(),
-      environment: request.environment,
-      expectedRuns: request.expectedRuns,
-      baselineBuildUrl: request.baselineBuildUrl,
-      targetBuildUrl: request.targetBuildUrl,
-      extensionUri: this.options.extensionUri,
-      label: request.label
-    });
+    await BuildComparePanel.show({ ...this.options, ...request });
   }
 
   async revive(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
-    await BuildComparePanel.revive(panel, state, {
-      ...this.getSharedPanelOptions(),
-      environmentStore: this.options.environmentStore,
-      extensionUri: this.options.extensionUri
-    });
-  }
-
-  private getSharedPanelOptions() {
-    return {
-      backend: this.options.backend,
-      buildDetailsPanelLauncher: this.options.buildDetailsPanelLauncher,
-      getCompareOptions: this.options.getCompareOptions
-    };
+    await BuildComparePanel.revive(panel, state, this.options);
   }
 }

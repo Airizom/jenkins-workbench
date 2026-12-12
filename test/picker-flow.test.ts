@@ -1,6 +1,10 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { Choice } from "../src/ui/PickerFlow";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
+import type { JenkinsBuild } from "../src/jenkins/types";
+import type { JenkinsDataService } from "../src/jenkins/JenkinsDataService";
+import { HistoryService } from "../src/history/HistoryService";
+import { formatWorkbenchDeepLink } from "../src/extension/WorkbenchDeepLinks";
 import * as stub from "./helpers/vscodeStub";
 
 const back = {};
@@ -38,6 +42,7 @@ const info = vi.fn(async (_message: string, ..._actions: string[]) => undefined)
 const error = vi.fn();
 vi.doMock("vscode", () => ({
   ...stub,
+  env: { uriScheme: "vscode" },
   CancellationError: class extends Error {},
   CancellationTokenSource: class {
     readonly token = { isCancellationRequested: false };
@@ -66,6 +71,8 @@ vi.doMock("vscode", () => ({
 const { PickerFlow } = await import("../src/ui/PickerFlow");
 const { JenkinsRequestError } = await import("../src/jenkins/errors");
 const { PaletteTargets } = await import("../src/commands/palette/PaletteTargets");
+const { pickBuild } = await import("../src/commands/palette/BuildPicker");
+const { buildTarget } = await import("../src/commands/palette/BuildReferences");
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 beforeEach(() => {
   inputs.length = 0;
@@ -319,5 +326,340 @@ describe("palette job resolution", () => {
       "Add Environment"
     );
     expect(iterate).not.toHaveBeenCalled();
+  });
+});
+
+describe("interactive comparison selection", () => {
+  const environment: JenkinsEnvironmentRef = {
+    environmentId: "ci",
+    url: "https://ci.test/jenkins/",
+    scope: "workspace"
+  };
+  const jobUrl = `${environment.url}job/team/job/payments/job/topic%252Fone/`;
+  const job = { environment, jobUrl, label: "payments / topic/one" };
+  const run = (number: number, extra?: Partial<JenkinsBuild>): JenkinsBuild => ({
+    number,
+    url: `${jobUrl}${number}/`,
+    result: "SUCCESS",
+    building: false,
+    queueId: number + 42,
+    ...extra
+  });
+  const baseline = { comparison: true, running: false, baselineFor: buildTarget(job, run(125)) };
+  function fixture() {
+    const getBuildsForJob = vi.fn<JenkinsDataService["getBuildsForJob"]>(async () => []);
+    const getBuildDetails = vi.fn(async (_env: JenkinsEnvironmentRef, url: string) =>
+      run(Number(url.split("/").at(-2)))
+    );
+    const getBuildPermalink = vi.fn(async () => run(120));
+    const data = {
+      getBuildsForJob,
+      getBuildDetails,
+      getBuildPermalink
+    } as unknown as JenkinsDataService;
+    const history = new HistoryService(data);
+    const resolveComparison = vi.fn(async (url: URL) => {
+      if (!url.href.startsWith(environment.url)) throw new Error("Another environment.");
+      return { environmentUrl: environment.url, environment };
+    });
+    const palette = new PaletteTargets({
+      history,
+      data,
+      urls: { resolveComparison },
+      store: { isCurrentController: () => true },
+      tree: { visible: false }
+    } as unknown as ConstructorParameters<typeof PaletteTargets>[0]);
+    const start = (signal?: AbortSignal) =>
+      palette.run("Compare", (flow) => pickBuild(palette, flow, baseline, job), signal);
+    return {
+      palette,
+      start,
+      getBuildsForJob,
+      getBuildDetails,
+      getBuildPermalink,
+      resolveComparison
+    };
+  }
+  function choose(index: number, label: RegExp) {
+    const row = inputs[index].items.findIndex((item) => label.test(item.label));
+    expect(row).toBeGreaterThanOrEqual(0);
+    inputs[index].choose(row);
+  }
+  async function enter(index: number, value: string) {
+    inputs[index].value = value;
+    inputs[index].accept.fire();
+    await tick();
+  }
+
+  it.each([false, true])(
+    "focuses the first suggestion unless the user moved to a manual option (%s)",
+    async (moved) => {
+      const { start, getBuildsForJob } = fixture();
+      let finish!: (builds: JenkinsBuild[]) => void;
+      getBuildsForJob.mockImplementationOnce(
+        async () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const result = start();
+      await tick();
+      const picker = inputs[0];
+      expect(picker.activeItems[0].label).toMatch(/Enter Build Number/);
+      if (moved) {
+        picker.value = "12";
+        picker.activeItems = [picker.items[1]];
+      }
+      finish(Array.from({ length: 100 }, (_, i) => run(124 - i)));
+      await tick();
+      expect(picker.activeItems[0].label).toMatch(moved ? /Paste Build URL/ : /#124$/);
+      expect(picker.value).toBe(moved ? "12" : "");
+      picker.hidden.fire();
+      expect(await result).toBeUndefined();
+    }
+  );
+
+  it("returns to a deliberately selected number option on Back", async () => {
+    const { start, getBuildsForJob } = fixture();
+    getBuildsForJob.mockResolvedValue([run(124)]);
+    const result = start();
+    await tick();
+    choose(0, /Enter Build Number/);
+    await tick();
+    inputs[1].button.fire(back);
+    await tick();
+    expect(inputs[2].activeItems[0].label).toContain("Enter Build Number");
+    expect(getBuildsForJob).toHaveBeenCalledOnce();
+    inputs[2].hidden.fire();
+    expect(await result).toBeUndefined();
+  });
+
+  it("merges suggested reasons and keeps search and cached summaries on pagination and Back", async () => {
+    const { start, getBuildsForJob, getBuildDetails } = fixture();
+    getBuildsForJob
+      .mockResolvedValueOnce(
+        Array.from({ length: 100 }, (_, i) =>
+          run(125 - i, {
+            result: i === 0 ? "SUCCESS" : i === 1 ? "FAILURE" : "UNSTABLE",
+            displayName: "Release A"
+          })
+        )
+      )
+      .mockResolvedValueOnce([run(26, { result: "UNSTABLE" }), run(18)]);
+    const result = start();
+    await tick();
+    expect(inputs[0].items[0].label).toBe("Suggested Baselines");
+    expect(inputs[0].items[1].detail).toContain("Previous completed · Last failed");
+    expect(inputs[0].items[1].description).toContain("Release A");
+    expect(inputs[0].items.filter((row) => row.id === "124")).toHaveLength(1);
+    inputs[0].value = "Release";
+    choose(0, /Load More/);
+    await tick();
+    expect(inputs[1].value).toBe("Release");
+    expect(inputs[1].items.filter((row) => row.id === "26")).toHaveLength(1);
+    expect(inputs[1].items.find((row) => row.id === "18")?.detail).toContain(
+      "Last successful (stable)"
+    );
+    choose(1, /Paste Build/);
+    await tick();
+    inputs[2].button.fire(back);
+    await tick();
+    expect(inputs[3].value).toBe("Release");
+    expect(inputs[3].activeItems[0].label).toContain("Paste Build");
+    choose(3, /#18$/);
+    expect(await result).toMatchObject({ buildNumber: 18 });
+    expect(getBuildsForJob.mock.calls.map((args) => args[3]?.offset)).toEqual([0, 100]);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed lookup be corrected without leaving the baseline input", async () => {
+    const { start, getBuildsForJob, getBuildDetails } = fixture();
+    getBuildsForJob.mockRejectedValue(new Error("Missing allBuilds"));
+    getBuildDetails
+      .mockRejectedValueOnce(new JenkinsRequestError("deleted", 404))
+      .mockResolvedValueOnce(run(118, { building: true }))
+      .mockResolvedValueOnce(run(117, { url: run(116).url }));
+    const result = start();
+    await tick();
+    expect(inputs[0].items.at(-1)?.detail).toContain("Missing allBuilds");
+    choose(0, /Enter Build Number/);
+    await tick();
+    for (const [value, reason] of [
+      ["0", /positive/],
+      ["#bad", /positive/],
+      ["#125", /same build/],
+      ["126", /earlier/],
+      ["121", /missing/],
+      ["118", /running/],
+      ["117", /identity/]
+    ] as const) {
+      await enter(1, value);
+      expect(inputs[1].validationMessage).toMatch(reason);
+      expect(inputs[1].busy).toBe(false);
+    }
+    await enter(1, "#120");
+    expect(await result).toMatchObject({ buildNumber: 120, queueId: 162 });
+    expect(getBuildsForJob).toHaveBeenCalledOnce();
+    expect(getBuildDetails.mock.calls.map((args) => args[1])).toEqual(
+      [121, 118, 117, 120].map((n) => run(n).url)
+    );
+  });
+
+  it("drops contradicted summaries when a repeated number was restarted on a later page", async () => {
+    const { start, getBuildsForJob } = fixture();
+    getBuildsForJob
+      .mockResolvedValueOnce(Array.from({ length: 100 }, (_, index) => run(124 - index)))
+      .mockResolvedValueOnce([run(25, { building: true, result: undefined })])
+      .mockResolvedValueOnce([run(24)]);
+    const result = start();
+    await tick();
+    choose(0, /Load More/);
+    await tick();
+    expect(inputs[1].items.some((row) => row.id === "25")).toBe(false);
+    expect(inputs[1].items.some((row) => row.label.includes("Enter Build Number"))).toBe(true);
+    expect(inputs[1].items.at(-1)?.detail).toContain("changed");
+    inputs[1].button.fire(back);
+    await tick();
+    expect(inputs[2].items.some((row) => row.id === "25")).toBe(false);
+    choose(2, /#24$/);
+    expect(await result).toMatchObject({ buildNumber: 24 });
+    expect(getBuildsForJob).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    run(120).url,
+    `${run(120).url}console?tab=1#section`,
+    `${environment.url}view/all/job/team/job/payments/job/topic%252Fone/120/`,
+    `${environment.url}blue/organizations/jenkins/team%2Fpayments/detail/topic%252Fone/120/pipeline`,
+    formatWorkbenchDeepLink("cursor", "build", run(120).url) as string
+  ])("pins a recognized URL to the selected controller and job (%s)", async (url) => {
+    const { start, getBuildDetails } = fixture();
+    const result = start();
+    await tick();
+    choose(0, /Paste Build URL/);
+    await tick();
+    await enter(1, url);
+    expect(inputs[1].validationMessage).toBeUndefined();
+    expect(await result).toMatchObject({ buildNumber: 120, buildUrl: run(120).url });
+    expect(getBuildDetails).toHaveBeenCalledExactlyOnceWith(environment, run(120).url, {
+      statusOnly: true,
+      bypassCache: true
+    });
+  });
+
+  it("rejects incompatible references before touching Jenkins and catches changed permalinks", async () => {
+    const { start, getBuildDetails, getBuildPermalink } = fixture();
+    const result = start();
+    await tick();
+    choose(0, /Paste Build URL/);
+    await tick();
+    for (const input of [
+      "file:///tmp/demo",
+      formatWorkbenchDeepLink("javascript", "build", run(120).url) as string,
+      "https://other.test/job/wrong/120/",
+      `${environment.url}job/wrong/120/`,
+      jobUrl,
+      run(125).url,
+      run(128).url
+    ]) {
+      await enter(1, input);
+      expect(inputs[1].validationMessage).toBeTruthy();
+    }
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    expect(getBuildPermalink).not.toHaveBeenCalled();
+    getBuildDetails.mockResolvedValueOnce(run(120, { queueId: 999 }));
+    await enter(1, `${jobUrl}lastSuccessfulBuild/`);
+    expect(inputs[1].validationMessage).toMatch(/changed/);
+    inputs[1].hidden.fire();
+    expect(await result).toBeUndefined();
+  });
+
+  it("ends the selection when history contradicts the accepted target", async () => {
+    const { start, getBuildsForJob } = fixture();
+    getBuildsForJob.mockResolvedValue([run(125, { queueId: 999 }), run(118)]);
+    expect(await start()).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/Reopen the build/));
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0].items.some((item) => item.label.includes("Refresh"))).toBe(false);
+  });
+
+  it("does not return a contradicted target after correcting a pasted permalink", async () => {
+    const { BuildComparisonSelection } = await import(
+      "../src/commands/build/BuildComparisonWorkflow"
+    );
+    const { comparisonPair } = await import("../src/commands/build/BuildComparisonPair");
+    const { palette, getBuildPermalink } = fixture();
+    const pair = comparisonPair(buildTarget(job, run(120)), buildTarget(job, run(125)));
+    const selection = new BuildComparisonSelection(palette);
+    getBuildPermalink.mockResolvedValue(run(125, { queueId: 999 }));
+    const result = selection.change(pair, "baseline", new AbortController().signal);
+    await tick();
+    choose(0, /Paste Build URL/);
+    await tick();
+    await enter(1, `${jobUrl}lastBuild/`);
+    expect(inputs[1].validationMessage).toMatch(/changed/);
+    await enter(1, run(118).url);
+    expect(await result).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/changed/));
+  });
+
+  it("reuses the concrete numbered target when Back revisits a moving permalink", async () => {
+    const { palette, getBuildPermalink, getBuildDetails } = fixture();
+    getBuildPermalink.mockResolvedValueOnce(run(120)).mockResolvedValue(run(111));
+    const result = palette.run("Compare", async (flow) => {
+      const target = await pickBuild(palette, flow, { comparison: true, running: false }, job);
+      const earlier = await pickBuild(palette, flow, { ...baseline, baselineFor: target }, job);
+      return { target, earlier };
+    });
+    await tick();
+    choose(0, /Paste Build URL/);
+    await tick();
+    await enter(1, `${jobUrl}lastStableBuild/`);
+    inputs[2].button.fire(back);
+    await tick();
+    expect(inputs[3].value).toBe(`${jobUrl}lastStableBuild/`);
+    inputs[3].accept.fire();
+    await tick();
+    choose(4, /Enter Build Number/);
+    await tick();
+    await enter(5, "15");
+    expect(await result).toMatchObject({
+      target: { buildNumber: 120 },
+      earlier: { buildNumber: 15 }
+    });
+    expect(getBuildPermalink).toHaveBeenCalledOnce();
+    expect(getBuildDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps manual entry usable during discovery and cancels stale reads", async () => {
+    const { start, getBuildsForJob, getBuildDetails } = fixture();
+    const abort = new AbortController();
+    let signal: AbortSignal | undefined;
+    getBuildsForJob.mockImplementation(async (_env, _job, _limit, options) => {
+      signal = options?.signal;
+      return new Promise((resolve) => signal?.addEventListener("abort", () => resolve([run(119)])));
+    });
+    let finish!: (build: JenkinsBuild) => void;
+    getBuildDetails.mockImplementation(
+      async () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const result = start(abort.signal);
+    await tick();
+    expect(inputs[0].busy).toBe(true);
+    choose(0, /Enter Build Number/);
+    await tick();
+    expect(signal?.aborted).toBe(true);
+    await enter(1, "120");
+    expect(inputs[1].busy).toBe(true);
+    inputs[1].accept.fire();
+    abort.abort();
+    expect(await result).toBeUndefined();
+    finish(run(120));
+    await tick();
+    expect(getBuildDetails).toHaveBeenCalledOnce();
+    expect(error).not.toHaveBeenCalled();
   });
 });

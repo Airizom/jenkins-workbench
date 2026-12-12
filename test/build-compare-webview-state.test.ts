@@ -54,6 +54,42 @@ function createModel(overrides: Partial<BuildCompareViewModel> = {}): BuildCompa
 }
 
 describe("buildCompareReducer", () => {
+  it("ignores overlapping actions and clears a cancelled operation without a toast or error", () => {
+    const state = createBuildCompareState(createModel());
+    const pending = buildCompareReducer(state, { type: "startAction", action: "target" });
+    assert.equal(
+      buildCompareReducer(pending, { type: "startAction", action: "baseline" }),
+      pending
+    );
+    const cancelled = buildCompareReducer(pending, { type: "actionEnded" });
+    assert.equal(cancelled.model, state.model);
+    assert.equal(cancelled.busyAction, undefined);
+    assert.equal(cancelled.actionError, undefined);
+    assert.equal(cancelled.completedAction, undefined);
+  });
+
+  it("blocks actions during external launches without attributing success to a local action", () => {
+    const current = createBuildCompareState(createModel());
+    const copying = buildCompareReducer(current, { type: "startAction", action: "copy" });
+    const loading = buildCompareReducer(copying, { type: "replacementStarted" });
+    assert.equal(loading.replacing, true);
+    assert.equal(buildCompareReducer(loading, { type: "startAction", action: "swap" }), loading);
+    const success = buildCompareReducer(loading, {
+      type: "replaceComparison",
+      external: true,
+      model: createModel()
+    });
+    assert.equal(success.completedAction, undefined);
+    const failed = buildCompareReducer(loading, {
+      type: "actionFailed",
+      external: true,
+      message: "missing"
+    });
+    assert.equal(failed.replacing, false);
+    assert.equal(failed.actionError?.external, true);
+    assert.equal(failed.model, current.model);
+  });
+
   it("keeps the previous comparison when a refresh fails and remembers the action", () => {
     const model = createModel();
     let state = createBuildCompareState(model);

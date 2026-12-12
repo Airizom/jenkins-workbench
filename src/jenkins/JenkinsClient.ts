@@ -187,6 +187,10 @@ export class JenkinsClient
     return this.buildsApi.getBuilds(jobUrl, limit, options);
   }
 
+  getComparisonPredecessor(buildUrl: string, signal?: AbortSignal) {
+    return this.buildsApi.getComparisonPredecessor(buildUrl, signal);
+  }
+
   async getBuildDetails(
     buildUrl: string,
     options?: {

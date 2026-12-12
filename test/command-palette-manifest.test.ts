@@ -49,6 +49,8 @@ const hidden = [
   "openBuildByNumber"
 ];
 const contextual = {
+  compareSelectedBuilds:
+    "jenkinsWorkbench.bulkSelection.compare && focusedView == jenkinsWorkbench.tree",
   runReplayDraft: "resourceScheme == jenkins-replay",
   submitBuildDescription: "resourceScheme == jenkins-build-description",
   submitJobConfig: "resourceScheme == jenkins-config",

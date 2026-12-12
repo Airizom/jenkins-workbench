@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { WorkbenchTreeElement } from "../../tree/TreeItems";
+import { BuildTreeItem, type WorkbenchTreeElement } from "../../tree/TreeItems";
 import { type BulkAction, isBulkActionEligible } from "./BulkActionTargets";
 
 const CONTEXT_PREFIX = "jenkinsWorkbench.bulkSelection";
@@ -59,6 +59,13 @@ export class TreeBulkSelection implements vscode.Disposable {
     const selection = this.disposed ? [] : this.treeView.selection;
     const values: readonly [string, boolean][] = [
       [`${CONTEXT_PREFIX}.multiple`, selection.length > 1],
+      [
+        `${CONTEXT_PREFIX}.compare`,
+        selection.length === 2 &&
+          selection.every(
+            (item) => item instanceof BuildTreeItem && item.observedBuilding === false
+          )
+      ],
       ...ACTIONS.map((action): [string, boolean] => [
         `${CONTEXT_PREFIX}.${action}`,
         selection.some((item) => isBulkActionEligible(action, item))

@@ -1,9 +1,19 @@
 import type * as vscode from "vscode";
+import { withoutBrowserSignIn } from "../jenkins/client/JenkinsAuthenticationScope";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import { decodeJenkinsJobName } from "../jenkins/JenkinsJobNames";
 import type { JenkinsBuild } from "../jenkins/types";
-import { ensureTrailingSlash, parseJobUrl, rebaseEnvironmentUrl } from "../jenkins/urls";
+import {
+  buildJobUrl,
+  comparisonJobIdentity,
+  ensureTrailingSlash,
+  normalizeJenkinsUrlForComparison,
+  parseJobUrl,
+  parseSavedComparisonUrl,
+  rebaseEnvironmentUrl,
+  resolveExactJobUrlForEnvironment
+} from "../jenkins/urls";
 import {
   type EnvironmentRecordsCopy,
   type EnvironmentRecordsRef,
@@ -49,6 +59,27 @@ export class HistoryBaselineStore implements EnvironmentRecordStore {
       this.key(environment, project)
     ];
     return typeof value === "string" ? value : undefined;
+  }
+  /** Old panel snapshots carry only numbered URLs. Resolve a unique stored
+   * alias of the verified project without relaxing ordinary store lookups. */
+  getAliasForRestore(environment: JenkinsEnvironmentRef, project: string) {
+    const owner = comparisonJobIdentity(environment.url, project, "configured");
+    if (!owner) return;
+    const records = this.state(environment).get<Record<string, string>>(KEY, {});
+    const matches = new Map<string, string>();
+    for (const [key, value] of Object.entries(records)) {
+      const route = parseBaselineKey(key, environment.environmentId);
+      if (!route || typeof value !== "string") continue;
+      const saved = parseSavedComparisonUrl(route);
+      // A stored advertised path may omit the proxy mount. Never obtain
+      // this exception from pasted links or a webview-supplied path.
+      if (!saved || saved.origin !== new URL(environment.url).origin) continue;
+      if (comparisonJobIdentity(environment.url, route, "reported") === owner)
+        matches.set(route, value);
+    }
+    if (matches.size !== 1) return;
+    const [[ownerUrl, baselineUrl]] = matches;
+    return { ownerUrl, baselineUrl };
   }
   async set(environment: JenkinsEnvironmentRef, project: string, url?: string): Promise<void> {
     await this.mutate(async () => {
@@ -221,6 +252,76 @@ export class HistoryBaselineResolver {
     }
   }
 
+  /** For same-job plugin runs, corroborate the literal owner against the
+   * tree's job collection. Never request a saved custom endpoint as a job. */
+  verifyHistoryOwner(environment: JenkinsEnvironmentRef, owner: string, active: () => boolean) {
+    const request = this.history.guard({ environment, active });
+    return withoutBrowserSignIn(async () => {
+      const parent = parseJobUrl(owner, environment.url)?.parentUrl;
+      const folderUrl =
+        parent &&
+        resolveExactJobUrlForEnvironment(environment.url, parent, "request", "configured");
+      const listed = async (viewUrl?: string) => {
+        const jobs = await this.history.run(request, () =>
+          this.data.getJobCollection(environment, {
+            scope: viewUrl ? { kind: "view", viewUrl } : { kind: "root" },
+            folderUrl
+          })
+        );
+        return jobs.some(
+          (job) =>
+            (job.kind === "job" || job.kind === "pipeline") &&
+            normalizeJenkinsUrlForComparison(job.url, environment.url) === owner
+        );
+      };
+      if (await listed()) return true;
+      if (!owner.includes("/view/")) return false;
+      const views = await this.history.run(request, () =>
+        this.data.getViewsForEnvironment(environment)
+      );
+      const view = views.find((item) =>
+        owner.startsWith(normalizeJenkinsUrlForComparison(item.url, environment.url))
+      );
+      return view ? listed(view.url) : false;
+    });
+  }
+
+  /** Re-authorize a restored comparison without loading history reports. */
+  resolveJob(environment: JenkinsEnvironmentRef, jobUrl: string, expectedBaseline?: string) {
+    const request = this.history.guard({
+      environment,
+      jobUrl,
+      count: 20 as const,
+      active: () => true
+    });
+    return withoutBrowserSignIn(async () => {
+      // Plugin routes lacking a classic identity require an exact stored
+      // owner. Do not probe arbitrary paths supplied in serialized state.
+      if (!comparisonJobIdentity(environment.url, jobUrl, "configured")) {
+        const baselineUrl = this.store.get(environment, jobUrl);
+        return baselineUrl ? { ownerUrl: jobUrl, baselineUrl } : undefined;
+      }
+      const project = await this.project(environment, jobUrl, request);
+      // Respect the literal project's settings before considering older
+      // snapshots that lost a view or advertised proxy route.
+      const direct = this.store.get(environment, project.url);
+      if (direct) return { ownerUrl: jobUrl, baselineUrl: direct };
+      const automatic = await this.automaticBaseline(request, project);
+      if (
+        automatic &&
+        (!expectedBaseline ||
+          comparisonJobIdentity(environment.url, automatic) === expectedBaseline)
+      )
+        return { ownerUrl: jobUrl, baselineUrl: automatic };
+      const custom = this.store.getAliasForRestore(environment, project.url);
+      if (!custom || !project.multibranch) return custom;
+      // Baselines are stored on the project, navigation goes to the branch.
+      const branch = parseJobUrl(jobUrl, environment.url);
+      if (!branch) return;
+      return { ...custom, ownerUrl: buildJobUrl(custom.ownerUrl, branch.jobName) };
+    });
+  }
+
   /** The user's chosen baseline job, else the multibranch `main`/`master` default. */
   private async baselineJobUrl(
     request: HistoryRequest,
@@ -232,13 +333,20 @@ export class HistoryBaselineResolver {
       origin.custom = true;
       return custom;
     }
+    const automatic = await this.automaticBaseline(request, project);
+    if (automatic) origin.automatic = true;
+    return automatic;
+  }
+
+  private async automaticBaseline(
+    request: HistoryRequest,
+    project: { url: string; multibranch: boolean }
+  ) {
     if (!project.multibranch || !request.active()) return undefined;
     const jobs = await this.history.run(request, () =>
       this.data.getJobsForFolder(request.environment, project.url)
     );
-    const automatic = defaultBranchJobUrl(jobs);
-    if (automatic) origin.automatic = true;
-    return automatic;
+    return defaultBranchJobUrl(jobs);
   }
 
   private async compare(

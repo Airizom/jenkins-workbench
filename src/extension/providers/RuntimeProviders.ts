@@ -1,5 +1,9 @@
 import type * as vscode from "vscode";
 import { BuildDiagnosticsCoordinator } from "../../buildDiagnostics/BuildDiagnosticsCoordinator";
+import {
+  BuildComparisonSelection,
+  BuildComparisonWorkflow
+} from "../../commands/build/BuildComparisonWorkflow";
 import { BuildDetailsActionService } from "../../commands/build/BuildDetailsActionService";
 import { BulkActionService } from "../../commands/bulk/BulkActionService";
 import { recoverEnvironmentConnection } from "../../commands/environment/EnvironmentConnectionRecovery";
@@ -60,6 +64,7 @@ import {
 import { createExtensionRefreshHost } from "../ExtensionRefreshHost";
 import { JenkinsEnvironmentUrlResolver } from "../JenkinsEnvironmentUrlResolver";
 import { JenkinsWorkbenchDeepLinkBuildHandler } from "../JenkinsWorkbenchDeepLinkBuildHandler";
+import { JenkinsWorkbenchDeepLinkCompareHandler } from "../JenkinsWorkbenchDeepLinkCompareHandler";
 import { JenkinsWorkbenchDeepLinkJobHandler } from "../JenkinsWorkbenchDeepLinkJobHandler";
 import { JenkinsWorkbenchUriHandler } from "../JenkinsWorkbenchUriHandler";
 import { VscodeStatusNotifier } from "../VscodeStatusNotifier";
@@ -192,10 +197,10 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
       data: container.get("dataService"),
       openBuild: (environment, buildUrl, selectedRun) =>
         container.get("buildDetailsPanelLauncher").show({ environment, buildUrl, selectedRun }),
-      compare: (environment, baselineBuildUrl, targetBuildUrl, expectedRuns) =>
+      compare: (environment, baselineBuildUrl, targetBuildUrl, expectedRuns, historyJobUrl) =>
         container
           .get("buildComparePanelLauncher")
-          .show({ environment, baselineBuildUrl, targetBuildUrl, expectedRuns }),
+          .show({ environment, baselineBuildUrl, targetBuildUrl, expectedRuns, historyJobUrl }),
       openJob: (environment, jobUrl) =>
         container.get("jobHistoryPanelLauncher").show(environment, jobUrl)
     }),
@@ -274,7 +279,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         historyDependencies: container.get("historyDependencies"),
         follow: container.lazy("buildFollowUpService"),
         refreshHost: container.lazy("refreshHost"),
-        compare: container.lazy("buildComparePanelLauncher"),
+        compare: container.lazy("buildComparisonWorkflow"),
         navigation: container.lazy("jobDeepLinkHandler"),
         bulk: container.lazy("bulkActionService"),
         localReplay: container.lazy("localJenkinsfileReplayWorkflow"),
@@ -349,8 +354,24 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         closeBuildDetailsFor: (environment, buildUrl) =>
           BuildDetailsPanel.closeForBuild(environment.scope, environment.environmentId, buildUrl)
       }),
+    buildComparisonSelection: (container) =>
+      new BuildComparisonSelection(container.lazy("paletteTargets")),
+    buildComparisonWorkflow: (container) =>
+      new BuildComparisonWorkflow(
+        container.lazy("buildComparisonSelection"),
+        container.lazy("buildComparePanelLauncher")
+      ),
     buildComparePanelLauncher: (container) =>
       new BuildComparePanelLauncher({
+        workflow: container.lazy("buildComparisonSelection"),
+        openHistory: (environment, jobUrl) =>
+          container.get("jobHistoryPanelLauncher").show(environment, jobUrl),
+        verifyHistoryOwner: (environment, owner, active) =>
+          container.get("historyBaselineResolver").verifyHistoryOwner(environment, owner, active),
+        resolveHistoryJob: (environment, jobUrl, expectedBaseline) =>
+          container
+            .get("historyBaselineResolver")
+            .resolveJob(environment, jobUrl, expectedBaseline),
         backend: new BuildInspectionBackendAdapter(container.get("dataService")),
         buildDetailsPanelLauncher: container.lazy("buildDetailsPanelLauncher"),
         getCompareOptions: options.buildCompareOptionsProvider,
@@ -430,11 +451,19 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
       new JenkinsWorkbenchDeepLinkBuildHandler(container.lazy("buildDetailsPanelLauncher")),
     jobDeepLinkHandler: (container) =>
       new JenkinsWorkbenchDeepLinkJobHandler(container.get("treeNavigator")),
+    compareDeepLinkHandler: (container) =>
+      new JenkinsWorkbenchDeepLinkCompareHandler(
+        container.get("environmentUrlResolver"),
+        container.lazy("dataService"),
+        container.lazy("buildComparePanelLauncher"),
+        container.lazy("historyService")
+      ),
     uriHandler: (container) =>
       new JenkinsWorkbenchUriHandler(
         container.get("environmentUrlResolver"),
         container.get("buildDeepLinkHandler"),
-        container.get("jobDeepLinkHandler")
+        container.get("jobDeepLinkHandler"),
+        container.lazy("compareDeepLinkHandler")
       ),
     jenkinsfileQuickFixProvider: (container) =>
       new JenkinsfileQuickFixProvider(container.get("jenkinsfileMatcher")),

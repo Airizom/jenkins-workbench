@@ -59,7 +59,11 @@ export function formatJobColor(color?: string): string | undefined {
   return formatJobColorStatusLabel(status);
 }
 
-export function formatBuildDescription(build: JenkinsBuild, awaitingInput = false): string {
+export function formatBuildDescription(
+  build: JenkinsBuild,
+  awaitingInput = false,
+  comparison = false
+): string {
   // The label stays "#N" so sorting and identity read the same; a custom name leads the
   // description instead.
   const parts: string[] = [];
@@ -77,13 +81,18 @@ export function formatBuildDescription(build: JenkinsBuild, awaitingInput = fals
     return parts.join(" • ");
   }
 
-  parts.push(resolveBuildResultLabel(build.result, build.building));
+  parts.push(
+    comparison && build.result === "FAILURE"
+      ? "Failure"
+      : resolveBuildResultLabel(build.result, build.building)
+  );
   const durationLabel = formatDurationLabel(build.duration);
   if (durationLabel) {
     parts.push(durationLabel);
   }
   const finishedAt = resolveBuildFinishedAtMs(build);
-  const relative = finishedAt === undefined ? undefined : formatRelativeTimestampMs(finishedAt);
+  const relative =
+    finishedAt === undefined ? undefined : formatRelativeTimestampMs(finishedAt, comparison);
   if (relative) {
     parts.push(relative);
   }

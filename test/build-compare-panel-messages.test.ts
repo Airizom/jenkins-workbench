@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { compareSectionStatuses } from "../src/panels/buildCompare/shared/BuildCompareContracts";
 import {
+  createComparisonActionMessage,
+  isComparisonActionMessage,
   isRefreshBuildCompareMessage,
   parseBuildCompareOutgoingMessage
 } from "../src/panels/buildCompare/shared/BuildComparePanelMessages";
@@ -66,6 +68,28 @@ function createConsoleSection(overrides: Record<string, unknown> = {}): Record<s
 }
 
 describe("BuildComparePanelMessages", () => {
+  it("requires a revision for comparison actions and preserves explicit retries", () => {
+    assert.equal(createComparisonActionMessage("previous", undefined, false), undefined);
+    for (const retry of [false, true]) {
+      const message = createComparisonActionMessage("previous", 3, retry);
+      assert.ok(isComparisonActionMessage(message));
+      assert.equal(message.revision, 3);
+      assert.equal(message.action, "previous");
+      assert.equal(message.retry, retry || undefined);
+    }
+  });
+
+  it("keeps refresh and swap on their own message types", () => {
+    assert.deepEqual(createComparisonActionMessage("refresh", undefined, true), {
+      type: "refreshBuildCompare",
+      revision: undefined
+    });
+    assert.deepEqual(createComparisonActionMessage("swap", 2, true), {
+      type: "swapBuilds",
+      revision: 2
+    });
+  });
+
   it("rejects malformed console update messages", () => {
     const invalidMessages: unknown[] = [
       { type: "updateConsoleSection" },
@@ -235,6 +259,52 @@ describe("BuildComparePanelMessages", () => {
     assert.equal(isRefreshBuildCompareMessage({ type: "refreshBuildCompare" }), true);
     for (const message of [undefined, null, "refreshBuildCompare", { type: "swapBuilds" }, {}]) {
       assert.equal(isRefreshBuildCompareMessage(message), false);
+    }
+  });
+});
+
+describe("comparison action contracts", () => {
+  it("accepts only revision-bound allowlisted operations with no target arguments", () => {
+    const valid = { type: "comparisonAction", action: "baseline", revision: 2 };
+    assert.ok(isComparisonActionMessage(valid));
+    assert.ok(isComparisonActionMessage({ ...valid, retry: true }));
+    assert.equal(isComparisonActionMessage({ ...valid, retry: "false" }), false);
+    for (const patch of [
+      { action: "delete" },
+      { command: "remove" },
+      { url: "https://other/" },
+      { revision: undefined },
+      { revision: 0 },
+      { revision: 1.5 },
+      { revision: "2" }
+    ])
+      assert.equal(isComparisonActionMessage({ ...valid, ...patch }), false);
+  });
+
+  it("validates completion messages, host revisions and comparison capabilities", () => {
+    const started = { type: "replacementStarted", revision: 3 };
+    assert.deepEqual(parseBuildCompareOutgoingMessage(started), started);
+    assert.equal(parseBuildCompareOutgoingMessage({ type: "replacementStarted" }), undefined);
+    assert.equal(
+      parseBuildCompareOutgoingMessage({
+        type: "buildCompareRefreshFailed",
+        external: "true",
+        message: "missing"
+      }),
+      undefined
+    );
+    const ended = { type: "comparisonActionEnded", revision: 3 };
+    assert.deepEqual(parseBuildCompareOutgoingMessage(ended), ended);
+    assert.equal(parseBuildCompareOutgoingMessage({ ...ended, revision: -1 }), undefined);
+    for (const patch of [{ revision: "2" }, { access: "arbitrary" }]) {
+      assert.equal(
+        parseBuildCompareOutgoingMessage({
+          type: "updateBuildCompare",
+          model: { ...createModel(), ...patch },
+          panelState: PANEL_STATE
+        }),
+        undefined
+      );
     }
   });
 });

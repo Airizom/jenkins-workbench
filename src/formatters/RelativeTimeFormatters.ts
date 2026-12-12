@@ -69,12 +69,18 @@ const UPDATED_POLICY: RelativeTimePolicy = {
     new Date(timestampMs).toLocaleString(undefined, LOCALE_TIMESTAMP_OPTIONS)
 };
 
-export function formatRelativeTimestampMs(timestampMs: number): string | undefined {
+export function formatRelativeTimestampMs(
+  timestampMs: number,
+  includeOlder = false
+): string | undefined {
   if (!Number.isFinite(timestampMs)) {
     return undefined;
   }
 
-  return formatElapsedTimestamp(timestampMs, Date.now(), TIMESTAMP_POLICY);
+  const now = Date.now();
+  const days = Math.floor((now - timestampMs) / (24 * 60 * MINUTE_MS));
+  if (includeOlder && days >= 7) return `${days} days ago`;
+  return formatElapsedTimestamp(timestampMs, now, TIMESTAMP_POLICY);
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   requestVoidWithLocation as requestVoidWithLocationInternal
 } from "../request";
 import type { JenkinsAuthConfig, JenkinsAuthConfigRefresh, JenkinsClientOptions } from "../types";
+import { browserSignInAllowed } from "./JenkinsAuthenticationScope";
 import type { JenkinsClientContext } from "./JenkinsClientContext";
 import {
   buildContentHeaders,
@@ -340,6 +341,8 @@ export class JenkinsHttpClient implements JenkinsClientContext {
       return await requestFn();
     } catch (error) {
       this.assertCurrentController();
+      if (!browserSignInAllowed() && this.shouldRefreshSsoAuth(error))
+        throw new JenkinsRequestError("Jenkins session expired. Run Sign In to Environment.", 401);
       if (!(await this.refreshSsoAuthConfig(error, authConfig))) {
         throw error;
       }

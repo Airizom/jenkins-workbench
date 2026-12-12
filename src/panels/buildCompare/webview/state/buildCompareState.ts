@@ -3,18 +3,21 @@ import type {
   BuildCompareConsoleSectionViewModel,
   BuildCompareViewModel
 } from "../../shared/BuildCompareContracts";
+import type { ComparisonAction } from "../../shared/BuildComparePanelMessages";
 
 /** Host round trips the webview starts; the header disables both while one runs. */
-export type BuildCompareBusyAction = "refresh" | "swap";
+export type BuildCompareBusyAction = "refresh" | "swap" | ComparisonAction;
 
 export interface BuildCompareActionError {
   action: BuildCompareBusyAction;
   message: string;
+  external?: boolean;
 }
 
 export interface BuildCompareState {
   model: BuildCompareViewModel;
   busyAction?: BuildCompareBusyAction;
+  replacing?: boolean;
   /** Last refresh/swap failure; the previous comparison stays on screen. */
   actionError?: BuildCompareActionError;
   /** Increments each time a refresh/swap lands, so the app can confirm it once. */
@@ -23,9 +26,11 @@ export interface BuildCompareState {
 
 export type BuildCompareAction =
   | { type: "updateConsoleSection"; console: BuildCompareConsoleSectionViewModel }
-  | { type: "replaceComparison"; model: BuildCompareViewModel }
+  | { type: "replacementStarted" }
+  | { type: "replaceComparison"; model: BuildCompareViewModel; external?: boolean }
   | { type: "startAction"; action: BuildCompareBusyAction }
-  | { type: "actionFailed"; message: string };
+  | { type: "actionEnded" }
+  | { type: "actionFailed"; message: string; external?: boolean };
 
 export function createBuildCompareState(model: BuildCompareViewModel): BuildCompareState {
   return { model };
@@ -38,23 +43,34 @@ export function buildCompareReducer(
   switch (action.type) {
     case "updateConsoleSection":
       return { ...state, model: { ...state.model, console: action.console } };
+    case "replacementStarted":
+      return { ...state, replacing: true, busyAction: undefined, actionError: undefined };
     case "replaceComparison":
       return {
         model: action.model,
-        completedAction: state.busyAction
-          ? {
-              action: state.busyAction,
-              sequence: (state.completedAction?.sequence ?? 0) + 1
-            }
-          : state.completedAction
+        completedAction:
+          !action.external && state.busyAction
+            ? {
+                action: state.busyAction,
+                sequence: (state.completedAction?.sequence ?? 0) + 1
+              }
+            : state.completedAction
       };
+    case "actionEnded":
+      return { ...state, busyAction: undefined, replacing: false };
     case "startAction":
+      if (state.busyAction || state.replacing) return state;
       return { ...state, busyAction: action.action, actionError: undefined };
     case "actionFailed":
       return {
         ...state,
         busyAction: undefined,
-        actionError: { action: state.busyAction ?? "refresh", message: action.message }
+        replacing: false,
+        actionError: {
+          action: state.busyAction ?? "refresh",
+          message: action.message,
+          ...(action.external && { external: true })
+        }
       };
     default:
       return state;

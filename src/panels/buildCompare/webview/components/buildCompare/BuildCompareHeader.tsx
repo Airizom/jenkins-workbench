@@ -1,8 +1,12 @@
+import { ActionMenu, type MenuAction } from "../../../../shared/webview/components/ActionMenu";
 import { PanelHeader } from "../../../../shared/webview/components/PanelHeader";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import { RefreshIcon } from "../../../../shared/webview/icons";
 import { cn } from "../../../../shared/webview/lib/utils";
-import type { BuildCompareBuildViewModel } from "../../../shared/BuildCompareContracts";
+import type {
+  BuildCompareBuildViewModel,
+  ComparisonAccess
+} from "../../../shared/BuildCompareContracts";
 import type { BuildCompareBusyAction } from "../../state/buildCompareState";
 import { resolveSharedJobName } from "./buildIdentity";
 
@@ -36,8 +40,9 @@ export function BuildCompareHeader({
   target,
   busy,
   busyAction,
-  onRefresh,
-  onSwap,
+  access,
+  onAction,
+  onOpenDetails,
   className
 }: {
   baseline: BuildCompareBuildViewModel;
@@ -45,13 +50,50 @@ export function BuildCompareHeader({
   /** A refresh, swap, or section load that blocks both actions; the console scan does not. */
   busy: boolean;
   busyAction?: BuildCompareBusyAction;
-  onRefresh: () => void;
-  onSwap: () => void;
+  access?: ComparisonAccess;
+  onAction: (action: BuildCompareBusyAction) => void;
+  onOpenDetails: (side: "baseline" | "target") => void;
   className?: string;
 }) {
   const sharedJobName = resolveSharedJobName(baseline, target);
   const refreshing = busyAction === "refresh";
   const swapping = busyAction === "swap";
+  const actions: MenuAction[] = [];
+  if (access === "sameJob") {
+    actions.push(
+      { id: "baseline", label: "Change Baseline…", run: () => onAction("baseline") },
+      { id: "target", label: "Change Target…", run: () => onAction("target") },
+      {
+        id: "previous",
+        label: "Compare with Previous Build",
+        separatorBefore: true,
+        run: () => onAction("previous")
+      },
+      {
+        id: "successful",
+        label: "Compare with Last Successful Build",
+        run: () => onAction("successful")
+      }
+    );
+  } else if (access === "history") {
+    actions.push({ id: "history", label: "Open Job History", run: () => onAction("history") });
+  }
+  actions.push(
+    {
+      id: "openBaseline",
+      label: "Open Baseline Build Details",
+      separatorBefore: actions.length > 0,
+      run: () => onOpenDetails("baseline")
+    },
+    { id: "openTarget", label: "Open Target Build Details", run: () => onOpenDetails("target") }
+  );
+  if (access === "sameJob")
+    actions.push({
+      id: "copy",
+      label: "Copy Comparison Link…",
+      separatorBefore: true,
+      run: () => onAction("copy")
+    });
   return (
     <PanelHeader
       className={className}
@@ -77,16 +119,29 @@ export function BuildCompareHeader({
           <Button
             variant="outline"
             size="sm"
-            onClick={onRefresh}
+            onClick={() => onAction("refresh")}
             disabled={busy}
             aria-label={refreshing ? "Refreshing comparison" : "Refresh comparison"}
           >
             <RefreshIcon className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
             <span className="hidden sm:inline">{refreshing ? "Refreshing…" : "Refresh"}</span>
           </Button>
-          <Button variant="secondary" size="sm" onClick={onSwap} disabled={busy}>
-            {swapping ? "Swapping…" : "Swap sides"}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onAction("swap")}
+            disabled={busy}
+            aria-label="Swap sides"
+          >
+            {swapping ? (
+              "Swapping…"
+            ) : (
+              <>
+                Swap<span className="hidden sm:inline"> sides</span>
+              </>
+            )}
           </Button>
+          <ActionMenu label="Comparison actions" disabled={false} busy={busy} actions={actions} />
         </>
       }
     />

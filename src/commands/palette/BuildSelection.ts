@@ -1,13 +1,11 @@
+import { withoutBrowserSignIn } from "../../jenkins/client/JenkinsAuthenticationScope";
 import { displayEnvironment } from "../../jenkins/EnvironmentLabels";
 import { resolveExactJobUrlForEnvironment } from "../../jenkins/urls";
-import type { BuildComparePanelLauncher } from "../../panels/BuildComparePanelLauncher";
-import {
-  type BuildActionGuard,
-  observeBuildSource
-} from "../../shared/build/BuildCompletionEvidence";
+import type { BuildActionGuard } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTreeItem } from "../../tree/TreeItems";
 import type { ArtifactActionHandler, ArtifactActionRequest } from "../../ui/ArtifactActionHandler";
-import { compareBuildTarget } from "../build/BuildComparisonHandlers";
+import type { PickerFlow } from "../../ui/PickerFlow";
+
 import { type BuildPickerOptions, pickBuild } from "./BuildPicker";
 import { type PickedBuild, requireController } from "./BuildReferences";
 import type { PaletteTargets } from "./PaletteTargets";
@@ -29,10 +27,7 @@ export function buildHandler(
   };
 }
 
-export async function compareFromPalette(
-  palette: PaletteTargets,
-  launcher: BuildComparePanelLauncher
-) {
+export function comparisonTargetPicker(palette: PaletteTargets) {
   const active = palette.activeBuild();
   const activeJob =
     active?.isBuilding === false &&
@@ -44,10 +39,7 @@ export async function compareFromPalette(
       "configured"
     );
   const activeChoice = active && activeJob ? { ...active, jobUrl: activeJob } : undefined;
-  // PickerFlow replays the same accepted choice on Back. Preserve any stronger
-  // evidence acquired from earlier baseline pages for as long as it is selected.
-  let accepted: { source: PickedBuild; target: PickedBuild } | undefined;
-  const pair = await palette.run("Compare With Build", async (flow) => {
+  return async (flow: PickerFlow) => {
     const selected =
       activeJob && active
         ? await flow.pick("compare-source", "Choose the completed build to compare", async () => [
@@ -59,46 +51,12 @@ export async function compareFromPalette(
             { label: "Select Another Job or Build…", value: "choose" }
           ])
         : undefined;
-    const source =
-      selected === "active" && activeChoice
-        ? activeChoice
-        : await pickBuild(palette, flow, { running: false });
-    let target = accepted?.source === source ? accepted.target : source;
-    if (!target.jobUrl) throw new Error("Jenkins did not identify the selected build's job.");
-    const baseline = await pickBuild(
-      palette,
-      flow,
-      {
-        baselineFor: target,
-        running: false,
-        observeTarget: (observed) => {
-          if (!observed) return true;
-          const evidence = observeBuildSource(target, observed);
-          if (!evidence) return false;
-          target = { ...target, ...evidence };
-          accepted = { source, target };
-          return true;
-        }
-      },
-      {
-        environment: target.environment,
-        jobUrl: target.jobUrl,
-        label: target.jobNameHint ?? target.label
-      }
-    );
-    return { target, baseline };
-  });
-  if (pair)
-    await compareBuildTarget(
-      palette.data,
-      launcher,
-      palette.history,
-      pair.target,
-      "pick",
-      () => palette.current(pair.target.environment),
-      undefined,
-      pair.baseline
-    );
+    return selected === "active" && activeChoice
+      ? activeChoice
+      : await withoutBrowserSignIn(() =>
+          pickBuild(palette, flow, { running: false, comparison: true })
+        );
+  };
 }
 
 const artifactTitles = {

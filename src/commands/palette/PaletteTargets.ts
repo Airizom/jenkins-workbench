@@ -95,10 +95,14 @@ export class PaletteTargets implements vscode.Disposable {
 
   async run<T>(
     title: string,
-    select: (flow: PickerFlow) => Promise<T | undefined>
+    select: (flow: PickerFlow) => Promise<T | undefined>,
+    signal?: AbortSignal
   ): Promise<T | undefined> {
+    if (signal?.aborted) return;
     this.flow?.dispose();
     const flow = new PickerFlow(`Jenkins: ${title}`);
+    const cancel = () => flow.dispose();
+    signal?.addEventListener("abort", cancel, { once: true });
     this.flow = flow;
     try {
       return await flow.run(select);
@@ -107,6 +111,7 @@ export class PaletteTargets implements vscode.Disposable {
         void vscode.window.showErrorMessage(`${title}: ${selectionError(error)}`);
       return undefined;
     } finally {
+      signal?.removeEventListener("abort", cancel);
       if (this.flow === flow) this.flow = undefined;
       flow.dispose();
     }

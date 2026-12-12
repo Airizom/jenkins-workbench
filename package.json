@@ -297,6 +297,11 @@
         "icon": "$(filter-filled)"
       },
       {
+        "command": "jenkinsWorkbench.compareSelectedBuilds",
+        "title": "Compare Selected Builds",
+        "category": "Jenkins"
+      },
+      {
         "command": "jenkinsWorkbench.compareWithBuild",
         "title": "Compare With Build",
         "category": "Jenkins"
@@ -1920,8 +1925,13 @@
           "group": "inline@0"
         },
         {
+          "command": "jenkinsWorkbench.compareSelectedBuilds",
+          "when": "view == jenkinsWorkbench.tree && jenkinsWorkbench.bulkSelection.compare && viewItem =~ /(^|\\s)build(\\s|$)/",
+          "group": "1_actions@0"
+        },
+        {
           "command": "jenkinsWorkbench.compareWithBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)build(\\s|$)/",
+          "when": "view == jenkinsWorkbench.tree && !jenkinsWorkbench.bulkSelection.multiple && viewItem =~ /(^|\\s)build(\\s|$)/",
           "group": "1_actions@0"
         },
         {
@@ -2135,6 +2145,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "jenkinsWorkbench.compareSelectedBuilds",
+          "when": "jenkinsWorkbench.bulkSelection.compare && focusedView == jenkinsWorkbench.tree"
+        },
         {
           "command": "jenkinsWorkbench.hideEnvironment",
           "when": "false"

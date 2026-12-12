@@ -19,6 +19,116 @@ function state() {
   };
 }
 describe("historical baseline", () => {
+  it("resolves a legacy canonical run against a custom view baseline in the same controller", async () => {
+    const store = new HistoryBaselineStore({
+      workspaceState: state(),
+      globalState: state()
+    } as unknown as vscode.ExtensionContext);
+    const data = {} as JenkinsDataService;
+    const resolver = new HistoryBaselineResolver(data, new HistoryService(data), store);
+    const canonical = "https://jenkins.test/job/app/";
+    const baseline = "https://jenkins.test/job/base/";
+    await store.set(environment, "https://other.test/view/team/job/app/", baseline);
+    expect(await resolver.resolveJob(environment, canonical)).toBeUndefined();
+    await store.set(environment, "https://jenkins.test/view/team/job/app/", baseline);
+    expect(await resolver.resolveJob(environment, canonical)).toEqual({
+      ownerUrl: "https://jenkins.test/view/team/job/app/",
+      baselineUrl: baseline
+    });
+    const plugin = "https://jenkins.test/view/team/custom-runs/job/a/";
+    expect(await resolver.resolveJob(environment, plugin)).toBeUndefined();
+    await store.set(environment, plugin, baseline);
+    expect(await resolver.resolveJob(environment, plugin)).toEqual({
+      ownerUrl: plugin,
+      baselineUrl: baseline
+    });
+    expect(store.get(environment, canonical)).toBeUndefined();
+    await store.set(
+      environment,
+      "https://jenkins.test/view/other/job/app/",
+      "https://jenkins.test/job/unrelated/"
+    );
+    expect(await resolver.resolveJob(environment, canonical)).toBeUndefined();
+  });
+  it("keeps a legacy view-scoped project key when reopening its encoded branch", async () => {
+    const store = new HistoryBaselineStore({
+      workspaceState: state(),
+      globalState: state()
+    } as unknown as vscode.ExtensionContext);
+    const main = "https://jenkins.test/job/app/job/main/";
+    const data = {
+      getJobInfo: async () => ({ kind: "multibranch" }),
+      getJobsForFolder: async () => [{ name: "main", url: main }]
+    } as unknown as JenkinsDataService;
+    const resolver = new HistoryBaselineResolver(data, new HistoryService(data), store);
+    const baselineUrl = "https://jenkins.test/job/reference/";
+    await store.set(environment, "https://jenkins.test/view/team/job/app/", baselineUrl);
+    const branch = "https://jenkins.test/job/app/job/topic%252Fdev/";
+    expect(await resolver.resolveJob(environment, branch, main)).toEqual({
+      ownerUrl: branch,
+      baselineUrl: main
+    });
+    expect(await resolver.resolveJob(environment, branch, baselineUrl)).toEqual({
+      ownerUrl: "https://jenkins.test/view/team/job/app/job/topic%252Fdev/",
+      baselineUrl
+    });
+  });
+  it("matches stored same-origin advertised projects outside the configured mount", async () => {
+    const store = new HistoryBaselineStore({
+      workspaceState: state(),
+      globalState: state()
+    } as unknown as vscode.ExtensionContext);
+    const data = {} as JenkinsDataService;
+    const env = { ...environment, url: "https://jenkins.test/jenkins/" };
+    const resolver = new HistoryBaselineResolver(data, new HistoryService(data), store);
+    const ownerUrl = "https://jenkins.test/job/app/";
+    const baselineUrl = "https://jenkins.test/job/main/";
+    await store.set(env, ownerUrl, baselineUrl);
+    expect(await resolver.resolveJob(env, "https://jenkins.test/jenkins/job/app/")).toEqual({
+      ownerUrl,
+      baselineUrl
+    });
+  });
+  it("only restores a literal same-job plugin pair after Jenkins lists the exact job", async () => {
+    const { restoreComparison } = await import("../src/panels/buildCompare/BuildCompareRestore");
+    const owner = "https://jenkins.test/view/team/custom-runs/job/a/";
+    const viewUrl = "https://jenkins.test/view/team/";
+    const getJobCollection = vi.fn().mockResolvedValue([]);
+    const data = {
+      getJobCollection,
+      getViewsForEnvironment: async () => [{ name: "team", url: viewUrl }]
+    } as unknown as JenkinsDataService;
+    const resolver = new HistoryBaselineResolver(
+      data,
+      new HistoryService(data),
+      {} as HistoryBaselineStore
+    );
+    const state = {
+      environmentId: environment.environmentId,
+      scope: environment.scope,
+      baselineBuildUrl: `${owner}2/`,
+      targetBuildUrl: `${owner}3/`
+    };
+    const restore = () =>
+      restoreComparison(
+        environment,
+        state,
+        undefined,
+        () => true,
+        resolver.verifyHistoryOwner.bind(resolver)
+      );
+    expect(await restore()).toBeUndefined();
+    getJobCollection.mockResolvedValueOnce([]).mockResolvedValueOnce([{ kind: "job", url: owner }]);
+    expect(await restore()).toMatchObject({
+      baselineBuildUrl: state.baselineBuildUrl,
+      targetBuildUrl: state.targetBuildUrl
+    });
+    expect(getJobCollection).toHaveBeenLastCalledWith(environment, {
+      scope: { kind: "view", viewUrl },
+      folderUrl: undefined
+    });
+    expect(JSON.stringify(getJobCollection.mock.calls)).not.toContain("custom-runs");
+  });
   it("keeps global and workspace overrides separate and can reset them", async () => {
     const store = new HistoryBaselineStore({
       workspaceState: state(),

@@ -211,3 +211,67 @@ describe("bulk action menus", () => {
     }
   });
 });
+
+const { selectedComparison, compareSelectedBuilds } = await import(
+  "../src/commands/build/BuildComparisonHandlers"
+);
+function completed(n: number, job = "demo", env = environment) {
+  return new BuildTreeItem(env, {
+    number: n,
+    url: `${env.url}job/${job}/${n}/`,
+    result: "SUCCESS",
+    building: false,
+    queueId: 100 + n
+  });
+}
+describe("two-build selection", () => {
+  it("sorts chronologically and directly launches a verified pair in either order", async () => {
+    const earlier = completed(5),
+      later = completed(8);
+    const launch = vi.fn();
+    const f = fixture([later, earlier]);
+    assert.equal(context("compare"), true);
+    for (const selection of [
+      [later, earlier],
+      [earlier, later]
+    ]) {
+      await compareSelectedBuilds({ launch } as never, selection);
+      assert.equal(launch.mock.lastCall?.[0].baselineBuildUrl, earlier.buildUrl);
+      assert.equal(launch.mock.lastCall?.[0].targetBuildUrl, later.buildUrl);
+      assert.equal(launch.mock.lastCall?.[0].expectedRuns.get(earlier.buildUrl).queueId, 105);
+    }
+    f.select([earlier, job("other")]);
+    assert.equal(context("compare"), false);
+    f.service.dispose();
+  });
+  it("rejects invalid cardinality, duplicate aliases, running and incompatible rows", () => {
+    const item = completed(8);
+    const alias = new BuildTreeItem(environment, {
+      number: 8,
+      url: `${environment.url}view/Team/job/demo/8/`,
+      building: false,
+      result: "SUCCESS"
+    });
+    const running = new BuildTreeItem(environment, {
+      number: 9,
+      url: `${environment.url}job/demo/9/`,
+      building: true
+    });
+    for (const rows of [[], [item], [item, completed(7), completed(5)], [item, job("demo")]])
+      assert.throws(() => selectedComparison(rows), /exactly two/);
+    assert.throws(() => selectedComparison([item, alias]), /same build/);
+    assert.throws(() => selectedComparison([item, running]), /running/);
+    assert.throws(() => selectedComparison([item, completed(4, "other")]), /same Jenkins job/);
+    assert.throws(
+      () =>
+        selectedComparison([
+          item,
+          completed(4, "demo", { ...environment, environmentId: "other" })
+        ]),
+      /different Jenkins environments/
+    );
+    const f = fixture([item, running]);
+    assert.equal(context("compare"), false);
+    f.service.dispose();
+  });
+});

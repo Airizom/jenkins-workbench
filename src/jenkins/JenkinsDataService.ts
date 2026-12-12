@@ -268,6 +268,14 @@ export class JenkinsDataService
     return this.buildOperations.getBuildsForJob(environment, jobUrl, limit, options);
   }
 
+  getComparisonPredecessor(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    signal?: AbortSignal
+  ) {
+    return this.buildOperations.getComparisonPredecessor(environment, buildUrl, signal);
+  }
+
   async getBuildDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,

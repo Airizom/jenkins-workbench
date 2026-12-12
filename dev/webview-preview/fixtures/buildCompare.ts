@@ -1,6 +1,8 @@
 import type { BuildCompareViewModel } from "../../../src/panels/buildCompare/shared/BuildCompareContracts";
 
 const regression: BuildCompareViewModel = {
+  access: "sameJob",
+  revision: 1,
   title: "Compare web-app » main #1481 with #1482",
   baseline: {
     roleLabel: "Baseline",
@@ -347,6 +349,7 @@ const sectionError: BuildCompareViewModel = {
 
 const crossJob: BuildCompareViewModel = {
   ...regression,
+  access: "history",
   baseline: {
     ...regression.baseline,
     displayName: "web-app » release/2026.09 #312",
