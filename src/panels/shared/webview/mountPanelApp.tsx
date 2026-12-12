@@ -1,5 +1,6 @@
 import { type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { installPanelColors } from "./lib/themeColors";
 import { getVsCodeApi } from "./lib/vscodeApi";
 
 export function mountPanelApp(App: ComponentType): void;
@@ -11,6 +12,7 @@ export function mountPanelApp<P extends object>(App: ComponentType<P>, props?: P
   }
 
   getVsCodeApi();
+  installPanelColors();
 
   const root = createRoot(rootElement);
   root.render(

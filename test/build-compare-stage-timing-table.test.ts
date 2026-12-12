@@ -56,7 +56,7 @@ describe("StageTimingSection", () => {
       }
     ]);
 
-    assert.match(html, /text-failure"><svg/);
+    assert.match(html, /text-failure-foreground"><svg/);
     assert.match(html, /\(slower\)/);
   });
 

@@ -419,8 +419,9 @@ const contributedColorIds = contributedColors.map((entry, index) => {
 assertUnique(contributedColorIds, "contributes.colors");
 
 // Extension color ids (the `status.` and `coverage.` namespaces) are referenced
-// from host code as string literals and
-// from webview CSS as `--vscode-<id with dots as dashes>`; both must be contributed.
+// from host code as string literals and from CSS as custom properties. VS Code
+// replaces the first dot, so subsequent dots are escaped in CSS. Also check
+// the fully hyphenated fallbacks.
 const readThemedSourceFiles = async (dir) => {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
@@ -436,7 +437,10 @@ const readThemedSourceFiles = async (dir) => {
 };
 const contributedColorIdSet = new Set(contributedColorIds);
 const contributedColorVariables = new Set(
-  contributedColorIds.map((id) => `--vscode-${id.replaceAll(".", "-")}`)
+  contributedColorIds.flatMap((id) => [
+    `--vscode-${id.replace(".", "-").replaceAll(".", "\\.")}`,
+    `--vscode-${id.replaceAll(".", "-")}`
+  ])
 );
 for (const file of await readThemedSourceFiles(path.join(rootDir, "src"))) {
   const source = await readFile(file, "utf8");
@@ -446,7 +450,7 @@ for (const file of await readThemedSourceFiles(path.join(rootDir, "src"))) {
       fail(`${relativePath} references uncontributed theme color ${match[1]}`);
     }
   }
-  for (const match of source.matchAll(/--vscode-jenkinsWorkbench-[A-Za-z0-9-]+/g)) {
+  for (const match of source.matchAll(/--vscode-jenkinsWorkbench-(?:[A-Za-z0-9-]|\\\.)+/g)) {
     if (!contributedColorVariables.has(match[0])) {
       fail(`${relativePath} references uncontributed theme color variable ${match[0]}`);
     }

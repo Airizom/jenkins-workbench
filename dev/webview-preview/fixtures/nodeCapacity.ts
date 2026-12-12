@@ -76,10 +76,7 @@ function node(
         !offline && index < busy
           ? `https://jenkins.example.com/job/web-app/${1480 + index}/`
           : undefined
-    })),
-    matchingQueueItems: [],
-    anyQueueItems: [],
-    selfLabelQueueItems: []
+    }))
   };
 }
 

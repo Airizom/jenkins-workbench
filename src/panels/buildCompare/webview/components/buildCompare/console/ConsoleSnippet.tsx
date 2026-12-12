@@ -3,9 +3,9 @@ import type { BuildCompareConsoleSnippetLine } from "../../../../shared/BuildCom
 
 export function ConsoleLineNumber({ line }: { line: BuildCompareConsoleSnippetLine }) {
   return (
-    <span className="flex select-none justify-end gap-1 text-muted-foreground">
+    <span className="flex select-none justify-end gap-1 text-terminal-foreground">
       {line.highlight ? (
-        <span aria-hidden="true" className="font-semibold text-warning">
+        <span aria-hidden="true" className="font-semibold">
           ▸
         </span>
       ) : null}

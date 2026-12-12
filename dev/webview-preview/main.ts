@@ -71,7 +71,7 @@ const theme = previewThemes[themeName] ?? previewThemes.dark;
 for (const [name, value] of Object.entries(theme.vars)) {
   document.documentElement.style.setProperty(name, value);
 }
-document.body.classList.add(theme.bodyClass);
+document.body.classList.add(...theme.bodyClasses);
 document.title = `${panelName} / ${scenarioName} / ${themeName}`;
 
 let panelState: unknown;

@@ -5,23 +5,29 @@
 
 @layer base {
   .console-match {
-    background-color: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 220, 0, 0.2));
+    background-color: var(--vscode-editor-findMatchHighlightBackground, transparent);
+    outline: 1px dashed
+      var(--vscode-editor-findMatchHighlightBorder, var(--match-outline, transparent));
     border-radius: 3px;
     color: inherit;
     padding: 0 1px;
   }
 
   .console-match--active {
-    background-color: var(--vscode-editor-findMatchBackground, rgba(255, 200, 0, 0.35));
+    background-color: var(--vscode-editor-findMatchBackground, transparent);
     outline: 1px solid var(--vscode-editor-findMatchBorder, var(--vscode-focusBorder));
     outline-offset: 1px;
+  }
+
+  .console-output a,
+  .console-source-link {
+    color: var(--console-link, var(--link));
   }
 
   .console-source-link {
     appearance: none;
     border: 0;
     background: transparent;
-    color: var(--vscode-textLink-foreground, var(--primary));
     cursor: pointer;
     font: inherit;
     padding: 0;
@@ -30,8 +36,9 @@
     text-underline-offset: 2px;
   }
 
+  .console-output a:hover,
   .console-source-link:hover {
-    color: var(--vscode-textLink-activeForeground, var(--primary));
+    color: var(--console-link-hover, var(--link-hover));
     text-decoration-style: solid;
   }
 
@@ -39,136 +46,6 @@
     border-radius: 2px;
     outline: 1px solid var(--vscode-focusBorder, var(--ring));
     outline-offset: 1px;
-  }
-
-  /* AnsiColor output, mapped from its fixed palette onto the theme's terminal
-   * colors (see consoleAnsiStyles.ts). */
-  .console-ansi-fg-0 {
-    color: var(--vscode-terminal-ansiBlack);
-  }
-
-  .console-ansi-fg-1 {
-    color: var(--vscode-terminal-ansiRed);
-  }
-
-  .console-ansi-fg-2 {
-    color: var(--vscode-terminal-ansiGreen);
-  }
-
-  .console-ansi-fg-3 {
-    color: var(--vscode-terminal-ansiYellow);
-  }
-
-  .console-ansi-fg-4 {
-    color: var(--vscode-terminal-ansiBlue);
-  }
-
-  .console-ansi-fg-5 {
-    color: var(--vscode-terminal-ansiMagenta);
-  }
-
-  .console-ansi-fg-6 {
-    color: var(--vscode-terminal-ansiCyan);
-  }
-
-  .console-ansi-fg-7 {
-    color: var(--vscode-terminal-ansiWhite);
-  }
-
-  .console-ansi-fg-8 {
-    color: var(--vscode-terminal-ansiBrightBlack);
-  }
-
-  .console-ansi-fg-9 {
-    color: var(--vscode-terminal-ansiBrightRed);
-  }
-
-  .console-ansi-fg-10 {
-    color: var(--vscode-terminal-ansiBrightGreen);
-  }
-
-  .console-ansi-fg-11 {
-    color: var(--vscode-terminal-ansiBrightYellow);
-  }
-
-  .console-ansi-fg-12 {
-    color: var(--vscode-terminal-ansiBrightBlue);
-  }
-
-  .console-ansi-fg-13 {
-    color: var(--vscode-terminal-ansiBrightMagenta);
-  }
-
-  .console-ansi-fg-14 {
-    color: var(--vscode-terminal-ansiBrightCyan);
-  }
-
-  .console-ansi-fg-15 {
-    color: var(--vscode-terminal-ansiBrightWhite);
-  }
-
-  .console-ansi-bg-0 {
-    background-color: var(--vscode-terminal-ansiBlack);
-  }
-
-  .console-ansi-bg-1 {
-    background-color: var(--vscode-terminal-ansiRed);
-  }
-
-  .console-ansi-bg-2 {
-    background-color: var(--vscode-terminal-ansiGreen);
-  }
-
-  .console-ansi-bg-3 {
-    background-color: var(--vscode-terminal-ansiYellow);
-  }
-
-  .console-ansi-bg-4 {
-    background-color: var(--vscode-terminal-ansiBlue);
-  }
-
-  .console-ansi-bg-5 {
-    background-color: var(--vscode-terminal-ansiMagenta);
-  }
-
-  .console-ansi-bg-6 {
-    background-color: var(--vscode-terminal-ansiCyan);
-  }
-
-  .console-ansi-bg-7 {
-    background-color: var(--vscode-terminal-ansiWhite);
-  }
-
-  .console-ansi-bg-8 {
-    background-color: var(--vscode-terminal-ansiBrightBlack);
-  }
-
-  .console-ansi-bg-9 {
-    background-color: var(--vscode-terminal-ansiBrightRed);
-  }
-
-  .console-ansi-bg-10 {
-    background-color: var(--vscode-terminal-ansiBrightGreen);
-  }
-
-  .console-ansi-bg-11 {
-    background-color: var(--vscode-terminal-ansiBrightYellow);
-  }
-
-  .console-ansi-bg-12 {
-    background-color: var(--vscode-terminal-ansiBrightBlue);
-  }
-
-  .console-ansi-bg-13 {
-    background-color: var(--vscode-terminal-ansiBrightMagenta);
-  }
-
-  .console-ansi-bg-14 {
-    background-color: var(--vscode-terminal-ansiBrightCyan);
-  }
-
-  .console-ansi-bg-15 {
-    background-color: var(--vscode-terminal-ansiBrightWhite);
   }
 
   .console-ansi-bold {
@@ -321,13 +198,5 @@
   :is(.vscode-high-contrast, .vscode-high-contrast-light) .stage-strip-bar--not-run {
     background: transparent;
     border: 1px dashed var(--vscode-contrastBorder, currentColor);
-  }
-
-  .vscode-reduce-motion :is(.stage-strip-bar--running, .hero-status-glyph--running) {
-    animation: none;
-  }
-
-  .vscode-reduce-motion .donut-segment {
-    transition: none;
   }
 }

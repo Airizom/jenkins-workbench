@@ -116,7 +116,7 @@ export function ConsoleSearchToolbar({
         </Button>
       </div>
       {error ? (
-        <div id={errorId} className="text-caption text-inputErrorFg">
+        <div id={errorId} className="text-caption text-failure-foreground">
           {error}
         </div>
       ) : null}

@@ -24,7 +24,7 @@ export function SectionHeading({
         {icon}
         <span>{title}</span>
         {count !== undefined ? (
-          <span className="rounded-full bg-muted-strong px-1.5 text-micro font-medium tabular-nums text-muted-foreground">
+          <span className="rounded-full bg-muted-strong px-1.5 text-micro font-medium tabular-nums text-foreground">
             {count}
           </span>
         ) : null}

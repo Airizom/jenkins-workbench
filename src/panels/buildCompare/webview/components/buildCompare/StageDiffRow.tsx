@@ -10,8 +10,8 @@ import { CompareTableEmptyValue } from "./shared/CompareTable";
 import { isNewUnsuccessfulStage, isStageStatusRegression } from "./stageDiffModel";
 
 const DELTA_PRESENTATIONS = {
-  slower: { icon: ArrowUpIcon, significantToneClass: "text-failure" },
-  faster: { icon: ArrowDownIcon, significantToneClass: "text-success" }
+  slower: { icon: ArrowUpIcon, significantToneClass: "text-failure-foreground" },
+  faster: { icon: ArrowDownIcon, significantToneClass: "text-success-foreground" }
 };
 
 function StageSideCell({

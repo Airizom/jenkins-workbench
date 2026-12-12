@@ -42,7 +42,7 @@ export function NodeAgentLogSection({
         </span>
       </div>
       {state.error ? (
-        <div role="alert" className="text-xs text-failure">
+        <div role="alert" className="text-xs text-failure-foreground">
           Unable to load agent log: {state.error}{" "}
           <Button variant="outline" size="sm" onClick={onRefresh}>
             Retry

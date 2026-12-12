@@ -45,12 +45,13 @@ export function NodeCapacityPoolToolbar({
         />
       </div>
       <Toggle
+        className="group/attention"
         pressed={filter.attentionOnly}
         onPressedChange={(attentionOnly) => onFilterChange({ ...filter, attentionOnly })}
         disabled={attentionCount === 0 && !filter.attentionOnly}
       >
         Needs attention
-        <span className="rounded-full bg-muted-strong px-1.5 text-micro font-medium tabular-nums text-muted-foreground">
+        <span className="rounded-full bg-muted-strong px-1.5 text-micro font-medium tabular-nums text-foreground group-data-[state=on]/attention:bg-transparent group-data-[state=on]/attention:text-inherit">
           {attentionCount}
         </span>
       </Toggle>

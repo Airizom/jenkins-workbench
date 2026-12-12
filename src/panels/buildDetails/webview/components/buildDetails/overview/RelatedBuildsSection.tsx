@@ -130,7 +130,7 @@ export function RelatedBuildsSection({
           </CollapsibleContent>
         </Collapsible>
         {relationships.error ? (
-          <p role="alert" className="text-xs text-failure">
+          <p role="alert" className="text-xs text-failure-foreground">
             {relationships.error}
           </p>
         ) : null}

@@ -29,7 +29,7 @@
 
   .bc-diff-badge {
     --bc-diff-color: var(--bc-diff-modified);
-    color: color-mix(in srgb, var(--bc-diff-color) 65%, var(--foreground));
+    color: color-mix(in srgb, var(--bc-diff-color) 35%, var(--foreground));
     border-color: color-mix(in srgb, var(--bc-diff-color) 55%, transparent);
     background-color: color-mix(in srgb, var(--bc-diff-color) 12%, transparent);
   }

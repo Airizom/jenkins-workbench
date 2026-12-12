@@ -357,6 +357,7 @@ const awaitingInput: BuildDetailsViewModel = {
   pendingInputs: [
     {
       id: "deploy-prod",
+      requiresBrowser: false,
       message: "Deploy web-app 2.14.0 to production?",
       submitterLabel: "Submitter: release-managers",
       parametersLabel: "Parameters: REGION (Choice), NOTIFY (Boolean)",
