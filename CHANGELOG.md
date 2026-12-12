@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.70.0] - 2026-12-11
+
 ### Added
 
-- Control, rebuild, replay, and compare builds from **Actions…** in Build Details. Open Job History or reveal the displayed build or job in the Jenkins tree from the same menu.
+- feat(builds): stop, rebuild, replay, or compare the displayed build from **Actions…** in Build Details. Open Job History or reveal the build or job in the Jenkins tree from the same menu.
+
+### Fixed
+
+- fix(theme): respect VS Code theme colors, high contrast, and reduced motion across all six panels.
+- fix(preview): update the Build Details and Node Capacity preview data to match the current panel contracts.
 
 ## [1.69.1] - 2026-12-11
 
