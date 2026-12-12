@@ -7,13 +7,13 @@
 /**
  * Drawn inside the element's border box, so `overflow-hidden` ancestors such
  * as accordion items, cards and scroll strips cannot clip it. Use for triggers,
- * rows, tabs, toggles, selects, checkboxes and switches.
+ * rows, tabs, toggles, selects and checkboxes.
  */
 export const focusRingInsetClassName =
   "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /**
- * Drawn outside the element. Use for filled buttons and inline links, where an
+ * Drawn outside the element. Use for filled buttons, switches and inline links, where an
  * inset ring would disappear into the fill (`focusBorder` equals
  * `button.background` in Default Dark Modern).
  */

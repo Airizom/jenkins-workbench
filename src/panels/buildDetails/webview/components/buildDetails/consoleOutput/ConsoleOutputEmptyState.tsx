@@ -26,7 +26,7 @@ export function ConsoleOutputLoadingState({
 }): React.JSX.Element {
   return (
     <div role="status" className="space-y-2 rounded border border-border bg-terminal px-3 py-2">
-      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-xs text-terminal-foreground">{label}</div>
       <div aria-hidden="true" className="space-y-2">
         <Skeleton className="h-3 w-4/5" />
         <Skeleton className="h-3 w-3/5" />

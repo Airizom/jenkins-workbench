@@ -150,13 +150,3 @@
     opacity: 0.55;
   }
 }
-
-@layer utilities {
-  .vscode-reduce-motion .executor-slot[data-state="busy"] {
-    animation: none;
-  }
-
-  .vscode-reduce-motion .monitor-gauge-fill {
-    transition: none;
-  }
-}

@@ -284,7 +284,7 @@ function HeroActions({
       {stageCount > 0 ? (
         <Badge
           variant="outline"
-          className="hidden sm:inline-flex text-caption font-medium border-border bg-muted-strong text-muted-foreground"
+          className="hidden sm:inline-flex text-caption font-medium border-border bg-muted-strong text-foreground"
         >
           {stageCount === 1 ? "1 stage" : `${stageCount} stages`}
         </Badge>

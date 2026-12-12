@@ -50,7 +50,7 @@ export function TestResultsToolbar({
               value="failed"
               className={
                 summary.failedCount > 0
-                  ? "text-failure data-[state=on]:text-list-activeForeground"
+                  ? "text-failure-foreground data-[state=on]:text-list-activeForeground"
                   : ""
               }
             >

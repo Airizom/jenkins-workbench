@@ -45,7 +45,7 @@ export function TestPassDonutCard({
             <div className="flex min-w-[240px] flex-1 flex-col gap-3">
               {hasFailures ? (
                 <p className="m-0 flex flex-wrap items-baseline gap-x-2">
-                  <span className="text-lg font-semibold text-failure">
+                  <span className="text-lg font-semibold text-failure-foreground">
                     {summary.failedCount.toLocaleString()} failed
                   </span>
                   <span className="text-xs text-muted-foreground">

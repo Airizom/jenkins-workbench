@@ -26,11 +26,13 @@
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover-foreground: var(--primary-hover-foreground);
   --color-primary-hover: var(--primary-hover);
   --color-primary-border: var(--primary-border);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary-hover: var(--secondary-hover);
+  --color-secondary-hover-foreground: var(--secondary-hover-foreground);
   --color-secondary-border: var(--secondary-border);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
@@ -415,16 +417,19 @@
     /* Define theme tokens on both `:root` and `body` so they resolve no matter where
      * VS Code injects `--vscode-*` variables in the host. */
     --background: var(--vscode-editor-background);
-    --foreground: var(--vscode-editor-foreground, var(--vscode-foreground));
+    /* Keep surface derivation independent of the adjusted text colors that
+     * installPanelColors writes on body when contrast would be too low. */
+    --canvas-foreground: var(--vscode-editor-foreground, var(--vscode-foreground));
+    --foreground: var(--canvas-foreground);
 
     /* Surfaces are derived from the canvas by mixing toward the text color rather
      * than taken from `--vscode-editorWidget-background`, which is identical to the
      * editor background in many themes and leaves cards invisible. Mixing toward
      * the foreground lifts surfaces in dark themes and deepens them in light ones,
      * so the hierarchy holds either way. */
-    --surface-sunken: color-mix(in srgb, var(--background) 97%, var(--foreground));
-    --surface: color-mix(in srgb, var(--background) 95%, var(--foreground));
-    --surface-raised: color-mix(in srgb, var(--background) 92%, var(--foreground));
+    --surface-sunken: color-mix(in srgb, var(--background) 97%, var(--canvas-foreground));
+    --surface: color-mix(in srgb, var(--background) 95%, var(--canvas-foreground));
+    --surface-raised: color-mix(in srgb, var(--background) 92%, var(--canvas-foreground));
 
     /* Derived from `widget.shadow`, which high-contrast themes leave unset so
      * elevation never stands in for a contrast border. */
@@ -436,7 +441,7 @@
     );
 
     --card: var(--surface);
-    --card-foreground: var(--vscode-editor-foreground, var(--vscode-foreground));
+    --card-foreground: var(--foreground);
     --card-border: var(--border);
 
     --popover: var(--vscode-editorWidget-background, var(--surface-raised));
@@ -454,51 +459,56 @@
 
     --primary: var(--vscode-button-background);
     --primary-foreground: var(--vscode-button-foreground);
-    --primary-hover: var(--vscode-button-hoverBackground);
+    --primary-hover-foreground: var(--primary-foreground);
+    --primary-hover: var(--vscode-button-hoverBackground, var(--primary));
     /* High-contrast themes outline buttons with these rather than a fill. */
     --primary-border: var(--vscode-button-border, transparent);
 
-    --secondary: var(--vscode-button-secondaryBackground);
-    --secondary-foreground: var(--vscode-button-secondaryForeground);
-    --secondary-hover: var(--vscode-button-secondaryHoverBackground);
+    --secondary: var(--vscode-button-secondaryBackground, transparent);
+    --secondary-foreground: var(--vscode-button-secondaryForeground, var(--foreground));
+    --secondary-hover-foreground: var(--secondary-foreground);
+    --secondary-hover: var(--vscode-button-secondaryHoverBackground, var(--secondary));
     --secondary-border: var(--vscode-button-secondaryBorder, var(--primary-border));
 
     /* Translucent foreground tints, not opaque surfaces. They must stay visible
      * when layered on either the canvas or a card, which is why skeletons,
      * progress tracks and gauges use them instead of `--surface`. */
-    --muted-soft: color-mix(in srgb, var(--foreground) 4%, transparent);
-    --muted: color-mix(in srgb, var(--foreground) 8%, transparent);
-    --muted-strong: color-mix(in srgb, var(--foreground) 14%, transparent);
+    --muted-soft: color-mix(in srgb, var(--canvas-foreground) 4%, transparent);
+    --muted: color-mix(in srgb, var(--canvas-foreground) 8%, transparent);
+    --muted-strong: color-mix(in srgb, var(--canvas-foreground) 14%, transparent);
     --muted-foreground: var(--vscode-descriptionForeground);
     /* One notch stronger than `--border`, for dashed empty states and nested
      * wells that need to read as a boundary without competing with card edges. */
     --muted-foreground-border: var(
       --vscode-contrastBorder,
-      color-mix(in srgb, var(--foreground) 20%, transparent)
+      color-mix(in srgb, var(--canvas-foreground) 20%, transparent)
     );
 
     --accent: var(--vscode-list-hoverBackground, var(--vscode-editor-background));
-    --accent-foreground: var(--vscode-list-hoverForeground, var(--vscode-editor-foreground));
+    --accent-foreground: var(--vscode-list-hoverForeground, var(--foreground));
     /* Hover fill for buttons, toggles, tabs, rows and cards. `toolbar.hoverBackground`
      * is translucent, so it reads on the canvas and on raised surfaces alike;
      * the opaque `list.hoverBackground` can match a card exactly. High-contrast
      * themes leave it unset and get a foreground tint. */
     --accent-soft: var(
       --vscode-toolbar-hoverBackground,
-      color-mix(in srgb, var(--foreground) 10%, transparent)
+      color-mix(in srgb, var(--canvas-foreground) 10%, transparent)
     );
 
     --destructive: var(--vscode-inputValidation-errorBackground);
-    --destructive-foreground: var(--vscode-inputValidation-errorForeground, var(--foreground));
+    --destructive-foreground: var(--inputErrorFg, var(--foreground));
     --destructive-border: var(--vscode-inputValidation-errorBorder);
 
     /* `--vscode-panel-border` is absent or near-invisible in several themes, so
      * borders fall back to a foreground tint. High-contrast themes keep their
      * mandated `--vscode-contrastBorder`. */
-    --border: var(--vscode-contrastBorder, color-mix(in srgb, var(--foreground) 14%, transparent));
+    --border: var(
+      --vscode-contrastBorder,
+      color-mix(in srgb, var(--canvas-foreground) 14%, transparent)
+    );
     --border-strong: var(
       --vscode-contrastBorder,
-      color-mix(in srgb, var(--foreground) 28%, transparent)
+      color-mix(in srgb, var(--canvas-foreground) 28%, transparent)
     );
     --input: var(--vscode-input-border, var(--border-strong));
     --input-background: var(--vscode-input-background);
@@ -518,7 +528,7 @@
     --selection-foreground: var(--vscode-editor-selectionForeground);
 
     --list-active: var(--vscode-list-activeSelectionBackground);
-    --list-active-foreground: var(--vscode-list-activeSelectionForeground);
+    --list-active-foreground: var(--vscode-list-activeSelectionForeground, var(--foreground));
     --list-hover: var(--vscode-list-hoverBackground);
     --list-hover-foreground: var(--vscode-list-hoverForeground);
 
@@ -526,24 +536,20 @@
     --checkbox-foreground: var(--vscode-checkbox-foreground);
     --checkbox-border: var(--vscode-checkbox-border);
 
-    /* Status `*-foreground` tokens are for text on the 10% `*-soft` tints. The raw
-     * status colors drop to ~2.6:1 there in Light+ at 11px, so text keeps a
-     * hint of the hue but is pulled 60% toward the canvas text color, which
-     * keeps it above 4.5:1 in the default light and dark themes. Icons and
-     * accents that are not text keep the raw status colors. */
-    /* Status hues come from the extension's contributed colors (package.json
-     * `contributes.colors`), shared with the tree view icons. */
+    /* VS Code versions that replace only the first period leave a literal dot
+     * in each contributed status key. Also accept fully hyphenated keys.
+     * Keep raw hues for accents and use the foreground variants for text. */
     --success: var(
-      --vscode-jenkinsWorkbench-status-success,
-      var(--vscode-testing-iconPassed, #4ec9b0)
+      --vscode-jenkinsWorkbench-status\.success,
+      var(--vscode-jenkinsWorkbench-status-success, var(--vscode-testing-iconPassed, #4ec9b0))
     );
     --success-foreground: color-mix(in srgb, var(--success) 40%, var(--foreground));
     --success-surface: color-mix(in srgb, var(--success) 5%, transparent);
     --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
     --success-border: color-mix(in srgb, var(--success) 50%, transparent);
     --warning: var(
-      --vscode-jenkinsWorkbench-status-warning,
-      var(--vscode-editorWarning-foreground, #cca700)
+      --vscode-jenkinsWorkbench-status\.warning,
+      var(--vscode-jenkinsWorkbench-status-warning, var(--vscode-editorWarning-foreground, #cca700))
     );
     --warning-foreground: color-mix(in srgb, var(--warning) 40%, var(--foreground));
     --warning-surface: color-mix(in srgb, var(--warning) 5%, transparent);
@@ -551,8 +557,11 @@
     --warning-badge: color-mix(in srgb, var(--warning) 20%, transparent);
     --warning-border: color-mix(in srgb, var(--warning) 50%, transparent);
     --failure: var(
-      --vscode-jenkinsWorkbench-status-failure,
-      var(--vscode-testing-iconFailed, #f14c4c)
+      --vscode-jenkinsWorkbench-status\.failure,
+      var(
+        --vscode-jenkinsWorkbench-status-failure,
+        var(--vscode-testing-iconFailed, var(--vscode-charts-red, #f14c4c))
+      )
     );
     --failure-foreground: color-mix(in srgb, var(--failure) 40%, var(--foreground));
     --failure-surface: color-mix(in srgb, var(--failure) 5%, transparent);
@@ -560,14 +569,17 @@
     --failure-border: color-mix(in srgb, var(--failure) 50%, transparent);
     --failure-border-subtle: color-mix(in srgb, var(--failure) 20%, transparent);
     --aborted: var(--vscode-descriptionForeground, #858585);
-    --aborted-foreground: var(--vscode-editor-foreground, var(--vscode-foreground));
+    --aborted-foreground: var(--foreground);
     --aborted-soft: color-mix(in srgb, var(--aborted) 10%, transparent);
     --aborted-border: color-mix(in srgb, var(--aborted) 50%, transparent);
     /* In-progress work. Kept distinct from `--warning` so a running build never
      * reads as unstable, including when reduced motion stops the pulse. */
     --info: var(
-      --vscode-jenkinsWorkbench-status-running,
-      var(--vscode-charts-blue, var(--vscode-progressBar-background, #3794ff))
+      --vscode-jenkinsWorkbench-status\.running,
+      var(
+        --vscode-jenkinsWorkbench-status-running,
+        var(--vscode-charts-blue, var(--vscode-progressBar-background, #3794ff))
+      )
     );
     --info-foreground: color-mix(in srgb, var(--info) 40%, var(--foreground));
     --info-soft: color-mix(in srgb, var(--info) 10%, transparent);
@@ -588,7 +600,7 @@
     --inputInfoFg: var(--vscode-inputValidation-infoForeground);
     --inputInfoBorder: var(--vscode-inputValidation-infoBorder);
 
-    --header-bg: var(--vscode-sideBar-background, var(--surface-raised));
+    --header-bg: var(--surface);
     --toolbar-bg: var(--surface);
     --progress: var(--vscode-progressBar-background, var(--primary));
     --terminal-bg: var(--vscode-terminal-background, var(--background));
@@ -773,28 +785,6 @@
 }
 
 @layer utilities {
-  .vscode-reduce-motion
-    :is(
-      .animate-collapsible-down,
-      .animate-collapsible-up,
-      .animate-accordion-down,
-      .animate-accordion-up,
-      .animate-ping,
-      .animate-pulse,
-      .animate-spin,
-      .animate-progress-indeterminate,
-      .animate-fade-up,
-      .animate-shimmer,
-      .animate-in,
-      .animate-out
-    ) {
-    animation: none;
-  }
-
-  .vscode-reduce-motion .surface-interactive {
-    transition: none;
-  }
-
   .vscode-reduce-motion .surface-interactive:active {
     transform: none;
   }
@@ -808,10 +798,20 @@
   }
 }
 
+/* Keep this outside Tailwind's layers so it overrides data-state variants
+ * even when a tab, disclosure or portal has a more specific selector. */
+.vscode-reduce-motion *,
+.vscode-reduce-motion *::before,
+.vscode-reduce-motion *::after {
+  animation: none;
+  transition: none;
+}
+
 /* VS Code's webview default stylesheet uses unlayered `body` styles (notably `padding: 0 20px`)
  * which will override Tailwind's layered rules. We want a full-bleed canvas and apply any
  * layout gutters inside the React apps instead. */
 body {
+  color: var(--foreground);
   padding: 0 !important;
   background-color: var(--background) !important;
 }

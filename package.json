@@ -2292,8 +2292,8 @@
         "defaults": {
           "dark": "testing.iconFailed",
           "light": "testing.iconFailed",
-          "highContrast": "testing.iconFailed",
-          "highContrastLight": "testing.iconFailed"
+          "highContrast": "charts.red",
+          "highContrastLight": "charts.red"
         }
       },
       {

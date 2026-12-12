@@ -16,7 +16,7 @@ const badgeVariants = cva(
         default: "border-hc-border bg-badge text-badge-foreground",
         secondary: "border-hc-border bg-secondary text-secondary-foreground",
         outline: "border-border bg-transparent text-foreground",
-        muted: "border-hc-border bg-muted-strong text-muted-foreground",
+        muted: "border-hc-border bg-muted-strong text-foreground",
         // Text uses the `*-foreground` tokens: the raw status colors fall below
         // 4.5:1 on their own 10% tint in light themes.
         success: "border-success-border bg-success-soft text-success-foreground",

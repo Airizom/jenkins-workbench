@@ -71,7 +71,6 @@ export function PipelineGraphCanvas({
           strokeWidth={edge.kind === "parallel" ? 2.4 : 1.8}
           strokeLinecap="round"
           strokeLinejoin="round"
-          opacity={edge.kind === "join" ? 0.68 : 0.84}
         />
       )),
     [layout.edges]
@@ -517,7 +516,7 @@ const PipelineGraphStageNode = memo(function PipelineGraphStageNode({
 });
 
 const EDGE_STROKE_COLORS: Record<"sequential" | "parallel" | "join", string> = {
-  sequential: "color-mix(in srgb, var(--foreground) 18%, var(--border))",
-  parallel: "color-mix(in srgb, var(--primary) 55%, var(--border))",
-  join: "color-mix(in srgb, var(--foreground) 28%, var(--border))"
+  sequential: "var(--vscode-contrastBorder, var(--muted-foreground))",
+  parallel: "var(--vscode-contrastActiveBorder, var(--info-foreground))",
+  join: "var(--vscode-contrastBorder, var(--foreground))"
 };

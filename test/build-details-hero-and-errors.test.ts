@@ -270,7 +270,7 @@ describe("BuildStatusHero accessibility and meta", () => {
       hasAnyResults: true
     });
     assert.equal(pill?.label, "920 passed · 6 skipped");
-    assert.match(pill?.className ?? "", /text-success/);
+    assert.match(pill?.className ?? "", /text-success-foreground/);
   });
 });
 

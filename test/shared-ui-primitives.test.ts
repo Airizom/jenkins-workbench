@@ -28,11 +28,22 @@ import {
   resolveRevealScrollLeft
 } from "../src/panels/shared/webview/hooks/useHorizontalOverflow";
 import { renderLoadingSkeletonHtml } from "../src/panels/shared/webview/LoadingSkeletonHtml";
-import { focusRingInsetClassName } from "../src/panels/shared/webview/lib/focus";
+import {
+  focusRingInsetClassName,
+  focusRingOutsetClassName
+} from "../src/panels/shared/webview/lib/focus";
 
 const INSET_FOCUS = focusRingInsetClassName;
 
 describe("focus rings", () => {
+  it("draws switch focus outside the checked track even when the colors match", () => {
+    const html = renderToStaticMarkup(
+      createElement(Switch, { "aria-label": "Follow", checked: true })
+    );
+    assert.ok(html.includes(focusRingOutsetClassName), html);
+    assert.ok(!html.includes(INSET_FOCUS), html);
+  });
+
   it.each([
     ["Toggle", () => createElement(Toggle, { "aria-label": "Wrap" })],
     [
@@ -45,7 +56,6 @@ describe("focus rings", () => {
         )
     ],
     ["Checkbox", () => createElement(Checkbox, { "aria-label": "Select" })],
-    ["Switch", () => createElement(Switch, { "aria-label": "Follow" })],
     [
       "SelectTrigger",
       () => createElement(Select, null, createElement(SelectTrigger, null, "Pick"))
