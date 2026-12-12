@@ -7,14 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.71.0] - 2026-12-11
+
 ### Added
 
-- Run Jenkins commands from the Command Palette with the sidebar closed. Search jobs and builds, compare historical runs, manage active work and nodes, and browse artifacts or workspace files. Pickers include environment names, branch and pin suggestions, and keyboard navigation.
-- Choose a completed source build for **Replay with Local Jenkinsfile** from the palette. The editor shortcut continues to use the latest completed build.
+- feat(palette): run Jenkins commands from the Command Palette with the sidebar closed. Search jobs and builds, compare historical runs, manage active work and nodes, and browse artifacts or workspace files. Pickers include environment names, branch and pin suggestions, and keyboard navigation.
+- feat(replay): choose a completed source build for **Replay with Local Jenkinsfile** from the palette. The editor shortcut continues to use the latest completed build.
 
 ### Changed
 
-- **Preview Build Logs** follows running builds until completion. **Unwatch Job** and **Unpin Job** list saved entries directly.
+- feat(logs): follow running builds until completion with **Preview Build Logs**.
+- feat(palette): select saved entries directly in **Unwatch Job** and **Unpin Job**.
 
 ## [1.70.0] - 2026-12-11
 
