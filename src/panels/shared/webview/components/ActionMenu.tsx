@@ -1,8 +1,18 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ComponentType,
+  Fragment,
+  type SVGProps,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState
+} from "react";
 import { ChevronDownIcon } from "../icons";
 import { Button } from "./ui/button";
 
-interface MenuAction {
+export interface MenuAction {
+  icon?: ComponentType<SVGProps<SVGSVGElement>>;
+  separatorBefore?: boolean;
   id: string;
   label: string;
   disabled?: boolean;
@@ -13,22 +23,27 @@ interface MenuAction {
 export function ActionMenu({
   label,
   disabled,
+  busy = false,
   actions
 }: {
   label: string;
   disabled: boolean;
+  busy?: boolean;
   actions: MenuAction[];
 }) {
   const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [openAt, setOpenAt] = useState<"first" | "last" | null>(null);
-  const open = openAt !== null && !disabled;
+  const open = openAt !== null && !disabled && !busy;
+  const focusedId = useRef<string | undefined>(undefined);
+  const itemIds = actions.map((action) => action.id).join(" ");
 
   useLayoutEffect(() => {
     const popup = menu.current;
     const button = trigger.current;
-    if (disabled) {
+    if (!open) focusedId.current = undefined;
+    if (disabled || busy || !itemIds) {
       setOpenAt(null);
       return;
     }
@@ -47,7 +62,18 @@ export function ActionMenu({
     popup.style.top = openAbove ? "auto" : "100%";
     popup.style.bottom = openAbove ? "100%" : "auto";
     popup.style.maxHeight = `${Math.max(0, openAbove ? above : below)}px`;
-    items[openAt === "last" ? items.length - 1 : 0]?.focus();
+    // Polling may add or remove commands while the menu is open. Never move a
+    // keyboard user to an unrelated command when the focused one disappears.
+    const focused = focusedId.current;
+    const next = focused
+      ? Array.from(items).find((item) => item.dataset.action === focused)
+      : items[openAt === "last" ? items.length - 1 : 0];
+    if (!next) {
+      setOpenAt(null);
+      button.focus();
+      return;
+    }
+    next.focus();
     const dismiss = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
@@ -66,7 +92,7 @@ export function ActionMenu({
       document.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("resize", closeOnResize);
     };
-  }, [disabled, openAt]);
+  }, [disabled, busy, open, openAt, itemIds]);
 
   const closeAndFocusTrigger = () => {
     setOpenAt(null);
@@ -80,12 +106,15 @@ export function ActionMenu({
         variant="outline"
         size="sm"
         disabled={disabled}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        onClick={() => setOpenAt(open ? null : "first")}
+        onClick={() => !busy && setOpenAt(open ? null : "first")}
         onKeyDown={(event) => {
+          if (busy) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             setOpenAt(event.key === "ArrowDown" ? "first" : "last");
@@ -139,21 +168,28 @@ export function ActionMenu({
         }}
       >
         {actions.map((action) => (
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            key={action.id}
-            aria-disabled={action.disabled || undefined}
-            className="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-list-hover hover:text-list-hoverForeground focus:bg-list-hover focus:text-list-hoverForeground focus-ring-inset aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-            onClick={() => {
-              if (action.disabled) return;
-              closeAndFocusTrigger();
-              action.run();
-            }}
-          >
-            {action.label}
-          </button>
+          <Fragment key={action.id}>
+            {action.separatorBefore && <hr className="my-1 border-popover-border" />}
+            <button
+              type="button"
+              role="menuitem"
+              data-action={action.id}
+              onFocus={() => {
+                focusedId.current = action.id;
+              }}
+              tabIndex={-1}
+              aria-disabled={action.disabled || undefined}
+              className="flex items-center gap-2 w-full rounded px-2 py-1.5 text-left text-xs hover:bg-list-hover hover:text-list-hoverForeground focus:bg-list-hover focus:text-list-hoverForeground focus-ring-inset aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => {
+                if (action.disabled) return;
+                closeAndFocusTrigger();
+                action.run();
+              }}
+            >
+              {action.icon && <action.icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+              {action.label}
+            </button>
+          </Fragment>
         ))}
       </div>
     </div>

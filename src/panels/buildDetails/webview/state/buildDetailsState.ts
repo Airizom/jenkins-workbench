@@ -33,15 +33,14 @@ export type BuildDetailsState = Omit<BuildDetailsViewModel, "diagnostics"> & {
   >;
   /** Webview-only: approve/reject requests awaiting `pendingInputActionComplete`. */
   processingInputActions: Record<string, PendingInputProcessingAction>;
-  /** Webview-only: a keep/edit/delete request awaiting `buildManagementActionComplete`. */
-  managementBusy: boolean;
+  activeRequestId?: string;
 };
 
 export type BuildDetailsAction =
   | BuildDetailsStateMessage
   | { type: "setFollowLog"; value: boolean }
   | { type: "startPendingInputAction"; inputId: string; action: PendingInputProcessingAction }
-  | { type: "startBuildManagementAction" }
+  | { type: "startBuildAction"; requestId: string }
   | { type: "updateDetails"; payload: BuildDetailsUpdateMessage };
 export const DEFAULT_INSIGHTS: BuildFailureInsightsViewModel = {
   changelogItems: [],
@@ -117,7 +116,7 @@ const FALLBACK_STATE: BuildDetailsState = {
   loading: true,
   hasLoaded: false,
   processingInputActions: Object.create(null),
-  managementBusy: false
+  activeRequestId: undefined
 };
 export function buildInitialState(initialState: BuildDetailsViewModel): BuildDetailsState {
   const merged = mergeBuildDetailsDefaults(initialState);
@@ -131,7 +130,7 @@ export function buildInitialState(initialState: BuildDetailsViewModel): BuildDet
     consoleTruncated: merged.consoleTruncated || consoleHtmlModel !== parsed,
     hasLoaded: !merged.loading,
     processingInputActions: Object.create(null),
-    managementBusy: false
+    activeRequestId: undefined
   };
 }
 export function buildDetailsReducer(
@@ -283,11 +282,17 @@ export function buildDetailsReducer(
         })
       };
     }
-    case "startBuildManagementAction": {
-      return state.managementBusy ? state : { ...state, managementBusy: true };
+    case "startBuildAction": {
+      return state.activeRequestId ? state : { ...state, activeRequestId: action.requestId };
     }
-    case "buildManagementActionComplete": {
-      return state.managementBusy ? { ...state, managementBusy: false } : state;
+    case "buildActionComplete": {
+      if (
+        state.loadToken !== action.loadToken ||
+        state.actionMenu?.targetToken !== action.targetToken ||
+        state.activeRequestId !== action.requestId
+      )
+        return state;
+      return { ...state, activeRequestId: undefined };
     }
     case "pendingInputActionComplete": {
       return {
@@ -297,8 +302,20 @@ export function buildDetailsReducer(
     }
     case "updateDetails": {
       const payload = action.payload;
+      if (payload.loadToken !== undefined && payload.loadToken !== state.loadToken) return state;
+      if (
+        payload.actionMenu &&
+        state.actionMenu &&
+        payload.actionMenu.targetToken < state.actionMenu.targetToken
+      )
+        return state;
       return {
         ...state,
+        actionMenu: payload.actionMenu,
+        activeRequestId:
+          state.actionMenu?.targetToken === payload.actionMenu?.targetToken
+            ? state.activeRequestId
+            : undefined,
         followTargetToken: payload.followTargetToken,
         buildNumber: payload.buildNumber,
         queueId: payload.queueId,

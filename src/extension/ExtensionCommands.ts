@@ -94,7 +94,8 @@ export function registerExtensionCommands(
       workflow: buildManagementWorkflow,
       descriptionDraftManager: buildDescriptionDraftManager
     },
-    bulk
+    bulk,
+    container.lazy("historyService")
   );
 
   registerBuildFollowCommands(context, buildCompletionTracker);

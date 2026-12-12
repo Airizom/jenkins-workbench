@@ -10,11 +10,7 @@ import {
   buildBuildDetailsViewModel,
   buildBuildManagementViewModel
 } from "../src/panels/buildDetails/BuildDetailsViewModel";
-import {
-  isDeleteBuildMessage,
-  isEditBuildMessage,
-  isSetKeepForeverMessage
-} from "../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
+import { isRunBuildActionMessage } from "../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
 
 const environment = {
@@ -36,21 +32,29 @@ function details(overrides: Partial<JenkinsBuildDetails> = {}): JenkinsBuildDeta
   };
 }
 
-describe("build management message guards", () => {
-  it("accepts only their own message type", () => {
-    assert.equal(isSetKeepForeverMessage({ type: "setKeepForever", keep: true }), true);
-    assert.equal(isSetKeepForeverMessage({ type: "setKeepForever", keep: false }), true);
-    assert.equal(isEditBuildMessage({ type: "editBuild" }), true);
-    assert.equal(isDeleteBuildMessage({ type: "deleteBuild" }), true);
-
-    for (const message of [undefined, null, "deleteBuild", { type: "deleteBuilds" }, {}]) {
-      assert.equal(isSetKeepForeverMessage(message), false);
-      assert.equal(isEditBuildMessage(message), false);
-      assert.equal(isDeleteBuildMessage(message), false);
+const request = {
+  type: "runBuildAction",
+  loadToken: 1,
+  targetToken: 2,
+  requestId: "id",
+  action: "deleteBuild"
+};
+describe("build action message guard", () => {
+  it("accepts only known, correlated actions without injected targets", () => {
+    assert.equal(isRunBuildActionMessage(request), true);
+    for (const patch of [
+      { type: "deleteBuild" },
+      { action: "executeCommand" },
+      { commandId: "abc" },
+      { buildUrl },
+      { jobUrl: buildUrl },
+      { environmentId: "other" },
+      { requestId: "" },
+      { targetToken: -1 },
+      { loadToken: 2.5 }
+    ]) {
+      assert.equal(isRunBuildActionMessage({ ...request, ...patch }), false);
     }
-    assert.equal(isDeleteBuildMessage({ type: "editBuild" }), false);
-    assert.equal(isSetKeepForeverMessage({ type: "setKeepForever" }), false);
-    assert.equal(isSetKeepForeverMessage({ type: "setKeepForever", keep: "true" }), false);
   });
 });
 
@@ -76,23 +80,27 @@ describe("BuildDetailsMessageRouter build management routes", () => {
   });
 
   it("routes keep, edit, and delete requests to the management handler", () => {
-    const onBuildManagement = vi.fn();
-    const handlers = new Proxy({ onBuildManagement } as Record<string, unknown>, {
-      get: (target, key: string) => target[key] ?? vi.fn()
-    }) as unknown as BuildDetailsMessageRouterHandlers;
-    const router = new BuildDetailsMessageRouter(handlers);
-
-    router.route({ type: "setKeepForever", keep: false });
-    router.route({ type: "setKeepForever" });
-    router.route({ type: "editBuild" });
+    const onBuildAction = vi.fn();
+    const router = new BuildDetailsMessageRouter({
+      onBuildAction
+    } as unknown as BuildDetailsMessageRouterHandlers);
+    const actions = [
+      "keepForever",
+      "releaseKeep",
+      "editBuild",
+      "deleteBuild",
+      "stop",
+      "comparePrevious",
+      "revealJob"
+    ];
+    for (const action of actions) router.route({ ...request, action });
     router.route({ type: "deleteBuild" });
-    router.route({ type: "deleteEverything" });
-
-    assert.deepEqual(onBuildManagement.mock.calls, [
-      [{ type: "setKeepForever", keep: false }],
-      [{ type: "editBuild" }],
-      [{ type: "deleteBuild" }]
-    ]);
+    router.route({ ...request, action: "deleteEverything" });
+    router.route({ ...request, buildUrl });
+    assert.deepEqual(
+      onBuildAction.mock.calls,
+      actions.map((action) => [{ ...request, action }])
+    );
   });
 });
 

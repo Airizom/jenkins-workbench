@@ -15,7 +15,7 @@ import { PlaceholderTreeItem, type PlaceholderTreeItemOptions } from "./items/Tr
 import { InstanceTreeItem, type InstanceTreeItemIssue } from "./items/TreeRootItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 import { TreeActivityChildrenLoader } from "./loader/TreeActivityChildrenLoader";
-import { TreeBuildChildrenLoader } from "./loader/TreeBuildChildrenLoader";
+import { type BuildPageRequest, TreeBuildChildrenLoader } from "./loader/TreeBuildChildrenLoader";
 import { TreeChildrenCacheManager } from "./loader/TreeChildrenCacheManager";
 import {
   ARTIFACT_CACHE_MAX_ENTRIES,
@@ -330,8 +330,12 @@ export class JenkinsTreeChildrenLoader {
     this.cacheManager.deleteArtifact(artifactChildrenKey);
   }
 
-  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem): boolean {
-    return this.buildLoader.loadMoreBuilds(job);
+  refreshBuildList(job: JobTreeItem): Promise<void> {
+    return this.buildLoader.refreshBuildList(job);
+  }
+
+  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem, page?: BuildPageRequest): boolean {
+    return this.buildLoader.loadMoreBuilds(job, page);
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the tree refresh coordinator loader dependency

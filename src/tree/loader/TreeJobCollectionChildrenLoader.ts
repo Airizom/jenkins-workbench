@@ -14,7 +14,8 @@ import {
   getJobCollectionLoadingLabel,
   getJobCollectionRequest,
   mapFilteredJobsToTreeItems,
-  toJenkinsJobCollectionRequest
+  toJenkinsJobCollectionRequest,
+  treeJobRequestUrl
 } from "./TreeChildrenMapping";
 import type { TreeJobUrlStateLoader } from "./TreeJobUrlStateLoader";
 import type { TreePlaceholderFactory } from "./TreePlaceholderFactory";
@@ -75,7 +76,11 @@ export class TreeJobCollectionChildrenLoader {
     try {
       const jobs = await this.dataService.getJobCollection(
         environment,
-        toJenkinsJobCollectionRequest(request)
+        toJenkinsJobCollectionRequest(
+          request.folderUrl
+            ? { ...request, folderUrl: treeJobRequestUrl(environment, request.folderUrl) }
+            : request
+        )
       );
       if (!request.folderUrl && request.scope.kind === "root" && isCurrentLoad()) {
         this.environmentSummaryStore.updateFromJobs(environment, jobs);

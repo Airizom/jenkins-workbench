@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
+import type * as vscode from "vscode";
+import type { JenkinsTreeRevealProvider } from "../src/tree/TreeNavigator";
+import type { WorkbenchTreeElement } from "../src/tree/items/WorkbenchTreeElement";
 import type { JobSearchEntry } from "../src/jenkins/JenkinsDataService";
 import { JenkinsRequestError } from "../src/jenkins/errors";
 import type { TreeRefreshWaiter } from "../src/tree/TreeDataProviderRefreshCoordinator";
@@ -69,7 +72,12 @@ const vscodeShim = {
       toString: () => `${components.scheme}:${components.path}`
     })
   },
-  window: { setStatusBarMessage: () => ({ dispose: () => undefined }) }
+  window: {
+    setStatusBarMessage: () => ({ dispose: () => undefined }),
+    showInformationMessage: vi.fn(),
+    showWarningMessage: vi.fn(),
+    showErrorMessage: vi.fn()
+  }
 };
 
 interface EnvironmentRef {
@@ -123,6 +131,10 @@ const { MultibranchScanStateStore } = await import(
   "../src/services/multibranchScan/MultibranchScanState"
 );
 const { JenkinsFolderTreeItem } = await import("../src/tree/items/TreeJobItems");
+const { JenkinsWorkbenchDeepLinkJobHandler } = await import(
+  "../src/extension/JenkinsWorkbenchDeepLinkJobHandler"
+);
+const { DefaultJenkinsTreeNavigator } = await import("../src/tree/TreeNavigator");
 
 interface TreeItemView {
   id?: string;
@@ -163,12 +175,24 @@ interface NodeInfoStub {
 }
 
 interface BuildInfoStub {
+  queueId?: number;
   number: number;
   url: string;
   building: boolean;
   result: string;
   timestamp: number;
   duration: number;
+}
+
+function createBuildStubs(jobUrl: string, count: number): BuildInfoStub[] {
+  return Array.from({ length: count }, (_, index) => ({
+    number: count - index,
+    url: `${jobUrl}${count - index}/`,
+    building: false,
+    result: "SUCCESS",
+    timestamp: Date.now(),
+    duration: 1000
+  }));
 }
 
 interface ArtifactStub {
@@ -197,6 +221,8 @@ interface ProviderFixture {
   artifactResponses: ArtifactStub[][];
   artifactDelays: number[];
   builds: BuildInfoStub[];
+  cachedBuilds?: BuildInfoStub[];
+  requestedJobUrl?: string;
   buildRequests: Array<{ limit: number; offset?: number }>;
   jobCollections: Map<string, JobInfoStub[]>;
   jobCollectionDelays: Map<string, number>;
@@ -280,9 +306,12 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
       _environment: unknown,
       _jobUrl: string,
       limit: number,
-      options?: { offset?: number }
+      options?: { offset?: number; bypassCache?: boolean }
     ) => {
+      fixture.requestedJobUrl = _jobUrl;
       fixture.buildRequests.push({ limit, offset: options?.offset });
+      if (!options?.bypassCache && fixture.cachedBuilds)
+        return fixture.cachedBuilds.slice(0, limit);
       return fixture.builds.slice(0, limit);
     },
     getBuildArtifacts: async () => {
@@ -315,6 +344,7 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
     }
   };
   const pendingInputCoordinator = {
+    getSummaries: async () => new Map(),
     onSummaryChange: (
       listener: (change: {
         environment: EnvironmentRef;
@@ -872,6 +902,226 @@ describe("JenkinsWorkbenchTreeDataProvider reveal resolution", () => {
     ]);
   }
 
+  function revealFixture() {
+    const fixture = createProviderFixture();
+    seedJobCollections(fixture);
+    const reveal = vi.fn(async (_item: WorkbenchTreeElement, _options: unknown) => {});
+    const navigator = new DefaultJenkinsTreeNavigator(
+      { reveal } as unknown as vscode.TreeView<WorkbenchTreeElement>,
+      fixture.provider as unknown as JenkinsTreeRevealProvider
+    );
+    const handler = new JenkinsWorkbenchDeepLinkJobHandler(navigator);
+    const request = (build: number, active = () => true, queueId?: number) =>
+      handler.revealBuild(
+        fixture.environmentRef,
+        jobUrl,
+        `${jobUrl}${build}/`,
+        build,
+        active,
+        queueId
+      );
+    vscodeShim.window.showInformationMessage.mockClear();
+    vscodeShim.window.showWarningMessage.mockClear();
+    vscodeShim.window.showErrorMessage.mockClear();
+    return { fixture, reveal, request, handler };
+  }
+
+  it.each([{ building: false, result: "FAILURE" }, { building: true }])(
+    "falls back to the job for a conflicting cached row %o",
+    async (patch) => {
+      const { fixture, reveal, handler } = revealFixture();
+      fixture.builds = [{ ...createBuildStubs(jobUrl, 20)[0], ...patch }];
+      await handler.revealBuild(
+        fixture.environmentRef,
+        jobUrl,
+        `${jobUrl}20/`,
+        20,
+        () => true,
+        undefined,
+        { result: "SUCCESS" }
+      );
+      assert.equal(asItem(reveal.mock.calls[0][0]).jobUrl, jobUrl);
+      assert.deepEqual(reveal.mock.calls[0][1], { select: true, focus: true, expand: true });
+      fixture.provider.dispose();
+    }
+  );
+  it("checks the final row against the identity reported while paging", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = createBuildStubs(jobUrl, 175).map((build) => ({ ...build, queueId: 55 }));
+    const active = Object.assign(
+      () => {
+        if (fixture.buildRequests.length > 1) active.evidence.queueId = 54;
+        return true;
+      },
+      { evidence: { buildNumber: 43, queueId: undefined as number | undefined } }
+    );
+    await request(43, active);
+    assert.equal(active.evidence.queueId, 54);
+    assert.equal(asItem(reveal.mock.calls[0][0]).jobUrl, jobUrl);
+    fixture.provider.dispose();
+  });
+  it("expands and selects the owning job without loading builds during path resolution", async () => {
+    const { fixture, reveal, handler } = revealFixture();
+    await handler.revealPanelJob(fixture.environmentRef, jobUrl, () => true);
+    const [job, options] = reveal.mock.calls[0];
+    assert.equal(asItem(job).jobUrl, jobUrl);
+    assert.deepEqual(options, { select: true, focus: true, expand: true });
+    assert.equal(fixture.buildRequests.length, 0);
+    await handler.revealPanelJob(fixture.environmentRef, jobUrl, () => false);
+    assert.equal(reveal.mock.calls.length, 1);
+    fixture.provider.dispose();
+  });
+
+  it("does not substitute a project parent for a configuration or another controller", async () => {
+    const { fixture, reveal, handler } = revealFixture();
+    await handler.revealPanelJob(fixture.environmentRef, `${jobUrl}os=linux/`, () => true);
+    assert.match(vscodeShim.window.showErrorMessage.mock.calls[0][0], /resolve the job path/);
+    await handler.revealPanelJob(
+      { ...fixture.environmentRef, url: "https://other.example/" },
+      "https://other.example/job/folder/job/demo/",
+      () => true
+    );
+    assert.equal(vscodeShim.window.showWarningMessage.mock.calls.length, 1);
+    assert.equal(reveal.mock.calls.length, 0);
+    fixture.provider.dispose();
+  });
+
+  it("reveals the exact cached build under nested folders, jumping directly to its page", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = createBuildStubs(jobUrl, 175);
+    await request(43);
+    const [build, options] = reveal.mock.calls[0];
+    const job = fixture.provider.getParent(build);
+    assert.equal(asItem(job).jobUrl, jobUrl);
+    assert.equal(asItem(fixture.provider.getParent(job)).folderUrl, folderUrl);
+    assert.deepEqual(options, { select: true, focus: true, expand: false });
+    assert.equal(asItem(build).label, "#43");
+    assert.ok((await fixture.provider.getChildren(job)).includes(build));
+    await request(43);
+    assert.equal(reveal.mock.calls[1][0], build);
+    assert.deepEqual(fixture.buildRequests, [
+      { limit: 20, offset: undefined },
+      { limit: 140, offset: 0 }
+    ]);
+    assert.equal(fixture.artifactLoads, 0);
+    assert.equal(fixture.cacheClearsForEnvironment, 0);
+    fixture.provider.dispose();
+  });
+
+  it("refreshes a stale running tree row once after completion", async () => {
+    const { fixture, reveal, handler, request } = revealFixture();
+    const row = { ...createBuildStubs(jobUrl, 12)[0], queueId: 54 };
+    fixture.builds = [{ ...row, building: true, result: "" }];
+    await request(12);
+    assert.equal(asItem(reveal.mock.calls[0][0]).label, "#12");
+    fixture.builds = [row];
+    await handler.revealBuild(fixture.environmentRef, jobUrl, row.url, 12, () => true, 54, {
+      result: "SUCCESS"
+    });
+    assert.equal(asItem(reveal.mock.calls[1][0]).label, "#12");
+    assert.notEqual(reveal.mock.calls[1][0], reveal.mock.calls[0][0]);
+    assert.equal(fixture.buildRequests.length, 2);
+    assert.equal(fixture.cacheClearsForEnvironment, 0);
+    fixture.provider.dispose();
+  });
+  it("rechecks a stale shared list when revealing into a cold Jobs section", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.cachedBuilds = createBuildStubs(jobUrl, 12);
+    fixture.builds = createBuildStubs(jobUrl, 13);
+    await request(13);
+    assert.equal(asItem(reveal.mock.calls[0][0]).label, "#13");
+    assert.equal(fixture.buildRequests.length, 2);
+    assert.equal(fixture.cacheClearsForEnvironment, 0);
+    fixture.provider.dispose();
+  });
+  it("refreshes only a stale job list when a notification opens a newer build", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = createBuildStubs(jobUrl, 12);
+    await request(12);
+    fixture.builds = createBuildStubs(jobUrl, 13);
+    await request(13);
+    assert.equal(asItem(reveal.mock.calls[1][0]).label, "#13");
+    assert.equal(fixture.buildRequests.length, 2);
+    assert.equal(fixture.cacheClearsForEnvironment, 0);
+    fixture.provider.dispose();
+  });
+
+  it("reveals the owning job and explains a build beyond the supported history", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = createBuildStubs(jobUrl, 501);
+    await request(1);
+    assert.deepEqual(fixture.buildRequests, [
+      { limit: 20, offset: undefined },
+      { limit: 500, offset: 0 }
+    ]);
+    assert.equal(asItem(reveal.mock.calls[0][0]).jobUrl, jobUrl);
+    assert.deepEqual(reveal.mock.calls[0][1], { select: true, focus: true, expand: true });
+    assert.match(
+      vscodeShim.window.showInformationMessage.mock.calls[0][0],
+      /older than the history.*owning job/
+    );
+    await request(2);
+    assert.equal(asItem(reveal.mock.calls[1][0]).label, "#2");
+    assert.equal(fixture.buildRequests.length, 2);
+    fixture.provider.dispose();
+  });
+
+  it("stops on exhausted history and never substitutes a different run with the same number", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = [
+      { ...createBuildStubs(jobUrl, 20)[0], queueId: 100 },
+      ...createBuildStubs("https://jenkins.example/job/other/", 19).slice(0, 1)
+    ];
+    await request(3);
+    await request(20, () => true, 101);
+    await request(19);
+    assert.equal(reveal.mock.calls.length, 3);
+    assert.ok(reveal.mock.calls.every(([item]) => asItem(item).jobUrl === jobUrl));
+    assert.equal(fixture.buildRequests.length, 1);
+    assert.match(vscodeShim.window.showInformationMessage.mock.calls[0][0], /could not be found/);
+    fixture.provider.dispose();
+  });
+
+  it("matches nested multibranch builds advertised by a proxy using their encoded job identity", async () => {
+    const { fixture, reveal, handler } = revealFixture();
+    const internal = "http://jenkins.internal/job/repo/";
+    const branch = "job/feature%252Ffoo/";
+    fixture.jobCollections.set("", [{ name: "repo", url: internal, kind: "multibranch" }]);
+    fixture.jobCollections.set(`${fixture.environmentRef.url}job/repo/`, [
+      { name: "feature%2Ffoo", url: internal + branch, kind: "pipeline" }
+    ]);
+    fixture.builds = createBuildStubs(internal + branch, 3);
+    const url = `${fixture.environmentRef.url}job/repo/${branch}`;
+    await handler.revealBuild(fixture.environmentRef, url, `${url}3/`, 3, () => true);
+    assert.equal(fixture.requestedJobUrl, url);
+    assert.equal(asItem(reveal.mock.calls[0][0]).label, "#3");
+    assert.equal(fixture.buildRequests.length, 1);
+    fixture.provider.dispose();
+  });
+
+  it("leaves filters intact and explains missing jobs without fetching any builds", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.jobFilterActive = true;
+    fixture.filterJobs = () => [];
+    await request(3);
+    assert.equal(fixture.jobFilterActive, true);
+    assert.equal(reveal.mock.calls.length, 0);
+    assert.equal(fixture.buildRequests.length, 0);
+    assert.match(vscodeShim.window.showWarningMessage.mock.calls[0][0], /job and branch filters/);
+    fixture.provider.dispose();
+  });
+
+  it("cancels a stale reveal without paging, focusing the tree, or posting a fallback", async () => {
+    const { fixture, reveal, request } = revealFixture();
+    fixture.builds = createBuildStubs(jobUrl, 150);
+    await request(3, () => fixture.buildRequests.length === 0);
+    assert.equal(fixture.buildRequests.length, 1);
+    assert.equal(reveal.mock.calls.length, 0);
+    assert.equal(vscodeShim.window.showWarningMessage.mock.calls.length, 0);
+    assert.equal(vscodeShim.window.showInformationMessage.mock.calls.length, 0);
+    fixture.provider.dispose();
+  });
+
   it("preserves rendered folder notification targets during internal traversal", async () => {
     const fixture = createProviderFixture();
     const { queueFolder } = await expandToFolders(fixture);
@@ -987,17 +1237,6 @@ describe("JenkinsWorkbenchTreeDataProvider presentation", () => {
     assert.equal(asItem(refreshed).description, "Workspace");
     fixture.provider.dispose();
   });
-
-  function createBuildStubs(jobUrl: string, count: number): BuildInfoStub[] {
-    return Array.from({ length: count }, (_, index) => ({
-      number: count - index,
-      url: `${jobUrl}${count - index}/`,
-      building: false,
-      result: "SUCCESS",
-      timestamp: Date.now(),
-      duration: 1000
-    }));
-  }
 
   it("updates a watched job and running badge while preserving unrelated builds, queue and node rows", async () => {
     const fixture = createProviderFixture();

@@ -29,6 +29,7 @@ export function createBuildDetailsPollingCallbacks(
   hooks: BuildDetailsPollingCallbackHooks
 ): BuildDetailsPollingCallbacks {
   return {
+    hasPendingSelection: () => !!state.pendingSelection,
     getBuilding: () => state.currentDetails?.building,
     getRunTarget: () => state.runTarget,
     hasNewerDisplayedDetails: (details) => state.hasNewerDisplayedDetails(details),

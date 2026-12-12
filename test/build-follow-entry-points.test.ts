@@ -45,9 +45,15 @@ vi.doMock("../src/ui/buildParameterPrompts/RebuildParameterEditor", () => ({
 }));
 
 const { triggerBuildForTarget } = await import("../src/commands/build/BuildTriggerHandlers");
-const { rebuildBuild, rebuildBuildWithChanges, quickReplayBuild } = await import(
-  "../src/commands/build/BuildLifecycleHandlers"
-);
+const {
+  rebuildBuild,
+  rebuildBuildWithChanges,
+  quickReplayBuild,
+  replayBuild,
+  rebuildBuildForTarget,
+  rebuildBuildWithChangesForTarget,
+  quickReplayBuildForTarget
+} = await import("../src/commands/build/BuildLifecycleHandlers");
 const { ReplayBuildWorkflow } = await import("../src/commands/build/ReplayBuildWorkflow");
 const { CurrentBranchActionExecutor } = await import(
   "../src/currentBranch/CurrentBranchActionExecutor"
@@ -326,6 +332,20 @@ describe.each([
     return { action, dataService: { [method]: action } };
   }
 
+  it("resolves path-relative tree endpoints before submission", async () => {
+    const item = createBuildItem();
+    const { action, dataService } = createDataService();
+    const followUp = createFollowUp();
+    await run(dataService as never, followUp.service, createRefreshHost(), {
+      ...item,
+      buildUrl: "job/team/job/app/12/"
+    } as BuildTreeItem);
+    expect(action).toHaveBeenCalledWith(
+      environment,
+      new URL("job/team/job/app/12/", environment.url).href
+    );
+  });
+
   it("prepares the origin before submitting and follows it", async () => {
     const followUp = createFollowUp();
     const { action, dataService } = createDataService();
@@ -451,6 +471,119 @@ describe.each([
   });
 });
 
+const panelTarget = {
+  environment,
+  buildUrl: sourceBuildUrl,
+  buildNumber: 12,
+  sourceUrlKind: "configured" as const,
+  jobUrl,
+  label: "folder/demo #12",
+  jobNameHint: "folder/demo",
+  isBuilding: false
+};
+
+describe.each([
+  { method: "rebuildBuild", run: rebuildBuildForTarget, cause: "rebuild" },
+  { method: "quickReplayBuild", run: quickReplayBuildForTarget, cause: "replay" }
+])("Build Details $method", ({ method, run, cause }) => {
+  it("drops work invalidated while preparing the source job", async () => {
+    const follow = createFollowUp();
+    let current = true;
+    follow.getNextBuildNumber.mockImplementation(async () => {
+      current = false;
+      return 13;
+    });
+    const submit = vi.fn();
+    await run(
+      { [method]: submit, getBuildDetails: vi.fn(async () => ({ number: 12 })) } as never,
+      follow.service,
+      createRefreshHost(),
+      panelTarget,
+      () => current
+    );
+    expect(follow.prepare).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    expect(follow.announceAndFollow).not.toHaveBeenCalled();
+  });
+  it("checks for number reuse after preparation before sending a request", async () => {
+    const follow = createFollowUp();
+    const submit = vi.fn();
+    const getBuildDetails = vi.fn(async () => ({ number: 12, queueId: 55 }));
+    await run(
+      { [method]: submit, getBuildDetails } as never,
+      follow.service,
+      createRefreshHost(),
+      { ...panelTarget, queueId: 54 },
+      () => true
+    );
+    expect(getBuildDetails).toHaveBeenCalledWith(environment, sourceBuildUrl, {
+      statusOnly: true,
+      bypassCache: true
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(follow.announceAndFollow).not.toHaveBeenCalled();
+  });
+  it("keeps the original follow-up when navigation occurs after submission", async () => {
+    const follow = createFollowUp();
+    let current = true;
+    const submit = vi.fn(async () => {
+      current = false;
+    });
+    await run(
+      { [method]: submit, getBuildDetails: vi.fn(async () => ({ number: 12 })) } as never,
+      follow.service,
+      createRefreshHost(),
+      panelTarget,
+      () => current
+    );
+    expect(follow.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceBuildUrl,
+        sourceBuildNumber: 12,
+        sourceUrlKind: "configured",
+        cause
+      })
+    );
+    expect(submit).toHaveBeenCalledWith(environment, sourceBuildUrl, expect.any(Function));
+    expect(follow.announceAndFollow).toHaveBeenCalledTimes(1);
+    expect(follow.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      submit.mock.invocationCallOrder[0]
+    );
+    expect(submit.mock.invocationCallOrder[0]).toBeLessThan(
+      follow.announceAndFollow.mock.invocationCallOrder[0]
+    );
+  });
+});
+
+it("skips stale replay drafts and permits the same build to be opened from the tree", async () => {
+  const follow = createFollowUp();
+  let current = true;
+  const getReplayDefinition = vi.fn(async () => {
+    current = false;
+    return { mainScript: "node {}", loadedScripts: [] };
+  });
+  const drafts = {
+    hasBoundSession: () => false,
+    getSessionForBuild: vi.fn(),
+    createSession: vi.fn(() => ({ sessionId: "draft" })),
+    openSession: vi.fn()
+  };
+  const workflow = new ReplayBuildWorkflow(
+    { getReplayDefinition } as never,
+    drafts as never,
+    follow.service
+  );
+  await workflow.openReplay(panelTarget, () => current);
+  expect(drafts.createSession).not.toHaveBeenCalled();
+  expect(showInformationMessage).not.toHaveBeenCalled();
+  await replayBuild(workflow, panelTarget as unknown as BuildTreeItem);
+  expect(drafts.openSession).toHaveBeenCalledExactlyOnceWith({
+    sessionId: "draft",
+    completion: { result: undefined }
+  });
+  expect(follow.prepare).not.toHaveBeenCalled();
+});
+
 describe("rebuildBuildWithChanges", () => {
   const queueRequest = { kind: "queue", environment, jobUrl, label: "folder/demo" };
   const payload = { fields: [{ name: "VERSION", value: "2.3.1" }], files: [] };
@@ -465,7 +598,7 @@ describe("rebuildBuildWithChanges", () => {
     } as unknown as BuildTreeItem;
   }
 
-  function createDataService(options?: { parameters?: unknown[] }) {
+  function createDataService(options?: { parameters?: unknown[]; queueId?: number }) {
     return {
       getJobParameters: vi.fn(
         async () => options?.parameters ?? [{ name: "VERSION", kind: "string" }]
@@ -473,6 +606,7 @@ describe("rebuildBuildWithChanges", () => {
       getBuildDetails: vi.fn(async () => ({
         number: 12,
         url: sourceBuildUrl,
+        queueId: options?.queueId,
         actions: [{ parameters: [{ name: "VERSION", value: "2.3.0" }] }]
       })),
       triggerBuildWithParameters: vi.fn(async () => {
@@ -587,6 +721,95 @@ describe("rebuildBuildWithChanges", () => {
     }
   );
 
+  it("uses the same parameter editor and cancels if navigation occurs during editing", async () => {
+    const follow = createFollowUp();
+    const data = createDataService();
+    let current = true;
+    promptRebuildParameterChanges.mockImplementationOnce(async () => {
+      current = false;
+      return payload;
+    });
+    await rebuildBuildWithChangesForTarget(
+      data as never,
+      follow.service,
+      createRefreshHost(),
+      panelTarget,
+      () => current
+    );
+    expect(promptRebuildParameterChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ jobUrl, sourceBuildNumber: 12 })
+    );
+    expect(follow.prepare).not.toHaveBeenCalled();
+    expect(data.triggerBuildWithParameters).not.toHaveBeenCalled();
+  });
+
+  it.each([{ result: "FAILURE", building: false }, { building: true }])(
+    "rejects contradictory parameters %o before prompting",
+    async (observation) => {
+      const follow = createFollowUp();
+      const data = createDataService();
+      const observed = { ...(await data.getBuildDetails()), ...observation };
+      data.getBuildDetails.mockResolvedValueOnce(observed);
+      await rebuildBuildWithChangesForTarget(
+        data as never,
+        follow.service,
+        createRefreshHost(),
+        { ...panelTarget, result: "SUCCESS" },
+        () => true
+      );
+      expect(promptRebuildParameterChanges).not.toHaveBeenCalled();
+      expect(data.triggerBuildWithParameters).not.toHaveBeenCalled();
+      expect(follow.prepare).not.toHaveBeenCalled();
+    }
+  );
+  it("carries the seeded completed result through submission", async () => {
+    const follow = createFollowUp();
+    const data = createDataService();
+    const initial = { ...(await data.getBuildDetails()), building: false, result: "SUCCESS" };
+    const observed = { ...initial, result: "FAILURE" };
+    data.getBuildDetails.mockResolvedValueOnce(initial).mockResolvedValueOnce(observed);
+    promptRebuildParameterChanges.mockResolvedValueOnce(payload);
+    await rebuildBuildWithChangesForTarget(
+      data as never,
+      follow.service,
+      createRefreshHost(),
+      panelTarget,
+      () => true
+    );
+    expect(promptRebuildParameterChanges).toHaveBeenCalledOnce();
+    expect(data.triggerBuildWithParameters).not.toHaveBeenCalled();
+    expect(follow.announceAndFollow).not.toHaveBeenCalled();
+  });
+
+  it("pins a queue first seen when seeding parameters through the editor", async () => {
+    const follow = createFollowUp();
+    const data = createDataService({ queueId: 55 });
+    data.getBuildDetails.mockResolvedValueOnce({ ...(await data.getBuildDetails()), queueId: 54 });
+    promptRebuildParameterChanges.mockResolvedValueOnce(payload);
+    await rebuildBuildWithChangesForTarget(
+      data as never,
+      follow.service,
+      createRefreshHost(),
+      panelTarget,
+      () => true
+    );
+    expect(follow.prepare).toHaveBeenCalledOnce();
+    expect(data.triggerBuildWithParameters).not.toHaveBeenCalled();
+    expect(follow.announceAndFollow).not.toHaveBeenCalled();
+  });
+
+  it("does not seed a rebuild from a different run at the same numbered URL", async () => {
+    const follow = createFollowUp();
+    const data = createDataService({ queueId: 55 });
+    await rebuildBuildWithChangesForTarget(data as never, follow.service, createRefreshHost(), {
+      ...panelTarget,
+      queueId: 54
+    });
+    expect(promptRebuildParameterChanges).not.toHaveBeenCalled();
+    expect(follow.prepare).not.toHaveBeenCalled();
+    expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining("different build"));
+  });
+
   it("submits nothing when the editor is cancelled", async () => {
     promptRebuildParameterChanges.mockResolvedValueOnce(undefined);
     const followUp = createFollowUp();
@@ -652,6 +875,7 @@ describe("rebuildBuildWithChanges", () => {
 describe("ReplayBuildWorkflow.runDraft", () => {
   const session: ReplayDraftSession = {
     sessionId: "session-1",
+    queueId: 54,
     buildKey: "key",
     environment,
     buildUrl: sourceBuildUrl,
@@ -681,13 +905,194 @@ describe("ReplayBuildWorkflow.runDraft", () => {
       discardSession: vi.fn(async () => true)
     };
     const refreshHost = createRefreshHost();
+    const getBuildDetails = vi.fn(async () => ({ number: 12, queueId: 54 }));
+    const currentController = vi.fn(() => true);
     const workflow = new ReplayBuildWorkflow(
-      { runReplay } as never,
+      { runReplay, getBuildDetails } as never,
       draftManager as never,
-      followUp.service
+      followUp.service,
+      currentController
     );
-    return { workflow, followUp, runReplay, draftManager, refreshHost };
+    return {
+      workflow,
+      followUp,
+      runReplay,
+      draftManager,
+      refreshHost,
+      getBuildDetails,
+      currentController
+    };
   }
+
+  it.each([54, 55, undefined])(
+    "resolves anonymous replay selections after a failed submission before reopening queue %s",
+    async (queueId) => {
+      const draft: ReplayDraftSession = { ...session, queueId: undefined };
+      const manager = {
+        hasBoundSession: () => draft.queueId !== undefined,
+        getSessionForBuild: vi.fn((_env, _url, id?: number) =>
+          draft.queueId === id ? draft : undefined
+        ),
+        createSession: vi.fn((_env, _url, _label, _definition, _number, id?: number) => ({
+          ...session,
+          sessionId: "other",
+          queueId: id
+        })),
+        openSession: vi.fn(),
+        bindQueueId: vi.fn((current: ReplayDraftSession, id: number) => {
+          current.queueId = id;
+          return true;
+        }),
+        getSessionForUri: vi.fn(() => draft),
+        buildSubmissionPayload: vi.fn(() => ({ mainScript: "unsaved edits", loadedScripts: [] })),
+        discardSession: vi.fn()
+      };
+      const data = {
+        getReplayDefinition: vi.fn(async () => ({ mainScript: "original", loadedScripts: [] })),
+        getBuildDetails: vi
+          .fn()
+          .mockResolvedValueOnce({ number: 12, queueId: 54 })
+          .mockResolvedValue({ number: 12, queueId }),
+        runReplay: vi.fn().mockRejectedValue(new Error("denied"))
+      };
+      const workflow = new ReplayBuildWorkflow(
+        data as never,
+        manager as never,
+        createFollowUp().service
+      );
+      await workflow.runDraft(createRefreshHost(), draftUri);
+      expect(draft.queueId).toBe(54);
+      await workflow.openReplay(panelTarget);
+      expect(data.getBuildDetails).toHaveBeenCalledTimes(2);
+      expect(manager.createSession).toHaveBeenCalledTimes(queueId === 55 ? 1 : 0);
+      if (queueId === 54) expect(manager.openSession).toHaveBeenCalledExactlyOnceWith(draft);
+      if (queueId === 55)
+        expect(manager.openSession).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ queueId: 55 })
+        );
+      if (queueId === undefined) expect(manager.openSession).not.toHaveBeenCalled();
+    }
+  );
+  it("submits a draft only once during overlapping requests", async () => {
+    const { workflow, refreshHost, followUp, runReplay } = createWorkflow({});
+    await Promise.all([
+      workflow.runDraft(refreshHost, draftUri),
+      workflow.runDraft(refreshHost, draftUri)
+    ]);
+    expect(runReplay).toHaveBeenCalledOnce();
+    expect(followUp.prepare).toHaveBeenCalledOnce();
+    expect(followUp.announceAndFollow).toHaveBeenCalledOnce();
+  });
+  it.each(["definition", "editor", "reuse"])(
+    "retains a queue learned during replay %s",
+    async (stage) => {
+      const active = Object.assign(() => true, {
+        evidence: { ...panelTarget, queueId: stage === "reuse" ? 54 : undefined }
+      });
+      const draft: ReplayDraftSession = { ...session, queueId: undefined };
+      let exists = stage === "reuse";
+      const manager = {
+        hasBoundSession: () => false,
+        getSessionForBuild: vi.fn((_env, _url, id?: number) =>
+          exists && draft.queueId === id ? draft : undefined
+        ),
+        createSession: vi.fn((_env, _url, _label, _definition, _number, queueId?: number) => {
+          exists = true;
+          draft.queueId = queueId;
+          return draft;
+        }),
+        openSession: vi.fn(async () => {
+          if (stage === "editor") active.evidence.queueId = 54;
+        }),
+        bindQueueId: vi.fn((current: ReplayDraftSession, id: number) => {
+          current.queueId = id;
+          return true;
+        }),
+        getSessionForUri: vi.fn(() => draft),
+        buildSubmissionPayload: vi.fn(() => ({ mainScript: "node {}", loadedScripts: [] })),
+        discardSession: vi.fn()
+      };
+      const data = {
+        getReplayDefinition: vi.fn(async () => {
+          if (stage === "definition") active.evidence.queueId = 54;
+          return {};
+        }),
+        getBuildDetails: vi.fn(async () => ({ number: 12, queueId: 55 })),
+        runReplay: vi.fn()
+      };
+      const workflow = new ReplayBuildWorkflow(
+        data as never,
+        manager as never,
+        createFollowUp().service
+      );
+      await workflow.openReplay(panelTarget, active);
+      expect(draft.queueId).toBe(54);
+      await workflow.openReplay({ ...panelTarget, queueId: 54 });
+      expect(manager.createSession).toHaveBeenCalledTimes(stage === "reuse" ? 0 : 1);
+      await workflow.runDraft(createRefreshHost(), draftUri);
+      expect(data.runReplay).not.toHaveBeenCalled();
+    }
+  );
+  it.each([{ building: true }, { building: false, result: "FAILURE" }])(
+    "keeps completed source evidence when a queue-less draft would replay %o",
+    async (observed) => {
+      const draft: ReplayDraftSession = { ...session, queueId: undefined };
+      const manager = {
+        hasBoundSession: () => false,
+        getSessionForBuild: vi
+          .fn()
+          .mockReturnValueOnce(undefined)
+          .mockReturnValueOnce(undefined)
+          .mockReturnValue(draft),
+        createSession: vi.fn(() => draft),
+        openSession: vi.fn(),
+        getSessionForUri: vi.fn(() => draft),
+        buildSubmissionPayload: vi.fn(() => ({ mainScript: "node {}", loadedScripts: [] })),
+        discardSession: vi.fn()
+      };
+      const data = {
+        getReplayDefinition: vi.fn(async () => ({ mainScript: "node {}", loadedScripts: [] })),
+        getBuildDetails: vi.fn(async () => ({ number: 12, ...observed })),
+        runReplay: vi.fn()
+      };
+      const follow = createFollowUp();
+      const workflow = new ReplayBuildWorkflow(data as never, manager as never, follow.service);
+      await workflow.openReplay({ ...panelTarget, result: "SUCCESS" }, () => true);
+      expect(manager.createSession).toHaveBeenCalledOnce();
+      expect(draft.completion).toEqual({ result: "SUCCESS" });
+      await workflow.openReplay(panelTarget);
+      await workflow.runDraft(createRefreshHost(), draftUri);
+      expect(data.getBuildDetails).toHaveBeenCalledOnce();
+      expect(data.runReplay).not.toHaveBeenCalled();
+      expect(manager.discardSession).not.toHaveBeenCalled();
+      expect(follow.announceAndFollow).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["controller", "queue", "number"])(
+    "retains drafts and refuses stale %s at submission",
+    async (reason) => {
+      const {
+        workflow,
+        refreshHost,
+        getBuildDetails,
+        currentController,
+        runReplay,
+        draftManager,
+        followUp
+      } = createWorkflow({});
+      if (reason === "controller") currentController.mockReturnValue(false);
+      else
+        getBuildDetails.mockResolvedValue({
+          number: reason === "number" ? 13 : 12,
+          queueId: reason === "queue" ? 55 : 54
+        });
+      await workflow.runDraft(refreshHost, draftUri);
+      expect(runReplay).not.toHaveBeenCalled();
+      expect(draftManager.discardSession).not.toHaveBeenCalled();
+      expect(followUp.announceAndFollow).not.toHaveBeenCalled();
+    }
+  );
 
   it("prepares the cause origin inside the progress before running the replay", async () => {
     const { workflow, followUp, runReplay, refreshHost } = createWorkflow({ queueLocation });
@@ -695,10 +1100,15 @@ describe("ReplayBuildWorkflow.runDraft", () => {
     await workflow.runDraft(refreshHost, draftUri);
 
     expect(followUp.prepare).toHaveBeenCalledWith(request);
-    expect(runReplay).toHaveBeenCalledWith(environment, sourceBuildUrl, {
-      mainScript: "node {}",
-      loadedScripts: []
-    });
+    expect(runReplay).toHaveBeenCalledWith(
+      environment,
+      sourceBuildUrl,
+      {
+        mainScript: "node {}",
+        loadedScripts: []
+      },
+      expect.any(Function)
+    );
     expect(callOrder).toEqual([
       "withProgress:start",
       "getNextBuildNumber",

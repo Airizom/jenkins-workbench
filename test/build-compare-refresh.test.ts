@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import type * as vscode from "vscode";
+import * as vscode from "vscode";
 import { afterEach, describe, it, vi } from "vitest";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
+import { BuildComparePanel } from "../src/panels/BuildComparePanel";
 import type { BuildCompareOptions } from "../src/panels/buildCompare/BuildCompareOptions";
 import { BuildComparePanelController } from "../src/panels/buildCompare/BuildComparePanelController";
 import {
@@ -121,7 +122,131 @@ async function loadWithPendingConsole() {
   return { controller, backend, posted, completeConsole };
 }
 
+describe("Build Compare webview messages", () => {
+  it("replays the console only for a ready message", () => {
+    const ready = vi.spyOn(BuildComparePanelController.prototype, "handleWebviewReady");
+    const messages = new vscode.EventEmitter<unknown>();
+    const panel = { onDidDispose: vi.fn(), webview: { onDidReceiveMessage: messages.event } };
+    try {
+      Reflect.construct(BuildComparePanel, [panel, vscode.Uri.file("/extension"), {}]);
+      messages.fire({ type: "unknown" });
+      assert.equal(ready.mock.calls.length, 0);
+      messages.fire({ type: "buildCompareReady" });
+      assert.equal(ready.mock.calls.length, 1);
+    } finally {
+      messages.dispose();
+      ready.mockRestore();
+    }
+  });
+});
+
 describe("BuildComparePanelController.refresh", () => {
+  it("refreshes and swaps advertised URLs outside the configured proxy mount", async () => {
+    const { panel } = createPanel();
+    const controller = new BuildComparePanelController(panel, {} as vscode.Uri);
+    const environment = { ...ENVIRONMENT, url: `${ENVIRONMENT.url}jenkins/` };
+    const backend = createBackend(() => false);
+    const read = vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
+      number: url === BASELINE_URL ? 1 : 2,
+      url,
+      queueId: url === BASELINE_URL ? 53 : 54,
+      building: false,
+      result: "SUCCESS"
+    }));
+    vi.spyOn(BuildComparePanelView.prototype, "resolveAssetsAndRenderLoading").mockReturnValue({
+      scriptUri: "",
+      styleUris: []
+    });
+    vi.spyOn(BuildComparePanelView.prototype, "renderModel").mockImplementation(() => {});
+    const expectedRuns = new Map();
+    try {
+      await controller.load(backend, OPTIONS, environment, BASELINE_URL, TARGET_URL, {
+        expectedRuns
+      });
+      for (const [first, second] of [
+        [BASELINE_URL, TARGET_URL],
+        [TARGET_URL, BASELINE_URL]
+      ]) {
+        assert.equal(
+          await controller.refresh(backend, OPTIONS, environment, first, second, {
+            panelState,
+            expectedRuns
+          }),
+          true
+        );
+        assert.deepEqual(
+          read.mock.calls.slice(-2).map((call) => call[1]),
+          [first, second]
+        );
+      }
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it.each([
+    { swap: true, seeded: false },
+    { swap: false, seeded: false },
+    { swap: true, seeded: true },
+    { swap: false, seeded: true }
+  ])("retains queue evidence from the first successful load %o", async ({ swap, seeded }) => {
+    const { panel, posted } = createPanel();
+    const controller = new BuildComparePanelController(panel, {} as vscode.Uri);
+    const backend = createBackend(() => false);
+    let queueId = 53;
+    vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
+      number: url === BASELINE_URL ? 1 : 2,
+      url,
+      queueId: url === BASELINE_URL ? queueId : 54,
+      building: false,
+      result: "SUCCESS"
+    }));
+    vi.spyOn(BuildComparePanelView.prototype, "resolveAssetsAndRenderLoading").mockReturnValue({
+      scriptUri: "",
+      styleUris: []
+    });
+    vi.spyOn(BuildComparePanelView.prototype, "renderModel").mockImplementation(() => {});
+    const expectedRuns = new Map([
+      [BASELINE_URL, { buildNumber: 1, completion: {} }],
+      [TARGET_URL, { buildNumber: 2, completion: {} }]
+    ]);
+    if (!seeded) expectedRuns.clear();
+    try {
+      await controller.load(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+        expectedRuns
+      });
+      assert.deepEqual(expectedRuns.get(BASELINE_URL), {
+        buildNumber: 1,
+        queueId: 53,
+        completion: { result: "SUCCESS" }
+      });
+      assert.deepEqual(expectedRuns.get(TARGET_URL), {
+        buildNumber: 2,
+        queueId: 54,
+        completion: { result: "SUCCESS" }
+      });
+      queueId = 60;
+      await assert.rejects(
+        controller.refresh(
+          backend,
+          OPTIONS,
+          ENVIRONMENT,
+          swap ? TARGET_URL : BASELINE_URL,
+          swap ? BASELINE_URL : TARGET_URL,
+          { panelState, expectedRuns }
+        ),
+        /different or incomplete/
+      );
+      assert.equal(
+        posted.some(
+          (message) => (message as BuildCompareOutgoingMessage).type === "updateBuildCompare"
+        ),
+        false
+      );
+    } finally {
+      controller.dispose();
+    }
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it("aborts both console requests on disposal and posts no stale result", async () => {

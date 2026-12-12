@@ -1,5 +1,6 @@
-import { BuildActionError, JenkinsRequestError } from "../errors";
+import { BuildActionError, CancellationError, JenkinsRequestError } from "../errors";
 import type { JenkinsClient } from "../JenkinsClient";
+import type { BuildMutationGuard } from "./JenkinsDataTypes";
 
 const DELETE_REFUSED_MESSAGE =
   "Jenkins did not delete the build. It may be kept forever or protected by a dependency.";
@@ -12,24 +13,32 @@ const KEEP_FOREVER_REFUSED_MESSAGE =
 export async function deleteBuildWithRetention(
   client: JenkinsClient,
   buildUrl: string,
-  releaseKeep = false
+  releaseKeep = false,
+  active?: BuildMutationGuard
 ): Promise<void> {
+  if (!releaseKeep && active) {
+    const confirmed = await client.getBuildDetails(buildUrl, { managementOnly: true });
+    active.verifyRun(confirmed);
+    if (confirmed.building || confirmed.keepLog)
+      throw new BuildActionError(
+        "The build is now running or kept forever. Refresh the build before deleting it.",
+        "unknown"
+      );
+  }
   const released = releaseKeep
-    ? (await applyBuildKeepForever(client, buildUrl, false)).changed
+    ? (await applyBuildKeepForever(client, buildUrl, false, active)).changed
     : false;
   try {
-    await deleteBuildAndVerify(client, buildUrl);
+    if (active && !active.isCurrent()) throw new CancellationError();
+    await deleteBuildAndVerify(client, buildUrl, active);
   } catch (error) {
     if (released) {
-      await restoreBuildKeepForever(client, buildUrl);
+      // Restore retention even after navigation, but never toggle a replacement run.
+      const rollback = active && { ...active, isCurrent: () => true };
+      await restoreBuildKeepForever(client, buildUrl, rollback);
     }
     throw error;
   }
-}
-
-async function readBuildKeepLog(client: JenkinsClient, buildUrl: string): Promise<boolean> {
-  const details = await client.getBuildDetails(buildUrl, { managementOnly: true });
-  return Boolean(details.keepLog);
 }
 
 /**
@@ -39,14 +48,20 @@ async function readBuildKeepLog(client: JenkinsClient, buildUrl: string): Promis
 export async function applyBuildKeepForever(
   client: JenkinsClient,
   buildUrl: string,
-  keep: boolean
+  keep: boolean,
+  active?: BuildMutationGuard
 ): Promise<{ value: boolean; changed: boolean }> {
-  const original = await readBuildKeepLog(client, buildUrl);
+  const details = await client.getBuildDetails(buildUrl, { managementOnly: true });
+  const original = Boolean(details.keepLog);
+  active?.verifyRun(details);
+  if (active && !active.isCurrent()) throw new CancellationError();
   if (original === keep) {
     return { value: keep, changed: false };
   }
-  await client.toggleBuildKeepLog(buildUrl);
-  const updated = await readBuildKeepLog(client, buildUrl);
+  await client.toggleBuildKeepLog(buildUrl, ...(active ? [active.isCurrent] : []));
+  const verified = await client.getBuildDetails(buildUrl, { managementOnly: true });
+  active?.verifyRun(verified);
+  const updated = Boolean(verified.keepLog);
   if (updated === original) {
     // Exported keepLog is `getWhyKeepLog() != null`, so a build kept only by a
     // dependency reports true while its own flag is false. The toggle then set
@@ -62,18 +77,27 @@ export async function applyBuildKeepForever(
   return { value: updated, changed: true };
 }
 
-async function restoreBuildKeepForever(client: JenkinsClient, buildUrl: string): Promise<void> {
+async function restoreBuildKeepForever(
+  client: JenkinsClient,
+  buildUrl: string,
+  guard?: BuildMutationGuard
+): Promise<void> {
   try {
-    await applyBuildKeepForever(client, buildUrl, true);
+    await applyBuildKeepForever(client, buildUrl, true, guard);
   } catch {
     // The delete error is the one worth reporting; the caller's refresh shows the real state.
   }
 }
 
-async function deleteBuildAndVerify(client: JenkinsClient, buildUrl: string): Promise<void> {
-  await client.deleteBuild(buildUrl);
+async function deleteBuildAndVerify(
+  client: JenkinsClient,
+  buildUrl: string,
+  guard?: BuildMutationGuard
+): Promise<void> {
+  await client.deleteBuild(buildUrl, ...(guard ? [guard.isCurrent] : []));
   try {
-    await client.getBuildDetails(buildUrl, { statusOnly: true });
+    const details = await client.getBuildDetails(buildUrl, { statusOnly: true });
+    guard?.verifyRun(details);
   } catch (error) {
     if (error instanceof JenkinsRequestError && error.statusCode === 404) {
       return;

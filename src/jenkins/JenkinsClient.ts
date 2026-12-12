@@ -1,4 +1,7 @@
-import type { JenkinsBuildTriggerOptions } from "./client/JenkinsBuildsApi";
+import type {
+  JenkinsBuildListOptions,
+  JenkinsBuildTriggerOptions
+} from "./client/JenkinsBuildsApi";
 import { JenkinsBuildsApi } from "./client/JenkinsBuildsApi";
 import type {
   EnvironmentProbeId,
@@ -179,13 +182,7 @@ export class JenkinsClient
   async getBuilds(
     jobUrl: string,
     limit = 20,
-    options?: {
-      includeDetails?: boolean;
-      includeParameters?: boolean;
-      includeRevisions?: boolean;
-      includeDescription?: boolean;
-      offset?: number;
-    }
+    options?: JenkinsBuildListOptions
   ): Promise<JenkinsBuild[]> {
     return this.buildsApi.getBuilds(jobUrl, limit, options);
   }
@@ -455,49 +452,55 @@ export class JenkinsClient
 
   async triggerBuild(
     jobUrl: string,
-    options: JenkinsBuildTriggerOptions
+    options: JenkinsBuildTriggerOptions,
+    isCurrent?: () => boolean
   ): Promise<{ queueLocation?: string }> {
-    return this.buildsApi.triggerBuild(jobUrl, options);
+    return this.buildsApi.triggerBuild(jobUrl, options, isCurrent);
   }
 
-  async stopBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.stopBuild(buildUrl);
+  async stopBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.stopBuild(buildUrl, isCurrent);
   }
 
-  async terminateBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.terminateBuild(buildUrl);
+  async terminateBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.terminateBuild(buildUrl, isCurrent);
   }
 
-  async killBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.killBuild(buildUrl);
+  async killBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.killBuild(buildUrl, isCurrent);
   }
 
   async getBuildStopState(buildUrl: string): Promise<JenkinsBuildStopState> {
     return this.buildsApi.getBuildStopState(buildUrl);
   }
 
-  async deleteBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.deleteBuild(buildUrl);
+  async deleteBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.deleteBuild(buildUrl, isCurrent);
   }
 
-  async toggleBuildKeepLog(buildUrl: string): Promise<void> {
-    await this.buildsApi.toggleBuildKeepLog(buildUrl);
+  async toggleBuildKeepLog(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.toggleBuildKeepLog(buildUrl, isCurrent);
   }
 
-  async submitBuildDescription(buildUrl: string, description: string): Promise<void> {
-    await this.buildsApi.submitBuildDescription(buildUrl, description);
+  async submitBuildDescription(
+    buildUrl: string,
+    description: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.buildsApi.submitBuildDescription(buildUrl, description, isCurrent);
   }
 
   async submitBuildDisplayName(
     buildUrl: string,
     displayName: string,
-    description: string
+    description: string,
+    isCurrent?: () => boolean
   ): Promise<void> {
-    await this.buildsApi.submitBuildDisplayName(buildUrl, displayName, description);
+    await this.buildsApi.submitBuildDisplayName(buildUrl, displayName, description, isCurrent);
   }
 
-  async quickReplayBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.quickReplayBuild(buildUrl);
+  async quickReplayBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.quickReplayBuild(buildUrl, isCurrent);
   }
 
   async getReplayDefinition(buildUrl: string): Promise<JenkinsReplayDefinition> {
@@ -506,13 +509,14 @@ export class JenkinsClient
 
   async runReplay(
     buildUrl: string,
-    payload: JenkinsReplaySubmissionPayload
+    payload: JenkinsReplaySubmissionPayload,
+    isCurrent?: () => boolean
   ): Promise<JenkinsReplayResult> {
-    return this.buildsApi.runReplay(buildUrl, payload);
+    return this.buildsApi.runReplay(buildUrl, payload, isCurrent);
   }
 
-  async rebuildBuild(buildUrl: string): Promise<void> {
-    await this.buildsApi.rebuildBuild(buildUrl);
+  async rebuildBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
+    await this.buildsApi.rebuildBuild(buildUrl, isCurrent);
   }
 
   async getRestartFromStageInfo(buildUrl: string): Promise<JenkinsRestartFromStageInfo> {

@@ -11,7 +11,8 @@ const REVISION_FIELDS =
 const BUILD_ACTION_CAUSE_FIELD =
   "causes[_class,shortDescription,userId,userName,upstreamProject,upstreamUrl,upstreamBuild]";
 const BUILD_ACTION_PARAMETER_FIELD = "parameters[name,value]";
-const BUILD_MANAGEMENT_FIELDS = "number,url,building,keepLog,displayName,description";
+const BUILD_MANAGEMENT_FIELDS =
+  "number,url,queueId,result,building,keepLog,displayName,description";
 
 export function buildBuildsTree(options?: {
   offset?: number;
@@ -57,7 +58,7 @@ export function buildBuildDetailsTree(options?: {
     return BUILD_MANAGEMENT_FIELDS;
   }
   if (options?.revisionsOnly) {
-    return `number,url,result,building,timestamp,actions[${REVISION_FIELDS}]`;
+    return `number,url,queueId,result,building,timestamp,actions[${REVISION_FIELDS}]`;
   }
   if (options?.statusOnly) {
     return "number,url,queueId,result,building";
@@ -69,7 +70,7 @@ export function buildBuildDetailsTree(options?: {
     includeParameters: options?.includeParameters
   });
   return [
-    "number,url,queueId,result,building,timestamp,duration,estimatedDuration,",
+    "_class,number,url,queueId,result,building,timestamp,duration,estimatedDuration,",
     "keepLog,displayName,fullDisplayName,description,culprits[fullName],",
     "artifacts[fileName,relativePath],",
     `${BUILD_CHANGE_SET_FIELDS.join(",")},`,

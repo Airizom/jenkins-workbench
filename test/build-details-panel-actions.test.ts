@@ -1,3 +1,5 @@
+import { panelBuildActionTarget } from "../src/panels/buildDetails/BuildDetailsActionTarget";
+import type { BuildAction } from "../src/panels/buildDetails/shared/BuildActionContracts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it, vi } from "vitest";
 import type { ArtifactActionRequest } from "../src/ui/ArtifactActionHandler";
@@ -45,6 +47,9 @@ vi.doMock("vscode", () => ({
   }
 }));
 
+const { BuildDetailsActionService } = await import(
+  "../src/commands/build/BuildDetailsActionService"
+);
 const { BuildDetailsPanelActions } = await import(
   "../src/panels/buildDetails/BuildDetailsPanelActions"
 );
@@ -70,6 +75,10 @@ function createActions(options?: {
   tracker?: InstanceType<typeof BuildCompletionTracker>;
   rejectError?: Error;
   details?: Partial<JenkinsBuildDetails> & { number: number };
+  execute?: InstanceType<typeof BuildDetailsActionService>["execute"];
+  getLoadToken?: () => number;
+  canStartAction?: () => boolean;
+  isCurrentController?: () => boolean;
   workflowResult?: ManagementResult;
   workflowError?: Error;
   withoutWorkflow?: boolean;
@@ -84,13 +93,14 @@ function createActions(options?: {
   const statusRefreshes: number[] = [];
   const fullEnvironmentRefresh = vi.fn(() => ({ executed: true }));
   const workflowCalls: Array<{ method: string; target: unknown; keep?: boolean }> = [];
-  const workflowMethod = (method: string) => async (target: unknown, keep?: boolean) => {
-    workflowCalls.push(keep === undefined ? { method, target } : { method, target, keep });
-    if (options?.workflowError) {
-      throw options.workflowError;
-    }
-    return options?.workflowResult ?? "unchanged";
-  };
+  const workflowMethod =
+    (method: string) => async (target: unknown, keep?: boolean | (() => boolean)) => {
+      workflowCalls.push(typeof keep !== "boolean" ? { method, target } : { method, target, keep });
+      if (options?.workflowError) {
+        throw options.workflowError;
+      }
+      return options?.workflowResult ?? "unchanged";
+    };
   const workflow = {
     setKeepForever: workflowMethod("setKeepForever"),
     editBuild: workflowMethod("editBuild"),
@@ -131,7 +141,11 @@ function createActions(options?: {
     getCurrentDetails: () => state.currentDetails,
     getRunningFollowTarget: () => state.getRunningFollowTarget(),
     getFollowTargetToken: () => state.followTargetToken,
-    getLoadToken: () => 1,
+    getLoadToken: options?.getLoadToken ?? (() => 1),
+    hasPendingSelection: () => !!state.pendingSelection,
+    getActionTargetToken: () => state.actionTargetToken,
+    retainActionQueueId: (queueId: number) => state.retainActionQueueId(queueId),
+    getBuildActionTarget: () => panelBuildActionTarget(state),
     getPipelineRestartAvailability: () => "supported",
     getPipelineRestartEnabled: () => true,
     getPipelineRestartableStages: () => ["Deploy"],
@@ -173,7 +187,17 @@ function createActions(options?: {
     },
     getRefreshHost: () => ({ fullEnvironmentRefresh }),
     getTestSourceNavigationUiService: () => undefined,
-    getBuildManagementWorkflow: () => (options?.withoutWorkflow ? undefined : (workflow as never)),
+    getBuildActions: () =>
+      options?.withoutWorkflow
+        ? undefined
+        : options?.execute
+          ? { execute: options.execute }
+          : new BuildDetailsActionService({
+              historyDependencies: {},
+              management: workflow
+            } as never),
+    isCurrentController: options?.isCurrentController ?? (() => true),
+    canStartAction: options?.canStartAction ?? (() => true),
     getBuildFollowUp: () => options?.buildFollowUp as never
   });
   const coordinator = new BuildDetailsCompletionCoordinator(
@@ -1399,6 +1423,29 @@ describe("BuildDetailsPanelActions", () => {
     assert.deepEqual(posted, [{ type: "pendingInputActionComplete", inputId: "deploy" }]);
   });
 
+  it("withholds pending inputs while the numbered selection is unverified", async () => {
+    const { actions, state, rejects } = createActions();
+    state.resetForLoad(environment, "https://jenkins.example/job/app/9/", "verify", {
+      buildNumber: 9,
+      queueId: 54
+    });
+    await assert.rejects(
+      state.readBuildDetails(async () => ({
+        number: 9,
+        building: true,
+        queueId: 55,
+        url: state.currentBuildUrl as string
+      })),
+      /selected build/
+    );
+    const pendingInputs = [{ id: "deploy", message: "Deploy?", parameters: [] }];
+    state.applyInitialState({ errors: [], pendingInputs }, undefined, undefined);
+    state.setPendingInputs(pendingInputs);
+    assert.deepEqual(state.currentPendingInputs, []);
+    await actions.handleRejectInput({ inputId: "deploy" });
+    assert.deepEqual(rejects, []);
+    assert.match(errorMessages.at(-1) ?? "", /not ready/);
+  });
   it("opens the panel build's Jenkins input page for browser-only inputs", async () => {
     openedUrls.length = 0;
     const { actions, posted } = createActions();
@@ -1427,24 +1474,44 @@ describe("BuildDetailsPanelActions build management", () => {
     errorMessages.length = 0;
   });
 
-  const complete = { type: "buildManagementActionComplete" };
+  const job = {
+    jobNameHint: "app",
+    jobUrl: "https://jenkins.example/job/app/",
+    sourceUrlKind: "configured",
+    pipeline: undefined
+  };
+  const ids = { loadToken: 1, targetToken: 2, requestId: "id" };
+  const complete = { type: "buildActionComplete", ...ids };
+  const request = (action: BuildAction) => ({ type: "runBuildAction", ...ids, action }) as const;
 
   it.each([
-    [{ type: "setKeepForever", keep: true }, "setKeepForever", true],
-    [{ type: "setKeepForever", keep: false }, "setKeepForever", false],
-    [{ type: "editBuild" }, "editBuild", undefined],
-    [{ type: "deleteBuild" }, "deleteBuild", undefined]
+    [request("keepForever"), "setKeepForever", true],
+    [request("releaseKeep"), "setKeepForever", false],
+    [request("editBuild"), "editBuild", undefined],
+    [request("deleteBuild"), "deleteBuild", undefined]
   ] as const)(
     "routes %o to the shared workflow with the panel's build",
     async (message, method, keep) => {
-      const { actions, workflowCalls, posted } = createActions();
+      const { actions, workflowCalls, posted } = createActions({
+        details: {
+          number: 9,
+          building: false,
+          result: "SUCCESS",
+          keepLog: keep === false,
+          fullDisplayName: "app #9"
+        }
+      });
 
-      await actions.handleBuildManagement(message);
+      await actions.handleBuildAction(message);
 
       const target = {
+        ...job,
         environment,
         buildUrl: "https://jenkins.example/job/app/9/",
+        buildNumber: 9,
+        queueId: undefined,
         label: "app #9",
+        result: "SUCCESS",
         isBuilding: false
       };
       assert.deepEqual(workflowCalls, [
@@ -1456,42 +1523,42 @@ describe("BuildDetailsPanelActions build management", () => {
 
   it("labels the target from the display name or number and marks running builds", async () => {
     const named = createActions({ details: { number: 9, displayName: "#9", building: true } });
-    await named.actions.handleBuildManagement({ type: "editBuild" });
+    await named.actions.handleBuildAction(request("editBuild"));
     assert.deepEqual(named.workflowCalls[0]?.target, {
+      ...job,
       environment,
       buildUrl: "https://jenkins.example/job/app/9/",
+      buildNumber: 9,
+      queueId: undefined,
       label: "#9",
+      result: undefined,
       isBuilding: true
     });
 
     const numbered = createActions({ details: { number: 9 } });
-    await numbered.actions.handleBuildManagement({ type: "editBuild" });
+    await numbered.actions.handleBuildAction(request("editBuild"));
     assert.equal((numbered.workflowCalls[0]?.target as { label?: string })?.label, "#9");
   });
 
-  it("applies the keep state from the message instead of the panel's loaded state", async () => {
-    const kept = createActions({
-      details: { number: 9, fullDisplayName: "app #9", building: false, keepLog: true }
-    });
-    await kept.actions.handleBuildManagement({ type: "setKeepForever", keep: true });
-    assert.equal(kept.workflowCalls[0]?.method, "setKeepForever");
-    assert.equal(kept.workflowCalls[0]?.keep, true);
-
-    const notKept = createActions();
-    await notKept.actions.handleBuildManagement({ type: "setKeepForever", keep: false });
-    assert.equal(notKept.workflowCalls[0]?.keep, false);
+  it("refuses stale keep actions that no longer match the displayed state", async () => {
+    const kept = createActions({ details: { number: 9, building: false, keepLog: true } });
+    await kept.actions.handleBuildAction(request("keepForever"));
+    assert.deepEqual(kept.workflowCalls, []);
+    const released = createActions();
+    await released.actions.handleBuildAction(request("releaseKeep"));
+    assert.deepEqual(released.workflowCalls, []);
   });
 
   it("refreshes the build status only when Jenkins changed", async () => {
     for (const workflowResult of ["unchanged", "cancelled", "failed", "deleted"] as const) {
       const { actions, statusRefreshes, posted } = createActions({ workflowResult });
-      await actions.handleBuildManagement({ type: "setKeepForever", keep: true });
+      await actions.handleBuildAction(request("keepForever"));
       assert.deepEqual(statusRefreshes, [], workflowResult);
       assert.deepEqual(posted, [complete], workflowResult);
     }
 
     const changed = createActions({ workflowResult: "changed" });
-    await changed.actions.handleBuildManagement({ type: "setKeepForever", keep: true });
+    await changed.actions.handleBuildAction(request("keepForever"));
     assert.deepEqual(changed.statusRefreshes, [1]);
     assert.deepEqual(changed.posted, [complete]);
   });
@@ -1499,9 +1566,9 @@ describe("BuildDetailsPanelActions build management", () => {
   it("reports completion even when the workflow throws", async () => {
     const { actions, posted } = createActions({ workflowError: new Error("boom") });
 
-    await actions.handleBuildManagement({ type: "deleteBuild" });
+    await actions.handleBuildAction(request("deleteBuild"));
 
-    assert.deepEqual(errorMessages, ["Build management action failed: boom"]);
+    assert.deepEqual(errorMessages, ["Build action failed: boom"]);
     assert.deepEqual(posted, [complete]);
   });
 
@@ -1510,11 +1577,199 @@ describe("BuildDetailsPanelActions build management", () => {
       errorMessages.length = 0;
       const { actions, posted, workflowCalls } = createActions(options);
 
-      await actions.handleBuildManagement({ type: "editBuild" });
+      await actions.handleBuildAction({
+        ...request("editBuild"),
+        targetToken: "details" in options ? 1 : 2
+      });
 
       assert.deepEqual(workflowCalls, []);
       assert.deepEqual(errorMessages, ["Build details are not ready."]);
-      assert.deepEqual(posted, [complete]);
+      assert.deepEqual(posted, [{ ...complete, targetToken: "details" in options ? 1 : 2 }]);
     }
+  });
+
+  it("rejects stale messages, an obsolete controller and inapplicable controls", async () => {
+    const execute = vi.fn(async () => true);
+    const { actions, posted } = createActions({ execute });
+    await actions.handleBuildAction({ ...request("rebuild"), loadToken: 2 });
+    await actions.handleBuildAction({ ...request("rebuild"), targetToken: 1 });
+    await actions.handleBuildAction(request("kill"));
+    assert.deepEqual(posted, [complete]);
+    const changed = createActions({ execute, isCurrentController: () => false });
+    await changed.actions.handleBuildAction(request("rebuild"));
+    assert.deepEqual(changed.posted, [complete]);
+    const inactive = createActions({ execute, canStartAction: () => false });
+    await inactive.actions.handleBuildAction(request("rebuild"));
+    assert.deepEqual(inactive.posted, [complete]);
+    assert.equal(execute.mock.calls.length, 0);
+  });
+
+  it("retains terminal evidence for detached escalation even when Stop becomes unavailable", async () => {
+    let evidence: unknown;
+    const { actions, state } = createActions({
+      details: { number: 9, building: true },
+      execute: async (_, __, active) => {
+        await Promise.resolve();
+        assert.equal(active(), false);
+        evidence = active.evidence;
+        return false;
+      }
+    });
+    const pending = actions.handleBuildAction(request("stop"));
+    state.updateDetails({
+      number: 9,
+      queueId: 54,
+      building: false,
+      result: "ABORTED",
+      url: "https://jenkins.example/job/app/9/"
+    });
+    actions.cancelStaleBuildAction();
+    actions.cancelBuildAction();
+    await pending;
+    assert.deepEqual(evidence, {
+      buildNumber: 9,
+      queueId: 54,
+      isBuilding: false,
+      result: "ABORTED"
+    });
+  });
+  it("rejects a completed replay retransmission after 128 later requests on the same run", async () => {
+    const execute = vi.fn(async () => false);
+    const { actions } = createActions({ execute });
+    const replay = request("quickReplay");
+    await actions.handleBuildAction(replay);
+    for (let index = 0; index < 128; index++) {
+      await actions.handleBuildAction({ ...request("jobHistory"), requestId: String(index) });
+    }
+    await actions.handleBuildAction(replay);
+    assert.equal(execute.mock.calls.length, 129);
+  });
+  it("locks a stop until completion and refreshes once for a successful submission", async () => {
+    const execute = vi.fn(async () => true);
+    const { actions, posted, statusRefreshes } = createActions({
+      execute,
+      details: { number: 9, building: true }
+    });
+    const pending = actions.handleBuildAction(request("stop"));
+    const duplicate = actions.handleBuildAction(request("stop"));
+    const different = actions.handleBuildAction({ ...request("kill"), requestId: "next" });
+    assert.deepEqual(posted, [{ ...complete, requestId: "next" }]);
+    await Promise.all([pending, duplicate, different]);
+    await actions.handleBuildAction(request("stop"));
+    assert.equal(execute.mock.calls.length, 1);
+    assert.deepEqual(posted, [{ ...complete, requestId: "next" }, complete]);
+    assert.deepEqual(statusRefreshes, [1]);
+  });
+
+  it.each(["navigate", "dispose", "permalink", "queue"])(
+    "invalidates an in-flight operation on %s",
+    async (reason) => {
+      let loadToken = 1;
+      let submitted = false;
+      const { actions, state, posted, statusRefreshes } = createActions({
+        getLoadToken: () => loadToken,
+        buildUrl: "https://jenkins.example/job/app/lastBuild/",
+        details: { number: 9, queueId: 90, building: true },
+        execute: async (_, target, active, signal) => {
+          assert.equal(target.buildUrl, "https://jenkins.example/job/app/9/");
+          assert.ok(active());
+          await Promise.resolve();
+          if (active()) submitted = true;
+          assert.ok(signal.aborted);
+          return true;
+        }
+      });
+      const pending = actions.handleBuildAction(request("stop"));
+      if (reason === "navigate" || reason === "dispose") {
+        actions.cancelBuildAction();
+        loadToken++;
+      } else {
+        state.updateDetails({
+          number: reason === "permalink" ? 10 : 9,
+          queueId: 91,
+          building: true,
+          url: "https://jenkins.example/job/app/lastBuild/"
+        });
+        actions.cancelStaleBuildAction();
+      }
+      await pending;
+      assert.equal(submitted, false);
+      assert.deepEqual(errorMessages, []);
+      assert.deepEqual(statusRefreshes, []);
+      assert.deepEqual(posted, []);
+    }
+  );
+
+  it.each(["SUCCESS", "FAILURE"])(
+    "checks the latest panel completion before submitting a prepared rebuild of %s",
+    async (result) => {
+      const { verifyBuildSource } = await import("../src/commands/build/BuildCommandTargets");
+      let eligible = false;
+      const { actions, state } = createActions({
+        details: { number: 9, building: true },
+        execute: async (_, target, active) => {
+          await Promise.resolve();
+          const data = {
+            getBuildDetails: async () => ({
+              number: 9,
+              url: target.buildUrl,
+              building: false,
+              result
+            })
+          };
+          eligible = !!(await verifyBuildSource(data, target, active));
+          return false;
+        }
+      });
+      const pending = actions.handleBuildAction(request("rebuildWithChanges"));
+      state.updateDetails({
+        number: 9,
+        url: "https://jenkins.example/job/app/9/",
+        building: false,
+        result: "SUCCESS"
+      });
+      await pending;
+      assert.equal(eligible, result === "SUCCESS");
+      assert.equal(state.actionTargetToken, 2);
+    }
+  );
+  it.each([54, 55])(
+    "keeps an editor open only for polling that corroborates queue 54 (received %s)",
+    async (queueId) => {
+      let submitted = false;
+      const { actions, state } = createActions({
+        details: { number: 9, building: true, result: "UNSTABLE" },
+        execute: async (_, target, active) => {
+          assert.ok(active({ number: 9, building: true, queueId: 54 }));
+          assert.equal(target.queueId, undefined);
+          await Promise.resolve();
+          submitted = active({ number: 9, building: false, result: "SUCCESS", queueId: 54 });
+          return false;
+        }
+      });
+      const pending = actions.handleBuildAction(request("rebuildWithChanges"));
+      assert.equal(state.actionRun?.queueId, 54);
+      assert.equal(state.runTarget?.queueId, undefined);
+      state.updateDetails({
+        number: 9,
+        url: "https://jenkins.example/job/app/9/",
+        queueId,
+        building: false,
+        result: "SUCCESS"
+      });
+      actions.cancelStaleBuildAction();
+      await pending;
+      assert.equal(submitted, queueId === 54);
+      assert.equal(state.actionTargetToken === 2, queueId === 54);
+    }
+  );
+  it("unlocks after errors and cancellation", async () => {
+    const execute = vi.fn(async () => false).mockRejectedValueOnce(new Error("denied"));
+    const { actions, posted } = createActions({ execute });
+    await actions.handleBuildAction(request("rebuild"));
+    await actions.handleBuildAction({ ...request("rebuild"), requestId: "retry" });
+    assert.deepEqual(errorMessages, ["Build action failed: denied"]);
+    assert.deepEqual(posted, [complete, { ...complete, requestId: "retry" }]);
+    assert.equal(execute.mock.calls.length, 2);
   });
 });

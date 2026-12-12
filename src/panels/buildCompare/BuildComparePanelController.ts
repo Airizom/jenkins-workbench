@@ -4,7 +4,7 @@ import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef"
 import type { BuildInspectionBackend as BuildCompareBackend } from "../shared/backend/BuildInspectionBackend";
 import { LoadTokenTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
-import type { BuildCompareOptions } from "./BuildCompareOptions";
+import type { BuildCompareOptions, BuildCompareRunExpectations } from "./BuildCompareOptions";
 import { BuildComparePanelView } from "./BuildComparePanelView";
 import {
   loadBuildCompareConsoleViewModel,
@@ -19,6 +19,7 @@ import type { BuildComparePanelSerializedState } from "./shared/BuildComparePane
 
 export interface BuildComparePanelLoadOptions {
   label?: string;
+  expectedRuns?: BuildCompareRunExpectations;
   panelState?: unknown;
 }
 
@@ -26,6 +27,7 @@ export type BuildComparePanelLoadResult = { status: "ok" } | { status: "missingA
 
 export interface BuildComparePanelRefreshOptions {
   label?: string;
+  expectedRuns?: BuildCompareRunExpectations;
   panelState: BuildComparePanelSerializedState;
 }
 
@@ -94,12 +96,15 @@ export class BuildComparePanelController {
 
     let model: BuildCompareViewModel;
     try {
-      model = await loadBuildCompareViewModel(backend, {
+      model = await this.loadModel(
+        token,
+        backend,
         compareOptions,
         environment,
         baselineBuildUrl,
-        targetBuildUrl
-      });
+        targetBuildUrl,
+        options?.expectedRuns
+      );
     } catch (error) {
       if (!this.loadTokenTracker.isCurrent(token)) {
         return { status: "ok" };
@@ -152,12 +157,15 @@ export class BuildComparePanelController {
 
     let model: BuildCompareViewModel;
     try {
-      model = await loadBuildCompareViewModel(backend, {
+      model = await this.loadModel(
+        token,
+        backend,
         compareOptions,
         environment,
         baselineBuildUrl,
-        targetBuildUrl
-      });
+        targetBuildUrl,
+        options?.expectedRuns
+      );
     } catch (error) {
       if (!this.loadTokenTracker.isCurrent(token)) {
         return false;
@@ -193,6 +201,25 @@ export class BuildComparePanelController {
       targetBuildUrl
     );
     return true;
+  }
+
+  private loadModel(
+    token: number,
+    backend: BuildCompareBackend,
+    compareOptions: BuildCompareOptions,
+    environment: JenkinsEnvironmentRef,
+    baselineBuildUrl: string,
+    targetBuildUrl: string,
+    expectedRuns?: BuildCompareRunExpectations
+  ) {
+    return loadBuildCompareViewModel(backend, {
+      expectedRuns,
+      isCurrent: () => this.loadTokenTracker.isCurrent(token),
+      compareOptions,
+      environment,
+      baselineBuildUrl,
+      targetBuildUrl
+    });
   }
 
   private async loadConsoleSection(

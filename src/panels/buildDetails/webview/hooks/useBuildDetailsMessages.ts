@@ -25,7 +25,7 @@ function reduceBuildDetailsMessage(
     case "setBuildNavigation":
     case "setBuildDiagnostics":
     case "pendingInputActionComplete":
-    case "buildManagementActionComplete":
+    case "buildActionComplete":
     case "setLoading":
       dispatch(message);
       break;

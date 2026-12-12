@@ -7,6 +7,10 @@ import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { reportedBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import type { JenkinsBuild } from "../../jenkins/types";
+import {
+  type BuildRunExpectation,
+  selectedBuildRun
+} from "../../shared/build/BuildCompletionEvidence";
 import type { JenkinsEnvironmentStore } from "../../storage/JenkinsEnvironmentStore";
 import { openJenkinsWorkbenchUrl } from "../../ui/OpenExternalUrl";
 import { resolveEnvironmentRef } from "../shared/webview/WebviewPanelState";
@@ -25,11 +29,16 @@ export interface HistoryDependencies {
   history: HistoryService;
   baseline: HistoryBaselineResolver;
   data: JenkinsDataService;
-  openBuild: (environment: JenkinsEnvironmentRef, buildUrl: string) => Promise<void>;
+  openBuild: (
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    expectedRun?: BuildRunExpectation
+  ) => Promise<void>;
   compare: (
     environment: JenkinsEnvironmentRef,
     baselineBuildUrl: string,
-    targetBuildUrl: string
+    targetBuildUrl: string,
+    expectedRuns: Map<string, BuildRunExpectation>
   ) => Promise<void>;
   openJob: (environment: JenkinsEnvironmentRef, jobUrl: string) => Promise<void>;
 }
@@ -318,7 +327,7 @@ export class HistoryController {
         await this.load(true);
       return;
     }
-    const build = this.model.builds.find((item) => item.build.number === message.value)?.build;
+    const build = this.observations.find((item) => item.build.number === message.value)?.build;
     if (!build) return;
     if (message.action === "selectBuild") {
       this.generation++;
@@ -327,18 +336,28 @@ export class HistoryController {
       if (request) await this.select(request);
     } else if (message.action === "openBuild") {
       const target = reportedBuildDetailsUrl(environment.url, build.url, build.number);
-      if (target) await this.dependencies.openBuild(environment, target);
+      if (target) await this.dependencies.openBuild(environment, target, selectedBuildRun(build));
     } else if (message.action === "compare") {
-      const selected = this.model.builds.find(
+      const selected = this.observations.find(
         (item) => item.build.number === this.model.selectedBuild
       )?.build;
+      const compare = (older: JenkinsBuild, newer: JenkinsBuild) =>
+        this.dependencies.compare(
+          environment,
+          older.url,
+          newer.url,
+          new Map([
+            [older.url, selectedBuildRun(older)],
+            [newer.url, selectedBuildRun(newer)]
+          ])
+        );
       // Within one job the older build is always the baseline, whichever row was clicked.
       if (selected && selected.url !== build.url) {
         const [older, newer] =
           build.number < selected.number ? [build, selected] : [selected, build];
-        await this.dependencies.compare(environment, older.url, newer.url);
+        await compare(older, newer);
       } else if (selected && this.model.baseline?.build)
-        await this.dependencies.compare(environment, this.model.baseline.build.url, selected.url);
+        await compare(this.model.baseline.build, selected);
     }
   }
 }

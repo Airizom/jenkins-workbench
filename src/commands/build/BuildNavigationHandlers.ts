@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { getTreeBuildDetailsUrl, reportedBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import type { BuildDetailsPanelLauncher } from "../../panels/BuildDetailsPanelLauncher";
+import { isBuildQueueId, selectedBuildRun } from "../../shared/build/BuildCompletionEvidence";
 import { JenkinsViewTreeItem } from "../../tree/items/TreeJobItems";
 import {
   BuildTreeItem,
@@ -92,7 +93,17 @@ export async function showBuildDetails(
     await buildDetailsPanelLauncher.show({
       environment: selected.environment,
       buildUrl,
-      label: getTreeItemLabel(selected)
+      label: getTreeItemLabel(selected),
+      ...((isBuildQueueId(selected.queueId) ||
+        selected.result ||
+        selected.observedBuilding === false) && {
+        selectedRun: selectedBuildRun({
+          number: selected.buildNumber,
+          queueId: selected.queueId,
+          result: selected.result,
+          building: selected.observedBuilding
+        })
+      })
     });
   });
 }
@@ -151,7 +162,8 @@ export async function openLastFailedBuildForTarget(
       await buildDetailsPanelLauncher.show({
         environment: target.environment,
         buildUrl,
-        label: `#${lastFailed.number}`
+        label: `#${lastFailed.number}`,
+        selectedRun: selectedBuildRun(lastFailed)
       });
     }
   );

@@ -41,7 +41,7 @@ export class JenkinsRelationshipsApi {
     beforeRequest?: () => void,
     signal?: AbortSignal
   ): Promise<JenkinsBuild[]> {
-    const tree = `allBuilds[number,url,result,building,timestamp,actions[${RELATIONSHIP_CAUSES}]]{${offset},${offset + limit}}`;
+    const tree = `allBuilds[number,url,queueId,result,building,timestamp,actions[${RELATIONSHIP_CAUSES}]]{${offset},${offset + limit}}`;
     const response = await this.context.requestJson<{ allBuilds?: JenkinsBuild[] }>(
       buildApiUrlFromItem(jobUrl, tree),
       { beforeRequest, signal }

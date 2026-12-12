@@ -44,8 +44,8 @@ import { resolveTrustedJenkinsUrl } from "./JenkinsTrustedUrl";
 import { RestartFromStageClient } from "./RestartFromStageClient";
 
 const BUILD_ARTIFACTS_TREE = "artifacts[fileName,relativePath]";
-const BUILD_STOP_STATE_TREE = "_class,building,result";
-const BUILD_PERMALINK_FIELDS = "number,url,result,building,timestamp,duration";
+const BUILD_STOP_STATE_TREE = "_class,number,queueId,building,result";
+const BUILD_PERMALINK_FIELDS = "number,url,queueId,result,building,timestamp,duration";
 const REBUILD_AUTOREBUILD_BODY = "autorebuild=true";
 const BUILD_LIST_LIMIT_TOKEN = "{limit}";
 const FORM_CONTENT_HEADERS = {
@@ -59,6 +59,16 @@ export type JenkinsBuildTriggerOptions =
       prepared?: PreparedBuildParametersRequest;
       allowEmptyParams?: boolean;
     };
+
+export interface JenkinsBuildListOptions {
+  includeDetails?: boolean;
+  includeParameters?: boolean;
+  includeRevisions?: boolean;
+  includeDescription?: boolean;
+  offset?: number;
+  requireHistoryPage?: boolean;
+  signal?: AbortSignal;
+}
 
 export class JenkinsBuildsApi {
   private readonly consoleClient: JenkinsBuildConsoleClient;
@@ -76,13 +86,7 @@ export class JenkinsBuildsApi {
   async getBuilds(
     jobUrl: string,
     limit = 20,
-    options?: {
-      includeDetails?: boolean;
-      includeParameters?: boolean;
-      includeRevisions?: boolean;
-      includeDescription?: boolean;
-      offset?: number;
-    }
+    options?: JenkinsBuildListOptions
   ): Promise<JenkinsBuild[]> {
     const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : 0;
     const offset = Number.isFinite(options?.offset)
@@ -100,9 +104,14 @@ export class JenkinsBuildsApi {
     const response = await this.context.requestJson<{
       builds?: JenkinsBuild[];
       allBuilds?: JenkinsBuild[];
-    }>(url);
+    }>(url, { signal: options?.signal });
     // Jenkins limits the exported `builds` list to 100 runs before applying tree ranges.
     // Explicit offset requests use `allBuilds` so bounded history can page beyond that limit.
+    if (options?.requireHistoryPage && !Array.isArray(response?.allBuilds)) {
+      throw new JenkinsRequestError(
+        "Jenkins returned incomplete build history (missing allBuilds)."
+      );
+    }
     const builds = options?.offset === undefined ? response.builds : response.allBuilds;
     return Array.isArray(builds) ? builds : [];
   }
@@ -253,21 +262,27 @@ export class JenkinsBuildsApi {
 
   async triggerBuild(
     jobUrl: string,
-    options: JenkinsBuildTriggerOptions
+    options: JenkinsBuildTriggerOptions,
+    isCurrent?: () => boolean
   ): Promise<{ queueLocation?: string }> {
     if (options.mode === "buildWithParameters") {
       const prepared = options.prepared ?? { hasParameters: false };
       const hasParams = prepared.hasParameters;
       const allowEmptyParams = options.allowEmptyParams === true;
       if (!hasParams && !allowEmptyParams) {
-        return this.triggerParameterlessBuild(jobUrl);
+        return this.triggerParameterlessBuild(jobUrl, isCurrent);
       }
       const url = buildActionUrl(jobUrl, "buildWithParameters");
       const request = prepared.request;
       try {
         const response = request
-          ? await this.context.requestPostWithCrumbRaw(url, request.body, request.headers)
-          : await this.context.requestPostWithCrumb(url);
+          ? await this.context.requestPostWithCrumbRaw(
+              url,
+              request.body,
+              request.headers,
+              isCurrent
+            )
+          : await this.context.requestPostWithCrumb(url, undefined, isCurrent);
         return { queueLocation: response.location };
       } catch (error) {
         if (
@@ -276,60 +291,68 @@ export class JenkinsBuildsApi {
           error instanceof JenkinsRequestError &&
           (error.statusCode === 400 || error.statusCode === 404)
         ) {
-          return this.triggerParameterlessBuild(jobUrl);
+          return this.triggerParameterlessBuild(jobUrl, isCurrent);
         }
         throw error;
       }
     }
-    return this.triggerParameterlessBuild(jobUrl);
+    return this.triggerParameterlessBuild(jobUrl, isCurrent);
   }
 
-  async stopBuild(buildUrl: string): Promise<void> {
+  async stopBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "stop");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
   /** Pipeline-only: Jenkins' "forcibly terminate running steps" link. */
-  async terminateBuild(buildUrl: string): Promise<void> {
+  async terminateBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "term");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
   /** Pipeline-only: Jenkins' "forcibly kill entire build" link. */
-  async killBuild(buildUrl: string): Promise<void> {
+  async killBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "kill");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
   async getBuildStopState(buildUrl: string): Promise<JenkinsBuildStopState> {
     const url = buildApiUrlFromItem(buildUrl, BUILD_STOP_STATE_TREE);
     const response = await this.context.requestJson<{
       _class?: unknown;
+      number?: number;
+      queueId?: number;
       building?: unknown;
       result?: unknown;
     }>(url);
     return {
+      ...(response.number !== undefined && { number: response.number }),
+      ...(response.queueId !== undefined && { queueId: response.queueId }),
       className: typeof response._class === "string" ? response._class : undefined,
       building: response.building === true,
       result: typeof response.result === "string" ? response.result : undefined
     };
   }
 
-  async deleteBuild(buildUrl: string): Promise<void> {
+  async deleteBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "doDelete");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
   /** Flips Jenkins' keep-forever flag; callers must read the current state first. */
-  async toggleBuildKeepLog(buildUrl: string): Promise<void> {
+  async toggleBuildKeepLog(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "toggleLogKeep");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
-  async submitBuildDescription(buildUrl: string, description: string): Promise<void> {
+  async submitBuildDescription(
+    buildUrl: string,
+    description: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
     const url = buildActionUrl(buildUrl, "submitDescription");
     const body = `description=${encodeURIComponent(description)}`;
-    await this.context.requestPostWithCrumbRaw(url, body, FORM_CONTENT_HEADERS);
+    await this.context.requestPostWithCrumbRaw(url, body, FORM_CONTENT_HEADERS, isCurrent);
   }
 
   /**
@@ -339,16 +362,17 @@ export class JenkinsBuildsApi {
   async submitBuildDisplayName(
     buildUrl: string,
     displayName: string,
-    description: string
+    description: string,
+    isCurrent?: () => boolean
   ): Promise<void> {
     const url = buildActionUrl(buildUrl, "configSubmit");
     const body = `json=${encodeURIComponent(JSON.stringify({ displayName, description }))}`;
-    await this.context.requestPostWithCrumbRaw(url, body, FORM_CONTENT_HEADERS);
+    await this.context.requestPostWithCrumbRaw(url, body, FORM_CONTENT_HEADERS, isCurrent);
   }
 
-  async quickReplayBuild(buildUrl: string): Promise<void> {
+  async quickReplayBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     const url = buildActionUrl(buildUrl, "replay/rebuild");
-    await this.context.requestVoidWithCrumb(url);
+    await this.context.requestVoidWithCrumb(url, undefined, isCurrent);
   }
 
   async getReplayDefinition(buildUrl: string): Promise<JenkinsReplayDefinition> {
@@ -357,16 +381,17 @@ export class JenkinsBuildsApi {
 
   async runReplay(
     buildUrl: string,
-    payload: JenkinsReplaySubmissionPayload
+    payload: JenkinsReplaySubmissionPayload,
+    isCurrent?: () => boolean
   ): Promise<JenkinsReplayResult> {
-    return this.replayClient.runReplay(buildUrl, payload);
+    return this.replayClient.runReplay(buildUrl, payload, isCurrent);
   }
 
-  async rebuildBuild(buildUrl: string): Promise<void> {
+  async rebuildBuild(buildUrl: string, isCurrent?: () => boolean): Promise<void> {
     // The rebuild plugin expects a trailing slash for POSTs and supports the
     // `autorebuild` parameter to bypass the parameter entry page.
     const url = buildActionUrl(buildUrl, "rebuild/");
-    await this.context.requestVoidWithCrumb(url, REBUILD_AUTOREBUILD_BODY);
+    await this.context.requestVoidWithCrumb(url, REBUILD_AUTOREBUILD_BODY, isCurrent);
   }
 
   async getRestartFromStageInfo(buildUrl: string): Promise<JenkinsRestartFromStageInfo> {
@@ -389,9 +414,12 @@ export class JenkinsBuildsApi {
     await this.pendingInputClient.abortInput(buildUrl, inputId, abortUrl);
   }
 
-  private async triggerParameterlessBuild(jobUrl: string): Promise<{ queueLocation?: string }> {
+  private async triggerParameterlessBuild(
+    jobUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<{ queueLocation?: string }> {
     const url = buildActionUrl(jobUrl, "build");
-    const response = await this.context.requestPostWithCrumb(url);
+    const response = await this.context.requestPostWithCrumb(url, undefined, isCurrent);
     return { queueLocation: response.location };
   }
 

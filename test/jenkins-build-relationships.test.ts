@@ -306,7 +306,7 @@ describe("relationship API projections", () => {
     assert.equal((await api.getDownstreamProjects(job("parent").url)).length, 1);
     assert.equal(
       new URL(urls[0]).searchParams.get("tree"),
-      "allBuilds[number,url,result,building,timestamp,actions[causes[upstreamProject,upstreamUrl,upstreamBuild]]]{100,125}"
+      "allBuilds[number,url,queueId,result,building,timestamp,actions[causes[upstreamProject,upstreamUrl,upstreamBuild]]]{100,125}"
     );
     assert.equal(
       new URL(urls[1]).searchParams.get("tree"),

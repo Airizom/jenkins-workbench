@@ -1,4 +1,9 @@
-import { JenkinsRequestError } from "../errors";
+import {
+  type BuildActionGuard,
+  type BuildRunExpectation,
+  matchesStopRun
+} from "../../shared/build/BuildCompletionEvidence";
+import { CancellationError, JenkinsRequestError } from "../errors";
 import type {
   JenkinsArtifact,
   JenkinsBuild,
@@ -11,6 +16,7 @@ import type {
   JenkinsRestartFromStageInfo,
   JenkinsWorkflowRun
 } from "../JenkinsClient";
+import type { BuildListFetchOptions } from "../JenkinsDataServiceContracts";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
 import type { JenkinsTestReportOptions } from "../JenkinsTestReportOptions";
 import type { JenkinsBufferResponse, JenkinsStreamResponse } from "../request";
@@ -24,6 +30,7 @@ import { applyBuildKeepForever, deleteBuildWithRetention } from "./JenkinsBuildR
 import { callOptionalBuildEndpoint, toBuildActionError } from "./JenkinsDataErrors";
 import type { JenkinsDataRuntimeContext } from "./JenkinsDataRuntimeContext";
 import type {
+  BuildMutationGuard,
   BuildParameterPayload,
   BuildStopEscalationResult,
   ConsoleTextResult,
@@ -34,6 +41,16 @@ import type {
   ProgressiveConsoleHtmlResult,
   ProgressiveConsoleTextResult
 } from "./JenkinsDataTypes";
+
+function canEscalateStop(
+  state: JenkinsBuildStopState,
+  expected?: BuildRunExpectation,
+  isCurrent?: BuildActionGuard
+): boolean {
+  if (expected && !matchesStopRun(expected, state)) return false;
+  const number = state.number ?? expected?.buildNumber;
+  return !isCurrent || isCurrent(number === undefined ? undefined : { ...state, number });
+}
 
 const BUILD_DETAILS_CACHE_KINDS = [
   "build-revisions",
@@ -53,13 +70,7 @@ export class JenkinsBuildDataOperations {
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     limit: number,
-    options?: {
-      detailLevel?: "summary" | "details" | "revisions";
-      offset?: number;
-      includeParameters?: boolean;
-      includeDescription?: boolean;
-      bypassCache?: boolean;
-    }
+    options?: BuildListFetchOptions
   ): Promise<JenkinsBuild[]> {
     const detailLevel = options?.detailLevel ?? "summary";
     const includeParameters = options?.includeParameters ?? false;
@@ -69,12 +80,15 @@ export class JenkinsBuildDataOperations {
     const load = () =>
       client.getBuilds(jobUrl, limit, {
         offset: options?.offset,
+        ...(options?.requireHistoryPage && { requireHistoryPage: true }),
+        ...(options?.signal && { signal: options.signal }),
         includeDetails: detailLevel === "details",
         includeRevisions: detailLevel === "revisions",
         includeParameters,
         includeDescription
       });
-    if (bypassCache) {
+    // An abortable or strict page cannot share a pending load with other consumers.
+    if (bypassCache || options?.requireHistoryPage || options?.signal) {
       return load();
     }
     const rangeKind = options?.offset === undefined ? "recent" : `paged-${options.offset}`;
@@ -319,26 +333,44 @@ export class JenkinsBuildDataOperations {
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     params?: URLSearchParams | BuildParameterPayload,
-    options?: { allowEmptyParams?: boolean }
+    options?: { allowEmptyParams?: boolean; isCurrent?: () => boolean }
   ): Promise<{ queueLocation?: string }> {
     const prepared = await this.context.prepareBuildParameters(params);
-    return this.triggerBuildInternal(environment, jobUrl, {
-      mode: "buildWithParameters",
-      prepared,
-      allowEmptyParams: options?.allowEmptyParams
-    });
+    return this.triggerBuildInternal(
+      environment,
+      jobUrl,
+      {
+        mode: "buildWithParameters",
+        prepared,
+        allowEmptyParams: options?.allowEmptyParams
+      },
+      options?.isCurrent
+    );
   }
 
   private async triggerBuildInternal(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
-    options: JenkinsBuildTriggerOptions
+    options: JenkinsBuildTriggerOptions,
+    isCurrent?: () => boolean
   ): Promise<{ queueLocation?: string }> {
-    return this.runBuildAction(environment, (client) => client.triggerBuild(jobUrl, options));
+    return this.runBuildAction(
+      environment,
+      (client) => client.triggerBuild(jobUrl, options, ...(isCurrent ? [isCurrent] : [])),
+      isCurrent
+    );
   }
 
-  async stopBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    await this.runBuildAction(environment, (client) => client.stopBuild(buildUrl));
+  async stopBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.runBuildAction(
+      environment,
+      (client) => client.stopBuild(buildUrl, ...(isCurrent ? [isCurrent] : [])),
+      isCurrent
+    );
   }
 
   /**
@@ -348,10 +380,13 @@ export class JenkinsBuildDataOperations {
   async escalateBuildStop(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    step: "term" | "kill"
+    step: "term" | "kill",
+    isCurrent?: BuildActionGuard,
+    expected?: BuildRunExpectation
   ): Promise<BuildStopEscalationResult> {
     return this.runBuildAction(environment, async (client) => {
       const state = await client.getBuildStopState(buildUrl);
+      if (!canEscalateStop(state, expected, isCurrent)) return "cancelled";
       if (!isPipelineRun(state.className)) {
         return "unsupported";
       }
@@ -360,9 +395,9 @@ export class JenkinsBuildDataOperations {
       }
       try {
         if (step === "term") {
-          await client.terminateBuild(buildUrl);
+          await client.terminateBuild(buildUrl, ...(isCurrent ? [isCurrent] : []));
         } else {
-          await client.killBuild(buildUrl);
+          await client.killBuild(buildUrl, ...(isCurrent ? [isCurrent] : []));
         }
       } catch (error) {
         if (error instanceof JenkinsRequestError && error.statusCode === 404) {
@@ -370,7 +405,7 @@ export class JenkinsBuildDataOperations {
         }
         throw error;
       }
-      return "sent";
+      return { sent: true as const, queueId: state.queueId };
     });
   }
 
@@ -393,10 +428,10 @@ export class JenkinsBuildDataOperations {
   async deleteBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    options?: { releaseKeep?: boolean }
+    options?: { releaseKeep?: boolean; active?: BuildMutationGuard }
   ): Promise<void> {
     await this.runBuildMutation(environment, buildUrl, async (client) => {
-      await deleteBuildWithRetention(client, buildUrl, options?.releaseKeep);
+      await deleteBuildWithRetention(client, buildUrl, options?.releaseKeep, options?.active);
     });
   }
 
@@ -408,23 +443,34 @@ export class JenkinsBuildDataOperations {
   async setBuildKeepForever(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    keep: boolean
+    keep: boolean,
+    active?: BuildMutationGuard
   ): Promise<boolean> {
     return this.runBuildMutation(
       environment,
       buildUrl,
-      async (client) => (await applyBuildKeepForever(client, buildUrl, keep)).value
+      async (client) => (await applyBuildKeepForever(client, buildUrl, keep, active)).value
     );
   }
 
   async setBuildDescription(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    description: string
+    description: string,
+    active?: BuildMutationGuard
   ): Promise<void> {
-    await this.runBuildMutation(environment, buildUrl, (client) =>
-      client.submitBuildDescription(buildUrl, description)
-    );
+    await this.runBuildMutation(environment, buildUrl, async (client) => {
+      if (active) {
+        const observed = await client.getBuildDetails(buildUrl, { statusOnly: true });
+        active.verifyRun(observed);
+        if (!active.isCurrent()) throw new CancellationError();
+      }
+      return client.submitBuildDescription(
+        buildUrl,
+        description,
+        ...(active ? [active.isCurrent] : [])
+      );
+    });
   }
 
   /**
@@ -435,11 +481,19 @@ export class JenkinsBuildDataOperations {
   async setBuildDisplayName(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    displayName: string
+    displayName: string,
+    active?: BuildMutationGuard
   ): Promise<void> {
     await this.runBuildMutation(environment, buildUrl, async (client) => {
       const details = await client.getBuildDetails(buildUrl, { managementOnly: true });
-      await client.submitBuildDisplayName(buildUrl, displayName, details.description ?? "");
+      active?.verifyRun(details);
+      if (active && !active.isCurrent()) throw new CancellationError();
+      await client.submitBuildDisplayName(
+        buildUrl,
+        displayName,
+        details.description ?? "",
+        ...(active ? [active.isCurrent] : [])
+      );
     });
   }
 
@@ -452,15 +506,25 @@ export class JenkinsBuildDataOperations {
     );
     return {
       number: details.number,
-      building: Boolean(details.building),
+      ...(details.queueId !== undefined && { queueId: details.queueId }),
+      ...(details.result && { result: details.result }),
+      building: details.building,
       keepLog: Boolean(details.keepLog),
       displayName: details.displayName ?? undefined,
       description: details.description ?? undefined
     };
   }
 
-  async quickReplayBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    await this.runBuildAction(environment, (client) => client.quickReplayBuild(buildUrl));
+  async quickReplayBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.runBuildAction(
+      environment,
+      (client) => client.quickReplayBuild(buildUrl, ...(isCurrent ? [isCurrent] : [])),
+      isCurrent
+    );
   }
 
   async getReplayDefinition(
@@ -473,13 +537,26 @@ export class JenkinsBuildDataOperations {
   async runReplay(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    payload: JenkinsReplaySubmissionPayload
+    payload: JenkinsReplaySubmissionPayload,
+    isCurrent?: () => boolean
   ): Promise<JenkinsReplayResult> {
-    return this.runBuildAction(environment, (client) => client.runReplay(buildUrl, payload));
+    return this.runBuildAction(
+      environment,
+      (client) => client.runReplay(buildUrl, payload, ...(isCurrent ? [isCurrent] : [])),
+      isCurrent
+    );
   }
 
-  async rebuildBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    await this.runBuildAction(environment, (client) => client.rebuildBuild(buildUrl));
+  async rebuildBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    await this.runBuildAction(
+      environment,
+      (client) => client.rebuildBuild(buildUrl, ...(isCurrent ? [isCurrent] : [])),
+      isCurrent
+    );
   }
 
   async getRestartFromStageInfo(
@@ -530,12 +607,15 @@ export class JenkinsBuildDataOperations {
 
   private async runBuildAction<T>(
     environment: JenkinsEnvironmentRef,
-    action: (client: JenkinsClient) => Promise<T>
+    action: (client: JenkinsClient) => Promise<T>,
+    isCurrent?: () => boolean
   ): Promise<T> {
     const client = await this.context.getClient(environment);
+    if (isCurrent && !isCurrent()) throw new CancellationError();
     try {
       return await action(client);
     } catch (error) {
+      if (error instanceof CancellationError) throw error;
       throw toBuildActionError(error);
     }
   }

@@ -136,7 +136,14 @@ function toLastBuildInfo(
     return undefined;
   }
   const { url, number, result, building, timestamp } = lastBuild;
-  return { url, number, result, building, timestamp };
+  return {
+    url,
+    number,
+    result,
+    building,
+    timestamp,
+    ...(lastBuild.queueId !== undefined && { queueId: lastBuild.queueId })
+  };
 }
 
 function toResolutionErrorMessage(error: unknown): string {

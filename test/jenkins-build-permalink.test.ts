@@ -10,7 +10,7 @@ import type { JenkinsBuildPermalink } from "../src/jenkins/JenkinsDataService";
 import { createJenkinsClientContext } from "./helpers/jenkinsClientContext";
 
 const jobUrl = "https://jenkins.example.com/job/demo/";
-const PERMALINK_FIELDS = "number,url,result,building,timestamp,duration";
+const PERMALINK_FIELDS = "number,url,queueId,result,building,timestamp,duration";
 
 function createApi(response: unknown): { api: JenkinsBuildsApi; requestedUrls: string[] } {
   const requestedUrls: string[] = [];

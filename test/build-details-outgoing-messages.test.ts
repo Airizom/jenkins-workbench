@@ -97,10 +97,16 @@ describe("Build Details outgoing messages", () => {
     assert.deepEqual(parseBuildDetailsOutgoingMessage(withoutDescription), withoutDescription);
   });
 
-  it("accepts the build management completion message", () => {
-    assert.deepEqual(
-      parseBuildDetailsOutgoingMessage({ type: "buildManagementActionComplete", extra: 1 }),
-      { type: "buildManagementActionComplete" }
+  it("requires a correlated build action completion and a valid menu", () => {
+    const msg = { type: "buildActionComplete", loadToken: 1, targetToken: 8, requestId: "id" };
+    assert.deepEqual(parseBuildDetailsOutgoingMessage({ ...msg, extra: 1 }), msg);
+    assert.equal(parseBuildDetailsOutgoingMessage({ ...msg, requestId: undefined }), undefined);
+    assert.equal(
+      parseBuildDetailsOutgoingMessage({
+        ...validUpdate,
+        actionMenu: { targetToken: 1, actions: ["bad"] }
+      }),
+      undefined
     );
   });
 

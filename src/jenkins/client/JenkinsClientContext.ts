@@ -21,12 +21,21 @@ export interface JenkinsClientContext {
     url: string,
     options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse>;
-  requestVoidWithCrumb(url: string, body?: string | Uint8Array): Promise<void>;
-  requestPostWithCrumb(url: string, body?: string | Uint8Array): Promise<JenkinsPostResponse>;
+  requestVoidWithCrumb(
+    url: string,
+    body?: string | Uint8Array,
+    isCurrent?: () => boolean
+  ): Promise<void>;
+  requestPostWithCrumb(
+    url: string,
+    body?: string | Uint8Array,
+    isCurrent?: () => boolean
+  ): Promise<JenkinsPostResponse>;
   requestPostWithCrumbRaw(
     url: string,
     body: string | Uint8Array,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    isCurrent?: () => boolean
   ): Promise<JenkinsPostResponse>;
   requestPostTextWithCrumbRaw(
     url: string,

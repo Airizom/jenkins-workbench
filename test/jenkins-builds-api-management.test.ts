@@ -105,7 +105,7 @@ describe("JenkinsBuildsApi build management", () => {
 
     assert.equal(gets.length, 1);
     const tree = new URL(gets[0]).searchParams.get("tree");
-    assert.equal(tree, "number,url,building,keepLog,displayName,description");
+    assert.equal(tree, "number,url,queueId,result,building,keepLog,displayName,description");
     assert.equal(buildBuildDetailsTree({ managementOnly: true }), tree);
   });
 
@@ -120,14 +120,22 @@ describe("JenkinsBuildsApi build management", () => {
     assert.deepEqual(posts, [{ kind: "void", url: `${BUILD_URL}${endpoint}`, body: undefined }]);
   });
 
-  it("reads only the run class, building flag, and result for stop escalation", async () => {
+  it("reads run identity, class, building flag, and result for stop escalation", async () => {
     const { api, gets } = createHarness();
 
     const state = await api.getBuildStopState(BUILD_URL);
 
     assert.equal(gets.length, 1);
-    assert.equal(new URL(gets[0]).searchParams.get("tree"), "_class,building,result");
-    assert.deepEqual(state, { className: undefined, building: false, result: undefined });
+    assert.equal(
+      new URL(gets[0]).searchParams.get("tree"),
+      "_class,number,queueId,building,result"
+    );
+    assert.deepEqual(state, {
+      number: 15,
+      className: undefined,
+      building: false,
+      result: undefined
+    });
   });
 });
 

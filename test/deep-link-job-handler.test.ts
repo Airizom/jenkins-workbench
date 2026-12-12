@@ -32,6 +32,22 @@ const environment: JenkinsEnvironmentRef = {
 };
 
 describe("JenkinsWorkbenchDeepLinkJobHandler", () => {
+  it("accepts legacy build subpaths but rejects opaque configured job paths", async () => {
+    const revealJobPath = vi.fn(async (_env: unknown, _entry: unknown) => true);
+    const handler = new JenkinsWorkbenchDeepLinkJobHandler({ revealJobPath } as never);
+    await handler.revealJob(environment, `${environment.url}job/app/42/`);
+    assert.equal(
+      (revealJobPath.mock.calls[0][1] as { url: string }).url,
+      `${environment.url}job/app/`
+    );
+    await handler.revealPanelJob(
+      { ...environment, url: "https://public/job/" },
+      "https://public/job/custom-runs/job/app/",
+      () => true
+    );
+    assert.equal(revealJobPath.mock.calls.length, 1);
+  });
+
   it("shows an error when revealing the job path fails", async () => {
     errorMessages.length = 0;
     warningMessages.length = 0;

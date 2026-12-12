@@ -1,4 +1,8 @@
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import {
+  type BuildRunExpectation,
+  selectedBuildRun
+} from "../shared/build/BuildCompletionEvidence";
 import { verifiedCommitBuildLabel } from "./CurrentBranchCommitPresentation";
 import {
   formatCurrentBranchBuildDetailsLabel,
@@ -32,6 +36,7 @@ export type CurrentBranchJobActionTarget = {
 };
 
 export type CurrentBranchBuildDetailsTarget = {
+  selectedRun?: BuildRunExpectation;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   label: string;
@@ -63,6 +68,7 @@ export class CurrentBranchCommandMapper {
     return {
       environment: state.environment,
       buildUrl: build.url,
+      selectedRun: selectedBuildRun(build),
       label: verifiedCommitBuildLabel(state.checkout?.head, build)
     };
   }
@@ -207,6 +213,9 @@ export class CurrentBranchCommandMapper {
     return {
       environment: state.environment,
       buildUrl: state.lastBuild.url,
+      ...(state.lastBuild.number !== undefined && {
+        selectedRun: selectedBuildRun({ ...state.lastBuild, number: state.lastBuild.number })
+      }),
       label: formatCurrentBranchBuildDetailsLabel(state)
     };
   }

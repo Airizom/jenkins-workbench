@@ -1,26 +1,25 @@
-import { parseBuildUrl, parseJobUrl } from "../../jenkins/urls";
+import { parseJobUrl } from "../../jenkins/urls";
 import type {
   BuildManagementResult,
   BuildManagementTarget,
   BuildManagementWorkflow
 } from "../../services/build/BuildManagementWorkflow";
 import type { BuildTreeItem } from "../../tree/TreeItems";
-import { getTreeItemLabel, requireSelection } from "../CommandUtils";
+import { requireSelection } from "../CommandUtils";
+import { treeBuildActionTarget } from "./BuildCommandTargets";
 
 type BuildManagementAction = (
   workflow: BuildManagementWorkflow,
   target: BuildManagementTarget
 ) => Promise<BuildManagementResult>;
 
-export function toBuildManagementTarget(item: BuildTreeItem): BuildManagementTarget {
-  const buildLabel = getTreeItemLabel(item);
-  const jobName = item.jobNameHint?.trim() || resolveJobName(item);
-  return {
-    environment: item.environment,
-    buildUrl: item.buildUrl,
-    label: jobName ? `${jobName} ${buildLabel}` : buildLabel,
-    isBuilding: item.isBuilding
-  };
+export function toBuildManagementTarget(item: BuildTreeItem): BuildManagementTarget | undefined {
+  const target = treeBuildActionTarget(item, "submission");
+  if (!target) return;
+  const jobName =
+    target.jobNameHint?.trim() ||
+    (target.jobUrl && parseJobUrl(target.jobUrl, target.environment.url)?.jobName);
+  return { ...target, label: jobName ? `${jobName} ${target.label}` : target.label };
 }
 
 async function runOnSelection(
@@ -33,7 +32,11 @@ async function runOnSelection(
   if (!selected) {
     return;
   }
-  await action(workflow, toBuildManagementTarget(selected));
+  const target = requireSelection(
+    toBuildManagementTarget(selected),
+    "Jenkins did not identify a matching numbered build. Refresh the job and try again."
+  );
+  if (target) await action(workflow, target);
 }
 
 export function deleteBuild(
@@ -82,12 +85,4 @@ export function editBuildDisplayName(
     "Select a build to edit its display name.",
     (flow, target) => flow.editDisplayName(target)
   );
-}
-
-function resolveJobName(item: BuildTreeItem): string | undefined {
-  const parsedBuild = parseBuildUrl(item.buildUrl, item.environment.url);
-  if (!parsedBuild) {
-    return undefined;
-  }
-  return parseJobUrl(parsedBuild.jobUrl, item.environment.url)?.jobName;
 }

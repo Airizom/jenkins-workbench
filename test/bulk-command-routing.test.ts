@@ -59,7 +59,8 @@ function setup() {
         onDidRequestSubmit: () => ({ dispose: () => undefined })
       } as never
     },
-    bulk
+    bulk,
+    {} as never
   );
   registerQueueCommands(context, bulk);
   registerWatchCommands(context, bulk);

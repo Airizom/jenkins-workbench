@@ -15,7 +15,8 @@ import type { TreeChildrenCacheManager } from "./TreeChildrenCacheManager";
 import {
   buildArtifactChildrenKey,
   buildBuildArtifactsKey,
-  buildBuildsChildrenKey
+  buildBuildsChildrenKey,
+  treeJobRequestUrl
 } from "./TreeChildrenMapping";
 import type { TreePlaceholderFactory } from "./TreePlaceholderFactory";
 
@@ -24,6 +25,12 @@ const HISTORY_ICON = new vscode.ThemeIcon("history");
 export const MAX_TREE_BUILDS = 500;
 /** Jobs whose extra build pages are remembered; the job paged least recently is dropped first. */
 export const REQUESTED_BUILD_COUNTS_MAX_ENTRIES = 200;
+
+/** Reveal can skip intermediate prefixes of the same list, up to the normal tree limit. */
+export interface BuildPageRequest {
+  shown: number;
+  through: number;
+}
 
 export class TreeBuildChildrenLoader {
   // Keyed by builds-children key (per tree section). Refreshes keep these counts so an expanded
@@ -54,14 +61,23 @@ export class TreeBuildChildrenLoader {
     return [...builds, workspaceRoot];
   }
 
+  /** Notification and deep-link builds can be newer than the cached list. Refresh only
+   * that job, through the usual load token and tree-change notification path. */
+  async refreshBuildList(job: JobTreeItem): Promise<void> {
+    const key = this.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope);
+    this.cacheManager.clearChildrenCache(key);
+    await this.loadBuildChildren(job, true);
+  }
+
   async loadBuildChildren(
-    element: JobTreeItem | PipelineTreeItem
+    element: JobTreeItem | PipelineTreeItem,
+    bypassCache = false
   ): Promise<WorkbenchTreeElement[]> {
     const key = this.buildBuildsChildrenKey(element.environment, element.jobUrl, element.jobScope);
     const items = await this.cacheManager.getOrLoadChildren(
       key,
       element,
-      () => this.loadBuildsForJob(element, resolveTreeItemLabel(element)),
+      () => this.loadBuildsForJob(element, resolveTreeItemLabel(element), bypassCache),
       "Loading builds..."
     );
     // Section reloads (Activity refreshes, Pinned, folders) replace job items while the cached
@@ -81,13 +97,17 @@ export class TreeBuildChildrenLoader {
    * independently. Clears only that key's cached children, so the caller must notify the
    * rendered job element. Returns false once the cap is reached.
    */
-  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem): boolean {
+  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem, page?: BuildPageRequest): boolean {
     const key = this.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope);
     const current = this.getRequestedBuildCount(key);
-    if (current >= MAX_TREE_BUILDS) {
+    if (current >= MAX_TREE_BUILDS || (page && page.shown !== current)) {
       return false;
     }
-    this.setRequestedBuildCount(key, Math.min(current + this.buildLimit, MAX_TREE_BUILDS));
+    const next = page
+      ? Math.ceil(page.through / this.buildLimit) * this.buildLimit
+      : current + this.buildLimit;
+    if (next <= current) return false;
+    this.setRequestedBuildCount(key, Math.min(next, MAX_TREE_BUILDS));
     this.cacheManager.clearChildrenCache(key);
     return true;
   }
@@ -200,20 +220,27 @@ export class TreeBuildChildrenLoader {
 
   private async loadBuildsForJob(
     job: JobTreeItem | PipelineTreeItem,
-    jobNameHint?: string
+    jobNameHint?: string,
+    bypassCache = false
   ): Promise<WorkbenchTreeElement[]> {
     const { environment, jobUrl, jobScope } = job;
     const count = this.getRequestedBuildCount(
       this.buildBuildsChildrenKey(environment, jobUrl, jobScope)
     );
     try {
-      const builds = await this.dataService.getBuildsForJob(environment, jobUrl, count, {
-        ...this.getBuildListFetchOptions(),
-        // Build items show descriptions in their tooltips; other build lists skip the large field.
-        includeDescription: true,
-        // Jenkins caps the exported `builds` list at 100; an explicit offset reads `allBuilds`.
-        ...(count > this.buildLimit ? { offset: 0 } : {})
-      });
+      const builds = await this.dataService.getBuildsForJob(
+        environment,
+        treeJobRequestUrl(environment, jobUrl),
+        count,
+        {
+          ...this.getBuildListFetchOptions(),
+          ...(bypassCache && { bypassCache }),
+          // Build items show descriptions in their tooltips; other build lists skip the large field.
+          includeDescription: true,
+          // Jenkins caps the exported `builds` list at 100; an explicit offset reads `allBuilds`.
+          ...(count > this.buildLimit ? { offset: 0 } : {})
+        }
+      );
       if (builds.length === 0) {
         return [
           this.placeholders.createEmptyPlaceholder(

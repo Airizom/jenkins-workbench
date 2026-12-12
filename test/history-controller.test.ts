@@ -19,7 +19,12 @@ const environment = {
 const window = {
   builds: [
     {
-      build: { number: 3, url: "https://jenkins.test/job/a/3/", result: "FAILURE" },
+      build: {
+        number: 3,
+        url: "https://jenkins.test/job/a/3/",
+        building: false,
+        result: "FAILURE"
+      },
       report: { status: "available", cases: [] }
     }
   ],
@@ -123,7 +128,11 @@ describe("history panel coordination", () => {
         { ...first, build: { ...first.build, number: 4 } },
         {
           ...first,
-          build: { ...first.build, url: `${environment.url}view/team/custom-runs/job/a/3/` }
+          build: {
+            ...first.build,
+            queueId: 17,
+            url: `${environment.url}view/team/custom-runs/job/a/3/`
+          }
         }
       ]
     });
@@ -151,7 +160,8 @@ describe("history panel coordination", () => {
     });
     expect(h.openBuild).toHaveBeenCalledWith(
       environment,
-      `${environment.url}view/team/custom-runs/job/a/3/`
+      `${environment.url}view/team/custom-runs/job/a/3/`,
+      { buildNumber: 3, queueId: 17, completion: { result: "FAILURE" } }
     );
     h.controller.dispose();
   });
@@ -292,6 +302,22 @@ describe("history panel coordination", () => {
     expect(h.latest().pausedReason).toBeUndefined();
     h.controller.dispose();
   });
+  it("passes a completed result to Details even without a queue ID", async () => {
+    const h = harness();
+    h.controller.setContext(environment, "https://jenkins.test/job/a/");
+    await vi.waitFor(() => expect(h.latest().status).toBe("available"));
+    h.messages.fire({
+      type: "historyAction",
+      revision: h.latest().revision,
+      action: "openBuild",
+      value: 3
+    });
+    expect(h.openBuild).toHaveBeenCalledWith(environment, window.builds[0].build.url, {
+      buildNumber: 3,
+      completion: { result: "FAILURE" }
+    });
+    h.controller.dispose();
+  });
   it("always compares the older build as baseline, whichever row is clicked", async () => {
     const h = harness();
     const builds = [5, 4, 3].map((number) => ({
@@ -309,7 +335,8 @@ describe("history panel coordination", () => {
     expect(h.compare).toHaveBeenLastCalledWith(
       environment,
       "https://jenkins.test/job/a/3/",
-      "https://jenkins.test/job/a/5/"
+      "https://jenkins.test/job/a/5/",
+      expect.any(Map)
     );
     send("selectBuild", 3);
     await vi.waitFor(() => expect(h.latest().selectedBuild).toBe(3));
@@ -319,7 +346,8 @@ describe("history panel coordination", () => {
     expect(h.compare).toHaveBeenLastCalledWith(
       environment,
       "https://jenkins.test/job/a/3/",
-      "https://jenkins.test/job/a/4/"
+      "https://jenkins.test/job/a/4/",
+      expect.any(Map)
     );
     h.controller.dispose();
   });

@@ -95,6 +95,13 @@ describe("JenkinsJobsApi.getNextBuildNumber", () => {
     );
   }
 
+  it("includes the queue identity on current-branch lastBuild selections", async () => {
+    const urls: string[] = [];
+    const api = createApi({ lastBuild: { number: 12, queueId: 54 } }, urls);
+    const job = await api.getJob("https://jenkins.example.com/job/demo/");
+    assert.equal(job.lastBuild?.queueId, 54);
+    assert.ok(new URL(urls[0]).searchParams.get("tree")?.includes("lastBuild[number,url,queueId,"));
+  });
   it("requests only nextBuildNumber", async () => {
     const requestedUrls: string[] = [];
     const api = createApi({ nextBuildNumber: 42 }, requestedUrls);

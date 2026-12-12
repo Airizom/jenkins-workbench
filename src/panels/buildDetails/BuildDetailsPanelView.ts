@@ -46,6 +46,7 @@ export class BuildDetailsPanelView extends EnvironmentPanelView<BuildDetailsView
     state: BuildDetailsPanelState,
     options?: {
       canOpenSource?: (className?: string) => boolean;
+      loadToken?: number;
       coverageEnabled?: boolean;
       forceFull?: boolean;
     }

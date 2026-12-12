@@ -3,6 +3,7 @@ import { uniqueNonEmptyStrings } from "../../../shared/arrays";
 import type { BuildDiagnosticSeverity } from "../../../shared/BuildDiagnosticContracts";
 import { isPlainRecord } from "../../../shared/runtimeGuards";
 import type { NormalizedTestStatus } from "../../shared/TestStatusFormatters";
+import type { BuildActionMenu } from "./BuildActionContracts";
 
 export type BuildFailureChangelogItem = JenkinsChangesetViewModel;
 
@@ -316,6 +317,7 @@ export function isFollowTargetToken(value: unknown): value is number {
 }
 
 export interface BuildDetailsViewModel {
+  actionMenu?: BuildActionMenu;
   relationships?: BuildRelationshipsViewModel;
   navigation?: BuildNavigationViewModel;
   /** Identifies the document that requested a follow action across panel navigation. */
@@ -359,6 +361,8 @@ export interface BuildDetailsViewModel {
 
 export type BuildDetailsUpdateMessage = { type: "updateDetails"; reuseTestItems?: true } & Pick<
   BuildDetailsViewModel,
+  | "loadToken"
+  | "actionMenu"
   | "followTargetToken"
   | "buildNumber"
   | "queueId"

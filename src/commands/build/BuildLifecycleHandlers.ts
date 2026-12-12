@@ -1,45 +1,63 @@
 import * as vscode from "vscode";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
-import { formatJobUrlLabel, parseBuildUrl } from "../../jenkins/urls";
+import { formatJobUrlLabel } from "../../jenkins/urls";
 import type { TriggerCauseKind } from "../../services/buildFollow/BuildFollowTypes";
 import {
   type BuildFollowUpService,
   resolveFollowSourceJob,
   submittedUrlSource
 } from "../../services/buildFollow/BuildFollowUpService";
+import {
+  type BuildActionGuard,
+  observeBuildSource
+} from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTreeItem } from "../../tree/TreeItems";
 import { promptRebuildParameterChanges } from "../../ui/buildParameterPrompts/RebuildParameterEditor";
 import { seedRebuildParameterValues } from "../../ui/buildParameterPrompts/RebuildParameterValues";
 import { handlePendingInputAction } from "../../ui/PendingInputActions";
 import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
 import { refreshEnvironment } from "./BuildCommandRefresh";
+import {
+  type BuildActionTarget,
+  treeBuildActionTarget,
+  verifyBuildSource
+} from "./BuildCommandTargets";
 import type { BuildCommandRefreshHost } from "./BuildCommandTypes";
 import { announceQueuedBuild } from "./BuildTriggerHandlers";
 import type { ReplayBuildWorkflow } from "./ReplayBuildWorkflow";
+
+const alwaysCurrent = () => true;
 
 interface FollowedBuildActionOptions {
   cause: TriggerCauseKind;
   errorMessage: string;
   /** Without a trailing period, for example "Rebuild requested for #12". */
   requestedMessage: string;
-  action: (environment: BuildTreeItem["environment"], buildUrl: string) => Promise<void>;
+  action: (environment: BuildActionTarget["environment"], buildUrl: string) => Promise<void>;
 }
 
 async function runFollowedBuildAction(
+  dataService: JenkinsDataService,
   buildFollowUp: BuildFollowUpService,
   refreshHost: BuildCommandRefreshHost,
-  selected: BuildTreeItem,
+  selected: BuildActionTarget,
+  isCurrent: BuildActionGuard,
   options: FollowedBuildActionOptions
 ): Promise<void> {
+  if (!isCurrent()) return;
   await withActionErrorMessage(options.errorMessage, async () => {
     const prepared = await buildFollowUp.prepare({
       kind: "cause",
       environment: selected.environment,
       sourceBuildUrl: selected.buildUrl,
       sourceBuildNumber: selected.buildNumber,
+      sourceUrlKind: selected.sourceUrlKind,
       cause: options.cause,
       jobLabel: selected.jobNameHint
     });
+    if (!isCurrent()) return;
+    if (isCurrent !== alwaysCurrent && !(await verifyBuildSource(dataService, selected, isCurrent)))
+      return;
     await options.action(selected.environment, selected.buildUrl);
     buildFollowUp.announceAndFollow(prepared, {
       requestedMessage: options.requestedMessage,
@@ -87,21 +105,24 @@ export async function rejectInput(
   await runPendingInputAction(dataService, refreshHost, item, "reject");
 }
 
+function selectedBuild(
+  item: BuildTreeItem | undefined,
+  message: string
+): BuildActionTarget | undefined {
+  const selected = requireSelection(item, message);
+  if (!selected) return undefined;
+  const target = treeBuildActionTarget(selected, "submission");
+  if (!target)
+    void vscode.window.showInformationMessage("Unable to identify the selected Jenkins build.");
+  return target;
+}
+
 export async function replayBuild(
   workflow: ReplayBuildWorkflow,
   item?: BuildTreeItem
 ): Promise<void> {
-  const selected = requireSelection(item, "Select a build to replay.");
-  if (!selected) {
-    return;
-  }
-
-  await workflow.openReplay({
-    environment: selected.environment,
-    buildUrl: selected.buildUrl,
-    buildNumber: selected.buildNumber,
-    label: getTreeItemLabel(selected)
-  });
+  const target = selectedBuild(item, "Select a build to replay.");
+  if (target) await workflow.openReplay(target);
 }
 
 export async function quickReplayBuild(
@@ -110,17 +131,28 @@ export async function quickReplayBuild(
   refreshHost: BuildCommandRefreshHost,
   item?: BuildTreeItem
 ): Promise<void> {
-  const selected = requireSelection(item, "Select a build to replay.");
-  if (!selected) {
-    return;
-  }
+  const selected = selectedBuild(item, "Select a build to replay.");
+  if (selected) await quickReplayBuildForTarget(dataService, buildFollowUp, refreshHost, selected);
+}
 
-  const label = getTreeItemLabel(selected);
-  await runFollowedBuildAction(buildFollowUp, refreshHost, selected, {
+export async function quickReplayBuildForTarget(
+  dataService: JenkinsDataService,
+  buildFollowUp: BuildFollowUpService,
+  refreshHost: BuildCommandRefreshHost,
+  selected: BuildActionTarget,
+  isCurrent: BuildActionGuard = alwaysCurrent
+): Promise<void> {
+  const { label } = selected;
+  await runFollowedBuildAction(dataService, buildFollowUp, refreshHost, selected, isCurrent, {
     cause: "replay",
     errorMessage: `Failed to replay build ${label}`,
     requestedMessage: `Replay requested for ${label}`,
-    action: (environment, buildUrl) => dataService.quickReplayBuild(environment, buildUrl)
+    action: (environment, buildUrl) =>
+      dataService.quickReplayBuild(
+        environment,
+        buildUrl,
+        ...(isCurrent === alwaysCurrent ? [] : [isCurrent])
+      )
   });
 }
 
@@ -138,17 +170,28 @@ export async function rebuildBuild(
   refreshHost: BuildCommandRefreshHost,
   item?: BuildTreeItem
 ): Promise<void> {
-  const selected = requireSelection(item, "Select a build to rebuild.");
-  if (!selected) {
-    return;
-  }
+  const selected = selectedBuild(item, "Select a build to rebuild.");
+  if (selected) await rebuildBuildForTarget(dataService, buildFollowUp, refreshHost, selected);
+}
 
-  const label = getTreeItemLabel(selected);
-  await runFollowedBuildAction(buildFollowUp, refreshHost, selected, {
+export async function rebuildBuildForTarget(
+  dataService: JenkinsDataService,
+  buildFollowUp: BuildFollowUpService,
+  refreshHost: BuildCommandRefreshHost,
+  selected: BuildActionTarget,
+  isCurrent: BuildActionGuard = alwaysCurrent
+): Promise<void> {
+  const { label } = selected;
+  await runFollowedBuildAction(dataService, buildFollowUp, refreshHost, selected, isCurrent, {
     cause: "rebuild",
     errorMessage: `Failed to rebuild ${label}`,
     requestedMessage: `Rebuild requested for ${label}`,
-    action: (environment, buildUrl) => dataService.rebuildBuild(environment, buildUrl)
+    action: (environment, buildUrl) =>
+      dataService.rebuildBuild(
+        environment,
+        buildUrl,
+        ...(isCurrent === alwaysCurrent ? [] : [isCurrent])
+      )
   });
 }
 
@@ -163,25 +206,31 @@ export async function rebuildBuildWithChanges(
   refreshHost: BuildCommandRefreshHost,
   item?: BuildTreeItem
 ): Promise<void> {
-  const selected = requireSelection(item, "Select a build to rebuild with changes.");
-  if (!selected) {
-    return;
-  }
+  const selected = selectedBuild(item, "Select a build to rebuild with changes.");
+  if (selected)
+    await rebuildBuildWithChangesForTarget(dataService, buildFollowUp, refreshHost, selected);
+}
 
-  const { environment } = selected;
-  const parsed = parseBuildUrl(selected.buildUrl, environment.url);
-  if (!parsed) {
+export async function rebuildBuildWithChangesForTarget(
+  dataService: JenkinsDataService,
+  buildFollowUp: BuildFollowUpService,
+  refreshHost: BuildCommandRefreshHost,
+  selected: BuildActionTarget,
+  isCurrent: BuildActionGuard = alwaysCurrent
+): Promise<void> {
+  if (!isCurrent()) return;
+  const { environment, jobUrl, label } = selected;
+  if (!jobUrl) {
     void vscode.window.showInformationMessage(
       "The selected build URL could not be resolved to its Jenkins job."
     );
     return;
   }
 
-  const { jobUrl } = parsed;
-  const label = getTreeItemLabel(selected);
   const jobLabel = selected.jobNameHint ?? formatJobUrlLabel(jobUrl, environment.url);
 
   let rebuildInstead = false;
+  let source = selected;
   await withActionErrorMessage(`Failed to rebuild ${label} with changes`, async () => {
     const [parameters, details] = await Promise.all([
       dataService.getJobParameters(environment, jobUrl),
@@ -191,6 +240,14 @@ export async function rebuildBuildWithChanges(
       })
     ]);
 
+    if (!isCurrent(details)) return;
+    const evidence = observeBuildSource(selected, details);
+    if (!evidence) {
+      throw new Error(
+        "Jenkins returned a different build. Refresh the source build and try again."
+      );
+    }
+    source = { ...selected, ...evidence };
     if (parameters.length === 0) {
       const choice = await vscode.window.showInformationMessage(
         `${jobLabel} has no parameters. Use Rebuild instead.`,
@@ -206,10 +263,10 @@ export async function rebuildBuildWithChanges(
       jobUrl,
       jobLabel,
       sourceLabel: label,
-      sourceBuildNumber: parsed.buildNumber,
+      sourceBuildNumber: selected.buildNumber,
       ...seedRebuildParameterValues(parameters, details.actions)
     });
-    if (!payload) {
+    if (!payload || !isCurrent()) {
       return;
     }
 
@@ -226,8 +283,12 @@ export async function rebuildBuildWithChanges(
       jobUrl: followJobUrl,
       label: jobLabel
     });
+    if (!isCurrent()) return;
+    if (isCurrent !== alwaysCurrent && !(await verifyBuildSource(dataService, source, isCurrent)))
+      return;
     const result = await dataService.triggerBuildWithParameters(environment, jobUrl, payload, {
-      allowEmptyParams: true
+      allowEmptyParams: true,
+      ...(isCurrent !== alwaysCurrent && { isCurrent })
     });
     announceQueuedBuild(buildFollowUp, refreshHost, prepared, {
       environmentId: environment.environmentId,
@@ -238,6 +299,6 @@ export async function rebuildBuildWithChanges(
 
   // Outside the error scope above so Rebuild reports its own failures.
   if (rebuildInstead) {
-    await rebuildBuild(dataService, buildFollowUp, refreshHost, selected);
+    await rebuildBuildForTarget(dataService, buildFollowUp, refreshHost, source, isCurrent);
   }
 }

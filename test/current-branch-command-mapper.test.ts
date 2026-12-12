@@ -34,6 +34,26 @@ describe("CurrentBranchCommandMapper.getActionUnavailableMessage", () => {
     });
   });
 
+  it("retains the latest build identity for Build Details", () => {
+    const state = createMatchedState();
+    if (state.kind !== "matched") throw new Error("Expected matched branch");
+    const target = new CurrentBranchCommandMapper().getLatestBuildTarget({
+      ...state,
+      lastBuild: {
+        number: 12,
+        queueId: 54,
+        result: "SUCCESS",
+        building: false,
+        url: "https://jenkins.example/job/app/12/"
+      }
+    });
+    assert.deepEqual(target?.selectedRun, {
+      buildNumber: 12,
+      queueId: 54,
+      completion: { result: "SUCCESS" }
+    });
+  });
+
   it("reports when a matched job has no builds to open", () => {
     const mapper = new CurrentBranchCommandMapper();
     const matched = createMatchedState();

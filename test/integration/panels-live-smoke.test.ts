@@ -374,9 +374,27 @@ describe("local Jenkins panel and refresh smoke", () => {
           second.number
         );
 
-        console.log("[panels-live] four panels loaded; opening Job History");
+        const detailsPanel = BuildDetailsPanel.currentPanel;
+        const invokeBuildAction = async (action: string) => {
+          await waitFor(() => detailsPanel.panel.active, "Build Details not active");
+          await detailsPanel.actions.handleBuildAction({
+            type: "runBuildAction",
+            action,
+            requestId: action,
+            loadToken: detailsPanel.controller.getLoadToken(),
+            targetToken: detailsPanel.controller.getActionTargetToken()
+          });
+        };
+        assert.equal(detailsPanel.controller.getBuildActionTarget()?.pipeline, true);
+        await invokeBuildAction("comparePrevious");
+        assert.equal(BuildComparePanel.currentPanel.serializedState.baselineBuildUrl, first.url);
+        assert.equal(BuildComparePanel.currentPanel.serializedState.targetBuildUrl, second.url);
+        detailsPanel.panel.reveal();
+        console.log(
+          "[panels-live] compared previous build from Build Details; opening Job History"
+        );
         const launcher = container.get("jobHistoryPanelLauncher");
-        await launcher.show(environment, successUrl);
+        await invokeBuildAction("jobHistory");
         const historyPanels = [...launcher.panels.values()] as vscode.WebviewPanel[];
         const successPanel = historyPanels.find(
           (panel) => panel.title === "History: Workbench - Success"

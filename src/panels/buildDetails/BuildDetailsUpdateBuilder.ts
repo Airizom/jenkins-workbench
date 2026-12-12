@@ -1,3 +1,4 @@
+import { buildActionMenu } from "./BuildDetailsActionTarget";
 import type { BuildDetailsPanelState } from "./BuildDetailsPanelState";
 import {
   assembleBuildDetailsSections,
@@ -6,6 +7,7 @@ import {
 import type { BuildDetailsOutgoingMessage } from "./shared/BuildDetailsPanelMessages";
 
 export interface BuildDetailsUpdateOptions {
+  loadToken?: number;
   coverageEnabled?: boolean;
   reuseTestItems?: boolean;
   canOpenSource?: (className?: string) => boolean;
@@ -17,6 +19,7 @@ function buildSectionsInputFromPanelState(
 ): BuildDetailsSectionsInput {
   return {
     details: state.currentDetails,
+    actionMenu: buildActionMenu(state),
     followTargetToken: state.followTargetToken,
     buildUrl: state.currentBuildUrl,
     hasEnvironment: Boolean(state.environment),
@@ -47,6 +50,7 @@ export function buildUpdateMessageFromState(
 ): BuildDetailsOutgoingMessage {
   return {
     type: "updateDetails",
+    loadToken: options?.loadToken,
     ...(options?.reuseTestItems ? { reuseTestItems: true as const } : {}),
     ...assembleBuildDetailsSections(
       buildSectionsInputFromPanelState(state, options),

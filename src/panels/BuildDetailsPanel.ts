@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { BuildDiagnosticsCoordinator } from "../buildDiagnostics/BuildDiagnosticsCoordinator";
+import type { BuildDetailsActionService } from "../commands/build/BuildDetailsActionService";
 import type { EnvironmentScopedRefreshHost } from "../extension/ExtensionRefreshHost";
 import { formatActionError } from "../formatters/ErrorFormatters";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
@@ -10,7 +11,6 @@ import {
   resolveBuildIdentityForEnvironment
 } from "../jenkins/urls";
 import type { BuildConsoleExporter } from "../services/BuildConsoleExporter";
-import type { BuildManagementWorkflow } from "../services/build/BuildManagementWorkflow";
 import type { BuildCompletionTracker } from "../services/buildFollow/BuildCompletionTracker";
 import type { BuildFollowUpService } from "../services/buildFollow/BuildFollowUpService";
 import type { CoverageDecorationService } from "../services/CoverageDecorationService";
@@ -20,7 +20,12 @@ import {
   buildTestSourceNavigationContext,
   type TestSourceResolver
 } from "../services/TestSourceResolver";
-import { matchesBuildActionRun } from "../shared/build/BuildCompletionEvidence";
+import {
+  type BuildRunExpectation,
+  matchesBuildActionRun,
+  matchesSelectedRun,
+  selectedBuildRun
+} from "../shared/build/BuildCompletionEvidence";
 import { isPlainRecord } from "../shared/runtimeGuards";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { ArtifactActionHandler } from "../ui/ArtifactActionHandler";
@@ -28,6 +33,7 @@ import type {
   BuildDetailsPanelLaunchRequest,
   PipelineNodeSelection
 } from "./BuildDetailsPanelLauncher";
+import { numberedSelection } from "./buildDetails/BuildDetailsActionTarget";
 import type {
   BuildDetailsBackend,
   BuildDetailsPendingInputProvider
@@ -83,8 +89,8 @@ export interface BuildDetailsPanelServices {
   testSourceNavigationUiService?: TestSourceNavigationUiService;
   buildDiagnosticsCoordinator: BuildDiagnosticsCoordinator;
   completionTracker: BuildCompletionTracker;
-  /** Usually a lazy container reference, resolved on the first keep/edit/delete request. */
-  buildManagementWorkflow?: BuildManagementWorkflow;
+  /** Resolved on the first action in the Build Details menu. */
+  buildActions?: BuildDetailsActionService;
   /** Usually a lazy container reference, resolved on the first restart from stage. */
   buildFollowUp?: BuildFollowUpService;
 }
@@ -118,12 +124,13 @@ export const buildDetailsCurrentBuildProvider: BuildDetailsCurrentBuildProvider 
 };
 
 interface BuildDetailsPanelMutableServices {
+  environmentStore: Pick<JenkinsEnvironmentStore, "isCurrentController">;
   consoleExporter: BuildConsoleExporter;
   refreshHost: EnvironmentScopedRefreshHost | undefined;
   pendingInputProvider: BuildDetailsPendingInputProvider | undefined;
   testSourceResolver?: TestSourceResolver;
   testSourceNavigationUiService?: TestSourceNavigationUiService;
-  buildManagementWorkflow?: BuildManagementWorkflow;
+  buildActions?: BuildDetailsActionService;
   buildFollowUp?: BuildFollowUpService;
 }
 
@@ -205,7 +212,9 @@ export class BuildDetailsPanel {
       buildUrl,
       label,
       pipelineNodeSelection,
-      initialDetails ? { initialDetails, verifiedSelection: true } : undefined
+      initialDetails
+        ? { initialDetails, verifiedSelection: options.expectedRun }
+        : { selectedRun: options.selectedRun }
     );
   }
 
@@ -316,7 +325,8 @@ export class BuildDetailsPanel {
       return;
     }
     const environment = current.controller.getEnvironment();
-    const currentBuildUrl = current.controller.getBuildUrl();
+    const currentBuildUrl =
+      current.controller.getBuildActionTarget()?.buildUrl ?? current.controller.getBuildUrl();
     if (
       environment?.scope === scope &&
       environment.environmentId === environmentId &&
@@ -358,6 +368,7 @@ export class BuildDetailsPanel {
         );
         this.updateHistory();
         this.recordRecoveredNavigation();
+        this.actions.cancelStaleBuildAction();
         this.actions.postBuildFollowState("details");
       },
       () => this.postCurrentBuildDiagnostics(),
@@ -373,7 +384,15 @@ export class BuildDetailsPanel {
       getConsoleExporter: () => this.mutableServices.consoleExporter,
       getRefreshHost: () => this.mutableServices.refreshHost,
       getTestSourceNavigationUiService: () => this.mutableServices.testSourceNavigationUiService,
-      getBuildManagementWorkflow: () => this.mutableServices.buildManagementWorkflow,
+      getBuildActions: () => this.mutableServices.buildActions,
+      isCurrentController: (env) =>
+        this.mutableServices.environmentStore.isCurrentController(
+          env.scope,
+          env.environmentId,
+          env.url
+        ),
+      canStartAction: () =>
+        !this.disposed && !this.navigationBusy && this.panel.visible && this.panel.active,
       getBuildFollowUp: () => this.mutableServices.buildFollowUp
     });
     this.messageRouter = createBuildDetailsMessageRouter({
@@ -389,7 +408,12 @@ export class BuildDetailsPanel {
       openRelatedBuild: (targetId) => {
         const target = this.controller.getRelatedBuildTarget(targetId);
         if (target) {
-          void this.navigateToBuild(target.buildUrl, `${target.jobName} #${target.number}`);
+          void this.navigateToBuild(
+            target.buildUrl,
+            `${target.jobName} #${target.number}`,
+            undefined,
+            selectedBuildRun({ ...target, result: target.result ?? undefined })
+          );
         }
       },
       copyBuildLink: () => {
@@ -475,6 +499,7 @@ export class BuildDetailsPanel {
     this.historyController?.dispose();
     const buildUrl = this.controller.getBuildUrl();
     disposePanelResources(this.disposables);
+    this.actions.cancelBuildAction();
     this.controller.dispose();
     BuildDetailsPanel.currentPanel = undefined;
     this.buildDiagnosticsCoordinator.clearPanelOwner(buildUrl);
@@ -494,15 +519,20 @@ export class BuildDetailsPanel {
     pipelineNodeSelection?: PipelineNodeSelection,
     navigationLoad?: {
       generation?: number;
-      verifiedSelection?: true;
+      verifiedSelection?: BuildRunExpectation;
       target?: BuildDetailsNavigationTarget;
-      initialDetails: JenkinsBuildDetails;
+      initialDetails?: JenkinsBuildDetails;
+      selectedRun?: BuildRunExpectation;
     }
   ): Promise<void> {
     const generation = navigationLoad?.generation ?? ++this.navigationGeneration;
     if (this.disposed || generation !== this.navigationGeneration) {
       return;
     }
+    // A cancelled workflow can still have confirmed a queue ID without a
+    // details refresh. Preserve it before the launcher reuses this panel.
+    if (this.serializedState) this.recordDisplayedNavigation();
+    this.actions.cancelBuildAction();
     this.currentLoadComplete = false;
     if (navigationLoad?.generation === undefined) {
       this.navigationBusy = false;
@@ -535,7 +565,10 @@ export class BuildDetailsPanel {
         label,
         panelState,
         initialDetails: navigationLoad?.initialDetails,
-        ...(navigationLoad?.verifiedSelection && { verifiedSelection: true })
+        ...(navigationLoad?.selectedRun && { selectedRun: navigationLoad.selectedRun }),
+        ...(navigationLoad?.verifiedSelection && {
+          verifiedSelection: navigationLoad.verifiedSelection
+        })
       }
     );
 
@@ -571,6 +604,7 @@ export class BuildDetailsPanel {
       const entry = {
         environment,
         buildUrl,
+        selectedRun: numberedSelection(buildUrl, this.controller.getBuildActionTarget()),
         label: details.fullDisplayName ?? details.displayName ?? label,
         panelState: this.serializedState
       };
@@ -642,11 +676,14 @@ export class BuildDetailsPanel {
     const environment = this.controller.getEnvironment();
     const buildUrl = this.controller.getBuildUrl();
     const panelState = this.serializedState;
+    const selectedRun = buildUrl
+      ? numberedSelection(buildUrl, this.controller.getBuildActionTarget())
+      : undefined;
     if (
       !details ||
       !environment ||
       !buildUrl ||
-      !areBuildUrlsEqual(details.url, buildUrl) ||
+      (!selectedRun && !areBuildUrlsEqual(details.url, buildUrl)) ||
       !panelState ||
       panelState.environmentId !== environment.environmentId ||
       panelState.scope !== environment.scope ||
@@ -660,6 +697,7 @@ export class BuildDetailsPanel {
       environment,
       buildUrl,
       label: details.fullDisplayName ?? details.displayName,
+      selectedRun,
       panelState
     });
     this.postNavigation();
@@ -668,7 +706,8 @@ export class BuildDetailsPanel {
   private async navigateToBuild(
     buildUrl: string,
     label?: string,
-    target?: BuildDetailsNavigationTarget
+    target?: BuildDetailsNavigationTarget,
+    selectedRun = target?.entry.selectedRun
   ): Promise<void> {
     const backend = this.controller.getBackend();
     const environment = this.controller.getEnvironment();
@@ -688,6 +727,11 @@ export class BuildDetailsPanel {
     this.recordDisplayedNavigation();
     const generation = ++this.navigationGeneration;
     const sourceToken = this.controller.getLoadToken();
+    const isCurrentSource = () =>
+      !this.disposed &&
+      generation === this.navigationGeneration &&
+      sourceToken === this.controller.getLoadToken();
+    this.actions.cancelBuildAction();
     this.navigationBusy = true;
     this.postNavigation();
     try {
@@ -699,24 +743,18 @@ export class BuildDetailsPanel {
           bypassCache: true
         })
       );
-      if (
-        this.disposed ||
-        generation !== this.navigationGeneration ||
-        sourceToken !== this.controller.getLoadToken()
-      ) {
-        return;
+      if (!isCurrentSource()) return;
+      if (selectedRun && !matchesSelectedRun(selectedRun, initialDetails)) {
+        throw new Error("Jenkins returned a different run for this build number.");
       }
       await this.load(backend, artifactActionHandler, environment, buildUrl, label, undefined, {
+        ...(selectedRun && { verifiedSelection: selectedRun }),
         generation,
         target,
         initialDetails
       });
     } catch (error) {
-      if (
-        !this.disposed &&
-        generation === this.navigationGeneration &&
-        sourceToken === this.controller.getLoadToken()
-      ) {
+      if (isCurrentSource()) {
         void vscode.window.showErrorMessage(
           `Unable to open ${label ?? "related build"}: ${formatError(error)}. Check that the build still exists and that you have permission to view it.`
         );
@@ -783,7 +821,8 @@ function getMutableServices(
     pendingInputProvider: options.pendingInputProvider,
     testSourceResolver: options.testSourceResolver,
     testSourceNavigationUiService: options.testSourceNavigationUiService,
-    buildManagementWorkflow: options.buildManagementWorkflow,
+    buildActions: options.buildActions,
+    environmentStore: options.environmentStore,
     buildFollowUp: options.buildFollowUp
   };
 }

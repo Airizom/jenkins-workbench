@@ -6,16 +6,15 @@ import { Toaster } from "../../shared/webview/components/ui/toaster";
 import { TooltipProvider } from "../../shared/webview/components/ui/tooltip";
 import { useOpenExternalMessage } from "../../shared/webview/hooks/useOpenExternalMessage";
 import { postVsCodeMessage } from "../../shared/webview/lib/vscodeApi";
+import type { BuildAction } from "../shared/BuildActionContracts";
 import type {
   BuildDetailsViewModel,
   PipelineLogTargetViewModel
 } from "../shared/BuildDetailsContracts";
 import { EMPTY_BUILD_NAVIGATION, EMPTY_BUILD_RELATIONSHIPS } from "../shared/BuildDetailsContracts";
-import type {
-  BuildDetailsIncomingMessage,
-  BuildManagementMessage
-} from "../shared/BuildDetailsPanelMessages";
+import type { BuildDetailsIncomingMessage } from "../shared/BuildDetailsPanelMessages";
 import {
+  buildActionControls,
   buildArtifactActionMessage,
   buildFollowActionMessage
 } from "./buildDetailsWebviewMessages";
@@ -64,6 +63,7 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
 
   const coverageState = state.coverageState ?? DEFAULT_COVERAGE_STATE;
   const insights = state.insights ?? DEFAULT_INSIGHTS;
+  const controls = buildActionControls(state);
   const isRunning = state.resultClass === "running";
   const hasPendingInputs = state.pendingInputs.length > 0;
   const hasPipelineStages = state.pipelineStages.length > 0 || state.pipelineStagesLoading;
@@ -124,13 +124,10 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
     postMessage({ type: "refreshBuildDetails" });
   };
 
-  // Buttons stay disabled until the extension reports `buildManagementActionComplete`,
-  // so a confirmation or quick pick left open cannot be opened twice.
-  const handleBuildManagement = (message: BuildManagementMessage) => {
-    if (state.managementBusy) {
-      return;
-    }
-    dispatch({ type: "startBuildManagementAction" });
+  const handleBuildAction = (action: BuildAction) => {
+    const message = controls.request(action);
+    if (!message) return;
+    dispatch({ type: "startBuildAction", requestId: message.requestId });
     postMessage(message);
   };
 
@@ -180,13 +177,12 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
             onNavigateBuild={(direction) => postMessage({ type: "navigateBuild", direction })}
             displayName={state.displayName}
             buildNumber={state.buildNumber}
-            queueId={state.queueId}
+            actionTargetToken={controls.actionTargetToken}
             description={state.description}
             keptForever={state.keptForever}
-            canManage={state.canManage}
-            canDelete={state.canDelete}
-            managementBusy={state.managementBusy}
-            onBuildManagement={handleBuildManagement}
+            actions={controls.actions}
+            actionBusy={controls.actionBusy}
+            onBuildAction={handleBuildAction}
             resultLabel={state.resultLabel}
             resultClass={state.resultClass}
             durationLabel={state.durationLabel}

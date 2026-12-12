@@ -8,6 +8,9 @@ export interface JenkinsDataServiceOptions {
 
 export interface BuildListFetchOptions {
   offset?: number;
+  /** Reject a missing history collection rather than treating it as an exhausted page. */
+  requireHistoryPage?: boolean;
+  signal?: AbortSignal;
   detailLevel?: "summary" | "details" | "revisions";
   includeParameters?: boolean;
   includeDescription?: boolean;

@@ -1,5 +1,6 @@
 import type * as vscode from "vscode";
 import type { BuildDiagnosticsCoordinator } from "../../buildDiagnostics/BuildDiagnosticsCoordinator";
+import type { BuildDetailsActionService } from "../../commands/build/BuildDetailsActionService";
 import type { LocalJenkinsfileReplayWorkflow } from "../../commands/build/LocalJenkinsfileReplayWorkflow";
 import type { ReplayBuildWorkflow } from "../../commands/build/ReplayBuildWorkflow";
 import type { BulkActionService } from "../../commands/bulk/BulkActionService";
@@ -116,6 +117,7 @@ export interface ExtensionTokenMap {
   multibranchScanState: MultibranchScanStateStore;
   multibranchScanLogViewer: MultibranchScanLogViewer;
   bulkActionService: BulkActionService;
+  buildDetailsActionService: BuildDetailsActionService;
   treeBulkSelection: TreeBulkSelection;
   historyService: HistoryService;
   historyBaselineStore: HistoryBaselineStore;

@@ -1,7 +1,8 @@
 import type * as vscode from "vscode";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsReplayDefinition, JenkinsReplaySubmissionPayload } from "../jenkins/types";
-import { canonicalizeBuildUrlForEnvironment, ensureTrailingSlash } from "../jenkins/urls";
+import { normalizeJenkinsUrlForComparison, resolveBuildMutationTarget } from "../jenkins/urls";
+import { isBuildQueueId } from "../shared/build/BuildCompletionEvidence";
 import type { ReplayDraftFilesystem } from "./ReplayDraftFilesystem";
 
 export interface ReplayDraftScript {
@@ -19,17 +20,26 @@ export interface ReplayDraftSession {
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   buildNumber?: number;
+  queueId?: number;
+  // A draft may outlive the panel or be reused from a different entry point.
+  completion?: { result?: string };
   label: string;
   scripts: ReplayDraftScript[];
 }
 
 export function buildReplaySessionKey(
   environment: JenkinsEnvironmentRef,
-  buildUrl: string
+  buildUrl: string,
+  queueId?: number
 ): string {
-  const canonicalBuildUrl =
-    canonicalizeBuildUrlForEnvironment(environment.url, buildUrl) ?? ensureTrailingSlash(buildUrl);
-  return JSON.stringify([environment.scope, environment.environmentId, canonicalBuildUrl]);
+  const url = normalizeJenkinsUrlForComparison(buildUrl, environment.url);
+  const number = Number(url.split("/").at(-2));
+  const source = url.startsWith(normalizeJenkinsUrlForComparison(environment.url))
+    ? "configured"
+    : "reported";
+  const identity =
+    resolveBuildMutationTarget(environment.url, buildUrl, number, source)?.identity ?? url;
+  return JSON.stringify([environment.scope, environment.environmentId, identity, queueId]);
 }
 
 export class ReplayDraftSessionStore {
@@ -61,10 +71,39 @@ export class ReplayDraftSessionStore {
 
   getSessionForBuild(
     environment: JenkinsEnvironmentRef,
-    buildUrl: string
+    buildUrl: string,
+    queueId?: number
   ): ReplayDraftSession | undefined {
-    const sessionId = this.sessionsByBuildKey.get(buildReplaySessionKey(environment, buildUrl));
+    const sessionId = this.sessionsByBuildKey.get(
+      buildReplaySessionKey(environment, buildUrl, queueId)
+    );
     return sessionId ? this.sessions.get(sessionId) : undefined;
+  }
+
+  hasBoundSession(environment: JenkinsEnvironmentRef, buildUrl: string): boolean {
+    const key = buildReplaySessionKey(environment, buildUrl);
+    for (const session of this.sessions.values()) {
+      if (
+        session.queueId !== undefined &&
+        buildReplaySessionKey(session.environment, session.buildUrl) === key
+      )
+        return true;
+    }
+    return false;
+  }
+
+  /** A failed submission leaves this draft open. Move its lookup key when
+   * the fresh status response identifies the previously anonymous run. */
+  bindQueueId(session: ReplayDraftSession, queueId: number): boolean {
+    if (!isBuildQueueId(queueId) || this.sessions.get(session.sessionId) !== session) return false;
+    if (isBuildQueueId(session.queueId)) return session.queueId === queueId;
+    const next = buildReplaySessionKey(session.environment, session.buildUrl, queueId);
+    if (this.sessionsByBuildKey.has(next)) return false;
+    this.sessionsByBuildKey.delete(session.buildKey);
+    session.queueId = queueId;
+    session.buildKey = next;
+    this.sessionsByBuildKey.set(next, session.sessionId);
+    return true;
   }
 
   createSession(
@@ -72,15 +111,16 @@ export class ReplayDraftSessionStore {
     buildUrl: string,
     label: string,
     definition: JenkinsReplayDefinition,
-    buildNumber?: number
+    buildNumber?: number,
+    queueId?: number
   ): ReplayDraftSession {
-    const existing = this.getSessionForBuild(environment, buildUrl);
+    const existing = this.getSessionForBuild(environment, buildUrl, queueId);
     if (existing) {
       return existing;
     }
 
     const sessionId = `replay-${Date.now()}-${this.nextSessionId++}`;
-    const buildKey = buildReplaySessionKey(environment, buildUrl);
+    const buildKey = buildReplaySessionKey(environment, buildUrl, queueId);
     const usedPaths = new Set<string>();
     const scripts: ReplayDraftScript[] = [];
 
@@ -122,6 +162,7 @@ export class ReplayDraftSessionStore {
       environment,
       buildUrl,
       buildNumber,
+      queueId,
       label,
       scripts
     };

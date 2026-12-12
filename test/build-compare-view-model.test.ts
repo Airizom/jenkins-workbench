@@ -26,6 +26,48 @@ function createDeferred<T>(): {
 }
 
 describe("loadBuildCompareViewModel", () => {
+  it.each([
+    [BASELINE_URL, { queueId: 31 }],
+    [TARGET_URL, { queueId: 31 }],
+    [TARGET_URL, { number: 3 }],
+    [BASELINE_URL, { building: true }],
+    [BASELINE_URL, { url: "https://jenkins.example/job/another/1/" }],
+    [BASELINE_URL, { result: "FAILURE" }]
+  ] as const)("rejects a changed run at %s before rendering %o", async (changed, patch) => {
+    const expectedRuns = new Map([
+      [BASELINE_URL, { buildNumber: 1, queueId: 11, completion: { result: "SUCCESS" } }],
+      [TARGET_URL, { buildNumber: 2, queueId: 12, completion: { result: "SUCCESS" } }]
+    ]);
+    const backend = {
+      status: {
+        getBuildDetails: async (_: unknown, url: string, opts: { bypassCache?: boolean }) => {
+          assert.equal(opts.bypassCache, true);
+          const run = expectedRuns.get(url);
+          return {
+            url,
+            number: run?.buildNumber,
+            queueId: run?.queueId,
+            building: false,
+            result: "SUCCESS",
+            ...(url === changed && patch)
+          };
+        },
+        getWorkflowRun: async () => undefined
+      },
+      tests: { getTestReport: async () => undefined }
+    } as unknown as BuildInspectionBackend;
+    await assert.rejects(
+      loadBuildCompareViewModel(backend, {
+        environment: ENVIRONMENT,
+        baselineBuildUrl: BASELINE_URL,
+        targetBuildUrl: TARGET_URL,
+        expectedRuns,
+        compareOptions: {} as never
+      }),
+      /different or incomplete/
+    );
+  });
+
   it("starts optional requests before build details finish loading", async () => {
     const baselineDetails = createDeferred<JenkinsBuildDetails>();
     const targetDetails = createDeferred<JenkinsBuildDetails>();

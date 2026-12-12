@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Control, rebuild, replay, and compare builds from **Actions…** in Build Details. Open Job History or reveal the displayed build or job in the Jenkins tree from the same menu.
+
 ## [1.69.1] - 2026-12-11
 
 ### Fixed

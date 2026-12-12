@@ -3,6 +3,7 @@ import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import { renormalizeRepositoryIdentity } from "../jenkins/JenkinsRevisionEvidence";
 import type { BuildDetailsPanelLauncher } from "../panels/BuildDetailsPanelLauncher";
 import type { JenkinsStatusRefreshService } from "../services/JenkinsStatusRefreshService";
+import { selectedBuildRun } from "../shared/build/BuildCompletionEvidence";
 import type { CommitWatch, JenkinsCommitWatchStore } from "../storage/JenkinsCommitWatchStore";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import {
@@ -233,6 +234,7 @@ export class CurrentBranchCommitWatchService implements vscode.Disposable {
           .show({
             environment: watch.environment,
             buildUrl: current.build.url,
+            selectedRun: selectedBuildRun(current.build),
             label: verifiedCommitBuildLabel(watch.head, current.build)
           })
           .catch((error: unknown) => {

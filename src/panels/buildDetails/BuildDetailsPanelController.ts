@@ -6,6 +6,7 @@ import type { BuildCompletionTracker } from "../../services/buildFollow/BuildCom
 import type { CoverageDecorationService } from "../../services/CoverageDecorationService";
 import { LoadTokenTracker, PanelLoadTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
+import { numberedSelection, panelBuildActionTarget } from "./BuildDetailsActionTarget";
 import type { BuildDetailsBackend, BuildDetailsPendingInputProvider } from "./BuildDetailsBackend";
 import type { PanelCompletionTracker } from "./BuildDetailsCompletionCoordinator";
 import { getTestReportIncludeCaseLogs, MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
@@ -165,6 +166,22 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     return this.state.currentBuildUrl;
   }
 
+  retainActionQueueId(queueId: number) {
+    this.state.retainActionQueueId(queueId);
+  }
+
+  getBuildActionTarget() {
+    return panelBuildActionTarget(this.state);
+  }
+
+  hasPendingSelection() {
+    return !!this.state.pendingSelection;
+  }
+
+  getActionTargetToken(): number {
+    return this.state.actionTargetToken;
+  }
+
   getFollowTargetToken(): number {
     return this.state.followTargetToken;
   }
@@ -268,7 +285,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     buildUrl: string,
     options?: BuildDetailsPanelLoadOptions
   ): Promise<BuildDetailsPanelLoadResult> {
-    const token = this.prepareLoad(backend, environment, buildUrl);
+    const token = this.prepareLoad(backend, environment, buildUrl, options?.selectedRun);
 
     const assets = this.view.resolveAssetsAndRenderLoading({
       nonce: this.state.currentNonce,
@@ -278,7 +295,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
       return { status: "missingAssets" };
     }
 
-    this.hydratingVerifiedSelection = options?.verifiedSelection === true;
+    this.hydratingVerifiedSelection = !!options?.verifiedSelection;
     const target: BuildDetailsLoadTarget = { backend, environment, buildUrl };
     this.pipelineNodeLogManager = this.createPipelineNodeLogManager(target);
     this.pollingController = this.createPollingController(target, token);
@@ -310,14 +327,15 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
   private prepareLoad(
     backend: BuildDetailsBackend,
     environment: JenkinsEnvironmentRef,
-    buildUrl: string
+    buildUrl: string,
+    selectedRun?: BuildDetailsPanelLoadOptions["selectedRun"]
   ): number {
     const token = this.loadTokenTracker.next();
     this.hydratingVerifiedSelection = false;
     this.disposeLoadScopedResources();
     this.backend = backend;
     this.loadTracker.resetLoadingRequests();
-    this.state.resetForLoad(environment, buildUrl, createNonce());
+    this.state.resetForLoad(environment, buildUrl, createNonce(), selectedRun);
     this.diagnosticConsoleSync.reset();
     this.embeddedConsole = undefined;
     this.readyDocuments.clear();
@@ -366,7 +384,11 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     token: number
   ): Promise<void> {
     // A visibility or manual refresh can finish while initial workflow or console reads are pending.
-    const appliedInitial = applyBuildDetailsInitialState(this.state, initialState);
+    const appliedInitial = applyBuildDetailsInitialState(
+      this.state,
+      initialState,
+      options?.verifiedSelection
+    );
     const polling = this.pollingController;
     if (!polling) return;
     polling.selectConsoleRun(this.state.currentDetails);
@@ -520,7 +542,15 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     if (!backend || !environment || !buildUrl) {
       return;
     }
-    await this.load(backend, environment, buildUrl, options);
+    const selectedRun =
+      this.state.pendingSelection ??
+      numberedSelection(buildUrl, panelBuildActionTarget(this.state));
+    await this.load(
+      backend,
+      environment,
+      buildUrl,
+      selectedRun ? { ...options, selectedRun } : options
+    );
   }
 
   private publishErrors(): void {

@@ -1,8 +1,4 @@
-import {
-  isDeleteBuildMessage,
-  isEditBuildMessage,
-  isSetKeepForeverMessage
-} from "../../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
+import { isRunBuildActionMessage } from "../../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
 import { buildCompareScenarios } from "./fixtures/buildCompare";
 import { buildDetailsScenarios } from "./fixtures/buildDetails";
 import { environmentDiagnosticsScenarios } from "./fixtures/environmentDiagnostics";
@@ -80,13 +76,9 @@ globals.__INITIAL_STATE__ = panel.scenarios[scenarioName];
 globals.acquireVsCodeApi = () => ({
   postMessage: (message: unknown) => {
     console.info("[webview → extension]", message);
-    if (
-      panel === panels.buildDetails &&
-      (isSetKeepForeverMessage(message) ||
-        isEditBuildMessage(message) ||
-        isDeleteBuildMessage(message))
-    ) {
-      window.postMessage({ type: "buildManagementActionComplete" }, "*");
+    if (panel === panels.buildDetails && isRunBuildActionMessage(message)) {
+      const { requestId, targetToken, loadToken } = message;
+      window.postMessage({ type: "buildActionComplete", requestId, targetToken, loadToken }, "*");
     }
     const action = (message as { action?: unknown } | null)?.action;
     if (panel.postScenarioOnReady && action === "ready")

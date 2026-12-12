@@ -28,6 +28,7 @@ export type { BuildDetailsViewModel } from "./shared/BuildDetailsContracts";
 export interface BuildDetailsViewModelInput {
   details?: JenkinsBuildDetails;
   buildUrl?: string;
+  actionMenu?: BuildDetailsViewModel["actionMenu"];
   followTargetToken?: number;
   /** Whether the panel knows the build's environment, which build management requires. */
   hasEnvironment?: boolean;
@@ -68,6 +69,7 @@ export interface BuildDetailsSectionsInput
     BuildDetailsViewModelInput,
     | "details"
     | "buildUrl"
+    | "actionMenu"
     | "followTargetToken"
     | "hasEnvironment"
     | "testReport"
@@ -131,6 +133,7 @@ export function assembleBuildDetailsSections(
     buildNumber,
     queueId:
       buildNumber !== undefined && isBuildQueueId(details?.queueId) ? details.queueId : undefined,
+    actionMenu: input.actionMenu,
     followTargetToken: input.followTargetToken,
     ...buildBuildManagementViewModel(details, {
       buildUrl: input.buildUrl,

@@ -1,11 +1,18 @@
 import * as vscode from "vscode";
+import { CancellationError } from "../../jenkins/errors";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsReplaySubmissionPayload } from "../../jenkins/types";
 import { buildActionUrl } from "../../jenkins/urls";
 import type { BuildFollowUpService } from "../../services/buildFollow/BuildFollowUpService";
+import type { BuildActionGuard } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTreeItem } from "../../tree/TreeItems";
-import { formatActionError, getTreeItemLabel } from "../CommandUtils";
+import { formatActionError } from "../CommandUtils";
+import {
+  type BuildActionTarget,
+  treeBuildActionTarget,
+  verifyBuildSource
+} from "./BuildCommandTargets";
 import type { BuildCommandRefreshHost } from "./BuildCommandTypes";
 
 export interface LocalReplaySourceResolver {
@@ -23,17 +30,10 @@ export interface LocalReplayJobPicker {
   pick(sourceUri: vscode.Uri): Promise<LocalReplayJobTarget | undefined>;
 }
 
-interface LocalReplayBuildTarget {
-  environment: JenkinsEnvironmentRef;
-  buildUrl: string;
-  label: string;
-  buildNumber: number;
-  /** Job label for follow-up messages; derived from the build URL when absent. */
-  jobLabel?: string;
-}
+const alwaysCurrent = () => true;
 
 interface PreparedLocalReplay {
-  target: LocalReplayBuildTarget;
+  target: BuildActionTarget;
   payload: JenkinsReplaySubmissionPayload;
 }
 
@@ -43,7 +43,7 @@ export class LocalJenkinsfileReplayWorkflow {
   constructor(
     private readonly dataService: Pick<
       JenkinsDataService,
-      "getJob" | "getReplayDefinition" | "runReplay"
+      "getJob" | "getBuildDetails" | "getReplayDefinition" | "runReplay"
     >,
     private readonly sourceResolver: LocalReplaySourceResolver,
     private readonly jobPicker: LocalReplayJobPicker,
@@ -54,6 +54,35 @@ export class LocalJenkinsfileReplayWorkflow {
     refreshHost: BuildCommandRefreshHost,
     input?: BuildTreeItem | vscode.Uri
   ): Promise<void> {
+    if (input && "buildUrl" in input) {
+      const target = treeBuildActionTarget(input, "submission");
+      if (!target) {
+        void vscode.window.showInformationMessage("Unable to identify the selected Jenkins build.");
+        return;
+      }
+      return this.runForTarget(refreshHost, {
+        ...target,
+        label: target.jobNameHint ? `${target.jobNameHint} ${target.label}` : target.label
+      });
+    }
+    return this.runWithSource(refreshHost, input, undefined, alwaysCurrent);
+  }
+
+  runForTarget(
+    refreshHost: BuildCommandRefreshHost,
+    target: BuildActionTarget,
+    isCurrent: BuildActionGuard = alwaysCurrent
+  ): Promise<void> {
+    return this.runWithSource(refreshHost, undefined, target, isCurrent);
+  }
+
+  private async runWithSource(
+    refreshHost: BuildCommandRefreshHost,
+    input: vscode.Uri | undefined,
+    build: BuildActionTarget | undefined,
+    isCurrent: BuildActionGuard
+  ): Promise<void> {
+    if (!isCurrent()) return;
     if (this.inFlight) {
       void vscode.window.showInformationMessage(
         "A local Jenkinsfile replay is already in progress."
@@ -64,11 +93,8 @@ export class LocalJenkinsfileReplayWorkflow {
     this.inFlight = true;
     let preparationToken: vscode.CancellationToken | undefined;
     try {
-      const build = isBuildInput(input) ? input : undefined;
-      const sourceUri = await this.sourceResolver.resolve(
-        build ? undefined : (input as vscode.Uri | undefined)
-      );
-      if (!sourceUri) {
+      const sourceUri = await this.sourceResolver.resolve(input);
+      if (!sourceUri || !isCurrent()) {
         return;
       }
 
@@ -85,22 +111,28 @@ export class LocalJenkinsfileReplayWorkflow {
         },
         async (_progress, token) => {
           preparationToken = token;
-          if (token.isCancellationRequested) {
+          if (token.isCancellationRequested || !isCurrent()) {
             return undefined;
           }
-          const target = await this.resolveBuildTarget(selection);
-          if (token.isCancellationRequested) {
+          let target =
+            "buildUrl" in selection ? selection : await this.resolveBuildTarget(selection);
+          if (token.isCancellationRequested || !isCurrent()) {
             return undefined;
+          }
+          if (isCurrent !== alwaysCurrent && target.queueId === undefined) {
+            const verified = await verifyBuildSource(this.dataService, target, isCurrent);
+            if (!verified || token.isCancellationRequested) return undefined;
+            target = verified;
           }
           const definition = await this.dataService.getReplayDefinition(
             target.environment,
             target.buildUrl
           );
-          if (token.isCancellationRequested) {
+          if (token.isCancellationRequested || !isCurrent()) {
             return undefined;
           }
           const mainScript = await this.sourceResolver.readContent(sourceUri);
-          if (token.isCancellationRequested) {
+          if (token.isCancellationRequested || !isCurrent()) {
             return undefined;
           }
           if (!mainScript.trim()) {
@@ -118,12 +150,12 @@ export class LocalJenkinsfileReplayWorkflow {
           };
         }
       );
-      if (!prepared || preparationToken?.isCancellationRequested) {
+      if (!prepared || preparationToken?.isCancellationRequested || !isCurrent()) {
         return;
       }
 
       const { target, payload } = prepared;
-      const { follow, result } = await vscode.window.withProgress(
+      const submission = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
           title: `Running local Jenkinsfile replay for ${target.label}...`,
@@ -137,17 +169,27 @@ export class LocalJenkinsfileReplayWorkflow {
             sourceBuildUrl: target.buildUrl,
             sourceBuildNumber: target.buildNumber,
             cause: "replay",
-            jobLabel: target.jobLabel,
+            jobLabel: target.jobNameHint,
+            sourceUrlKind: target.sourceUrlKind,
             mayReturnQueueItem: true
           });
+          if (!isCurrent()) return undefined;
+          if (
+            isCurrent !== alwaysCurrent &&
+            !(await verifyBuildSource(this.dataService, target, isCurrent))
+          )
+            return undefined;
           const result = await this.dataService.runReplay(
             target.environment,
             target.buildUrl,
-            payload
+            payload,
+            ...(isCurrent === alwaysCurrent ? [] : [isCurrent])
           );
           return { follow, result };
         }
       );
+      if (!submission) return;
+      const { follow, result } = submission;
       const location = result.location ?? result.queueLocation ?? result.buildLocation;
       this.buildFollowUp.announceAndFollow(follow, {
         location,
@@ -159,7 +201,7 @@ export class LocalJenkinsfileReplayWorkflow {
           refreshHost.fullEnvironmentRefresh({ environmentId: target.environment.environmentId })
       });
     } catch (error) {
-      if (!preparationToken?.isCancellationRequested) {
+      if (!(error instanceof CancellationError) && !preparationToken?.isCancellationRequested) {
         void vscode.window.showErrorMessage(
           `Failed to replay with local Jenkinsfile: ${formatActionError(error)}`
         );
@@ -169,21 +211,7 @@ export class LocalJenkinsfileReplayWorkflow {
     }
   }
 
-  private async resolveBuildTarget(
-    selection: BuildTreeItem | LocalReplayJobTarget
-  ): Promise<LocalReplayBuildTarget> {
-    if (isBuildInput(selection)) {
-      return {
-        environment: selection.environment,
-        buildUrl: selection.buildUrl,
-        buildNumber: selection.buildNumber,
-        label: selection.jobNameHint
-          ? `${selection.jobNameHint} ${getTreeItemLabel(selection)}`
-          : getTreeItemLabel(selection),
-        jobLabel: selection.jobNameHint
-      };
-    }
-
+  private async resolveBuildTarget(selection: LocalReplayJobTarget): Promise<BuildActionTarget> {
     const job = await this.dataService.getJob(selection.environment, selection.jobUrl);
     const completed = job.lastCompletedBuild;
     if (
@@ -201,13 +229,8 @@ export class LocalJenkinsfileReplayWorkflow {
       buildUrl: buildActionUrl(selection.jobUrl, `${completed.number}/`),
       buildNumber: completed.number,
       label: `${selection.label} #${completed.number}`,
-      jobLabel: selection.label
+      isBuilding: false,
+      jobNameHint: selection.label
     };
   }
-}
-
-function isBuildInput(
-  input: BuildTreeItem | LocalReplayJobTarget | vscode.Uri | undefined
-): input is BuildTreeItem {
-  return input !== undefined && "buildUrl" in input;
 }

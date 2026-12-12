@@ -43,7 +43,8 @@ export class CurrentBranchActionExecutor {
       await this.buildDetailsPanelLauncher.show({
         environment: target.environment,
         buildUrl: reportedBuildDetailsUrl(target.environment.url, target.buildUrl),
-        label: target.label
+        label: target.label,
+        ...(target.selectedRun && { selectedRun: target.selectedRun })
       });
     });
   }

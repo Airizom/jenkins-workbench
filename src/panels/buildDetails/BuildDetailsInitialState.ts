@@ -1,5 +1,7 @@
 import { toPipelineRun } from "../../jenkins/pipeline/JenkinsPipelineAdapter";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
+import type { BuildRunExpectation } from "../../shared/build/BuildCompletionEvidence";
+import { buildActionMenu } from "./BuildDetailsActionTarget";
 import { getBuildDetailsCoverageEnabled, MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
 import { formatError } from "./BuildDetailsFormatters";
 import type { BuildDetailsPanelState } from "./BuildDetailsPanelState";
@@ -9,12 +11,14 @@ import { buildBuildDetailsViewModel } from "./BuildDetailsViewModel";
 
 export function applyBuildDetailsInitialState(
   state: BuildDetailsPanelState,
-  initialState: BuildDetailsInitialState
+  initialState: BuildDetailsInitialState,
+  verifiedSelection?: BuildRunExpectation
 ): boolean {
   return state.applyInitialState(
     initialState,
     toPipelineRun(initialState.workflowRun),
-    formatInitialPipelineError(initialState.workflowError)
+    formatInitialPipelineError(initialState.workflowError),
+    verifiedSelection
   );
 }
 
@@ -25,6 +29,7 @@ export function buildInitialBuildDetailsViewModel(
 ) {
   return buildBuildDetailsViewModel({
     details: state.currentDetails,
+    actionMenu: buildActionMenu(state),
     followTargetToken: state.followTargetToken,
     buildUrl: state.currentBuildUrl,
     hasEnvironment: Boolean(state.environment),

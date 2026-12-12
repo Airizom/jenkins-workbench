@@ -3,6 +3,7 @@ import { afterEach, describe, it, vi } from "vitest";
 import type { JobSearchEntry } from "../src/jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import { JenkinsTreeRevealResolver } from "../src/tree/TreeRevealResolver";
+import { BuildTreeItem } from "../src/tree/items/TreeBuildItems";
 import { JobTreeItem } from "../src/tree/items/TreeJobItems";
 import { PlaceholderTreeItem } from "../src/tree/items/TreePlaceholderItem";
 import { InstanceTreeItem, JobsFolderTreeItem } from "../src/tree/items/TreeRootItems";
@@ -54,6 +55,47 @@ describe("JenkinsTreeRevealResolver", () => {
     assert.equal(await resolution, undefined);
     assert.equal(loadCount, 4);
     treeChanges.dispose();
+  });
+
+  it("rejects cached job and build rows owned by a replaced controller with the same id", async () => {
+    const changes = new EventEmitter<WorkbenchTreeElement | undefined>();
+    const instance = new InstanceTreeItem({
+      id: environment.environmentId,
+      scope: environment.scope,
+      url: environment.url
+    });
+    const jobs = new JobsFolderTreeItem(environment);
+    const prior = { ...environment, url: "http://old.example/" };
+    const job = (environment: JenkinsEnvironmentRef) =>
+      new JobTreeItem({
+        presentation: "job",
+        variant: "default",
+        environment,
+        label: entry.name,
+        jobUrl: `${environment.url}job/demo/`
+      });
+    const staleJob = job(prior);
+    const staleBuild = new BuildTreeItem(prior, { number: 3, url: `${staleJob.jobUrl}3/` });
+    const resolver = new JenkinsTreeRevealResolver(async (parent) => {
+      if (!parent) return [instance];
+      if (parent === instance) return [jobs];
+      if (parent === jobs) return [staleJob];
+      return [staleBuild];
+    }, changes.event);
+    assert.equal(await resolver.resolveJobElement(environment, entry), undefined);
+    assert.equal(
+      await resolver.resolveBuildElement(
+        job(environment),
+        {
+          buildNumber: 3,
+          buildUrl: `${entry.url}3/`
+        },
+        () => true,
+        () => false
+      ),
+      "missing-build"
+    );
+    changes.dispose();
   });
 
   it("accepts an equivalent parent while ignoring unrelated targeted changes", async () => {

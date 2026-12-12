@@ -2,7 +2,10 @@ import * as vscode from "vscode";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { BuildDetailsPanelLauncher } from "./BuildDetailsPanelLauncher";
-import type { BuildCompareOptions } from "./buildCompare/BuildCompareOptions";
+import type {
+  BuildCompareOptions,
+  BuildCompareRunExpectations
+} from "./buildCompare/BuildCompareOptions";
 import {
   BuildComparePanelController,
   type BuildComparePanelLoadResult
@@ -35,6 +38,7 @@ interface BuildComparePanelShowOptions {
   buildDetailsPanelLauncher: BuildDetailsPanelLauncher;
   getCompareOptions: () => BuildCompareOptions;
   environment: JenkinsEnvironmentRef;
+  expectedRuns?: BuildCompareRunExpectations;
   baselineBuildUrl: string;
   targetBuildUrl: string;
   extensionUri: vscode.Uri;
@@ -59,6 +63,7 @@ export class BuildComparePanel {
   private getCompareOptions?: () => BuildCompareOptions;
   private environment?: JenkinsEnvironmentRef;
   private label?: string;
+  private expectedRuns: BuildCompareRunExpectations = new Map();
 
   static async show(options: BuildComparePanelShowOptions): Promise<void> {
     if (!BuildComparePanel.currentPanel) {
@@ -83,6 +88,7 @@ export class BuildComparePanel {
     const activePanel = BuildComparePanel.currentPanel;
     activePanel.panel.reveal(undefined, true);
     activePanel.label = options.label;
+    activePanel.expectedRuns = new Map(options.expectedRuns);
     activePanel.environment = options.environment;
     activePanel.backend = options.backend;
     activePanel.getCompareOptions = options.getCompareOptions;
@@ -196,6 +202,7 @@ export class BuildComparePanel {
         this.serializedState.targetBuildUrl,
         {
           label: this.label,
+          expectedRuns: this.expectedRuns,
           panelState: this.serializedState
         }
       );
@@ -263,7 +270,7 @@ export class BuildComparePanel {
         this.environment,
         nextState.baselineBuildUrl,
         nextState.targetBuildUrl,
-        { label: this.label, panelState: nextState }
+        { label: this.label, expectedRuns: this.expectedRuns, panelState: nextState }
       );
       if (applied) {
         this.serializedState = nextState;
@@ -277,12 +284,14 @@ export class BuildComparePanel {
     if (!this.environment || !this.serializedState) {
       return;
     }
+    const buildUrl =
+      side === "baseline"
+        ? this.serializedState.baselineBuildUrl
+        : this.serializedState.targetBuildUrl;
     await this.buildDetailsPanelLauncher.show({
       environment: this.environment,
-      buildUrl:
-        side === "baseline"
-          ? this.serializedState.baselineBuildUrl
-          : this.serializedState.targetBuildUrl,
+      buildUrl,
+      selectedRun: this.expectedRuns.get(buildUrl),
       label: side === "baseline" ? "Baseline" : "Target"
     });
   }

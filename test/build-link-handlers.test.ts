@@ -71,7 +71,13 @@ function createDeps(
   options: {
     currentBuild?: CurrentBuild;
     currentBranchJob?: { environment: JenkinsEnvironmentRef; jobUrl: string };
-    permalinkBuild?: { number: number; url?: string };
+    permalinkBuild?: {
+      number: number;
+      url?: string;
+      queueId?: number;
+      building?: boolean;
+      result?: string;
+    };
     matches?: boolean;
   } = {}
 ) {
@@ -451,7 +457,13 @@ describe("openBuild", () => {
 
   it("opens a permalink build, or reports that it does not exist", async () => {
     const found = createDeps({
-      permalinkBuild: { number: 3, url: "http://internal.example/view/All/job/app/3/" }
+      permalinkBuild: {
+        number: 3,
+        url: "http://internal.example/view/All/job/app/3/",
+        queueId: 54,
+        building: false,
+        result: "FAILURE"
+      }
     });
     inputAnswers.push("https://ci.example/job/app/lastFailedBuild/console");
     await openBuild(found.deps);
@@ -465,6 +477,11 @@ describe("openBuild", () => {
       "https://ci.example/job/app/3/"
     );
 
+    assert.deepEqual((found.show.mock.calls[0][0] as { selectedRun: unknown }).selectedRun, {
+      buildNumber: 3,
+      queueId: 54,
+      completion: { result: "FAILURE" }
+    });
     const missing = createDeps();
     inputAnswers.push("https://ci.example/job/app/lastFailedBuild/");
     await openBuild(missing.deps);

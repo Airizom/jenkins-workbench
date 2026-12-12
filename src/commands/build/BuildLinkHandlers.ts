@@ -16,7 +16,7 @@ import {
   resolvePermalinkBuildZeroUrl
 } from "../../jenkins/PermalinkBuildUrl";
 import { getTreeBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
-import type { JenkinsBuildPermalink } from "../../jenkins/types";
+import type { JenkinsBuild, JenkinsBuildPermalink } from "../../jenkins/types";
 import {
   canonicalizeJobUrlForEnvironment,
   ensureTrailingSlash,
@@ -34,6 +34,10 @@ import {
   type ShareLinkTarget
 } from "../../services/links/BuildShareLinks";
 import { isNotFoundError } from "../../services/polling/Polling";
+import {
+  type BuildRunExpectation,
+  selectedBuildRun
+} from "../../shared/build/BuildCompletionEvidence";
 import { withActionErrorMessage } from "../CommandUtils";
 
 /** Job used when the input is a bare build number. */
@@ -59,6 +63,7 @@ export type BuildLinkTreeItem =
   | { environment: JenkinsEnvironmentRef; jobUrl: string };
 
 interface ResolvedBuildTarget {
+  selectedRun?: BuildRunExpectation;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   pipelineNodeSelection?: PipelineNodeSelection;
@@ -132,6 +137,7 @@ export async function openBuild(
         await showBuild(deps, {
           environment: match.environment,
           buildUrl: resolved.buildUrl,
+          selectedRun: resolved.selectedRun,
           pipelineNodeSelection: reference.nodeSelection
         });
         return;
@@ -326,37 +332,40 @@ async function resolvePastedReference(
   deps: OpenBuildDependencies,
   url: URL,
   match: { environmentUrl: string; environment: JenkinsEnvironmentRef }
-): Promise<ResolvedBuildReference> {
+): Promise<ResolvedBuildReference & { selectedRun?: BuildRunExpectation }> {
   const resolved = resolveBuildReferenceUrl(url, match.environmentUrl);
   if (resolved.kind !== "candidates") return resolved;
   for (const candidate of resolved.candidates) {
-    if (
-      await confirmsNumberedRun(deps, match.environment, candidate.buildUrl, candidate.buildNumber)
-    )
-      return candidate;
+    const selectedRun = await confirmNumberedRun(
+      deps,
+      match.environment,
+      candidate.buildUrl,
+      candidate.buildNumber
+    );
+    if (selectedRun) return { ...candidate, selectedRun };
   }
   if (resolved.fallback) return resolved.fallback;
   return { kind: "invalid", message: "That URL did not identify a numbered Jenkins build." };
 }
 
-async function confirmsNumberedRun(
+async function confirmNumberedRun(
   deps: OpenBuildDependencies,
   environment: JenkinsEnvironmentRef,
   buildUrl: string,
   number: number
-): Promise<boolean> {
+): Promise<BuildRunExpectation | undefined> {
   try {
     const details = await deps.dataService.getBuildDetails(environment, buildUrl, {
       statusOnly: true,
       bypassCache: true
     });
-    return (
-      details.number === number &&
+    return details.number === number &&
       (typeof details.building === "boolean" || typeof details.result === "string")
-    );
+      ? selectedBuildRun(details)
+      : undefined;
   } catch (error) {
     if (!isNotFoundError(error)) throw error;
-    return false;
+    return undefined;
   }
 }
 
@@ -425,43 +434,58 @@ async function openPermalink(
   permalink: JenkinsBuildPermalink
 ): Promise<void> {
   const build = await deps.dataService.getBuildPermalink(environment, jobUrl, permalink);
-  let buildUrl: string | undefined;
-  if (build?.number === 0) {
-    const literal = resolvePermalinkBuildZeroUrl(environment.url, jobUrl, build.url);
-    if (literal && (await confirmsNumberedRun(deps, environment, literal, 0))) buildUrl = literal;
-  } else if (build) {
-    buildUrl = resolvePermalinkBuildIdentity(
-      environment.url,
-      jobUrl,
-      build.number,
-      build.url
-    )?.buildUrl;
-    if (
-      buildUrl &&
-      build.url &&
-      buildUrl === normalizeJenkinsUrlForComparison(build.url, environment.url)
-    ) {
-      const pinned = resolvePermalinkBuildIdentity(
-        environment.url,
-        jobUrl,
-        build.number,
-        undefined
-      )?.buildUrl;
-      if (
-        pinned !== buildUrl &&
-        !(await confirmsNumberedRun(deps, environment, buildUrl, build.number))
-      ) {
-        buildUrl = pinned;
-      }
-    }
-  }
-  if (!buildUrl) {
+  const { buildUrl, confirmed } = build
+    ? await resolvePermalinkRun(deps, environment, jobUrl, build)
+    : {};
+  if (!buildUrl || !build) {
     void vscode.window.showInformationMessage(
       `No ${describePermalink(permalink)} for ${formatJobUrlLabel(jobUrl, environment.url)}.`
     );
     return;
   }
-  await showBuild(deps, { environment, buildUrl });
+  const selectedRun = selectedBuildRun(build);
+  selectedRun.queueId ??= confirmed?.queueId;
+  selectedRun.completion ??= confirmed?.completion;
+  await showBuild(deps, { environment, buildUrl, selectedRun });
+}
+
+async function resolvePermalinkRun(
+  deps: OpenBuildDependencies,
+  environment: JenkinsEnvironmentRef,
+  jobUrl: string,
+  build: JenkinsBuild
+) {
+  let buildUrl: string | undefined;
+  let confirmed: BuildRunExpectation | undefined;
+  if (build.number === 0) {
+    const literal = resolvePermalinkBuildZeroUrl(environment.url, jobUrl, build.url);
+    if (!literal) return {};
+    confirmed = await confirmNumberedRun(deps, environment, literal, 0);
+    return { buildUrl: confirmed ? literal : undefined, confirmed };
+  }
+  buildUrl = resolvePermalinkBuildIdentity(
+    environment.url,
+    jobUrl,
+    build.number,
+    build.url
+  )?.buildUrl;
+  if (
+    buildUrl &&
+    build.url &&
+    buildUrl === normalizeJenkinsUrlForComparison(build.url, environment.url)
+  ) {
+    const pinned = resolvePermalinkBuildIdentity(
+      environment.url,
+      jobUrl,
+      build.number,
+      undefined
+    )?.buildUrl;
+    if (pinned !== buildUrl) {
+      confirmed = await confirmNumberedRun(deps, environment, buildUrl, build.number);
+      if (!confirmed) buildUrl = pinned;
+    }
+  }
+  return { buildUrl, confirmed };
 }
 
 function describePermalink(permalink: JenkinsBuildPermalink): string {
@@ -474,6 +498,7 @@ async function showBuild(deps: OpenBuildDependencies, target: ResolvedBuildTarge
     environment: target.environment,
     buildUrl: target.buildUrl,
     label: formatBuildLabel(target.buildUrl),
+    ...(target.selectedRun && { selectedRun: target.selectedRun }),
     pipelineNodeSelection: target.pipelineNodeSelection
   });
 }

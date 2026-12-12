@@ -485,6 +485,7 @@ export class BuildDetailsPanelRuntime {
 
   postStateUpdate(forceFull = false): void {
     this.options.view.postStateUpdate(this.options.state, {
+      loadToken: this.options.getCurrentToken(),
       coverageEnabled: getBuildDetailsCoverageEnabled(),
       forceFull,
       canOpenSource:

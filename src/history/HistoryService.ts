@@ -11,6 +11,9 @@ import {
   normalizeHistoryReport
 } from "./HistoryAnalysis";
 
+export const HISTORY_PAGE_SIZE = 100;
+export const HISTORY_SEARCH_LIMIT = 500;
+
 export interface HistoryRequest {
   environment: JenkinsEnvironmentRef;
   jobUrl: string;
@@ -19,6 +22,9 @@ export interface HistoryRequest {
   refresh?: boolean;
   active: () => boolean;
 }
+
+export type HistoryTask = Pick<HistoryRequest, "environment" | "active">;
+
 export interface HistoryWindow {
   builds: HistoryBuild[];
   truncated: boolean;
@@ -50,11 +56,11 @@ export class HistoryService implements vscode.Disposable {
     this.invalidate();
   }
 
-  guard(request: HistoryRequest): HistoryRequest {
+  guard<T extends HistoryTask>(request: T): T {
     const generation = this.generation;
     return { ...request, active: () => generation === this.generation && request.active() };
   }
-  async run<T>(input: HistoryRequest, operation: () => Promise<T>): Promise<T> {
+  async run<T>(input: HistoryTask, operation: () => Promise<T>): Promise<T> {
     const request = this.guard(input);
     return this.schedule(request.environment, async () => {
       if (!request.active()) throw new Error("History request cancelled");
@@ -98,11 +104,11 @@ export class HistoryService implements vscode.Disposable {
   ): Promise<{ builds: JenkinsBuild[]; truncated: boolean }> {
     const request = this.guard(input);
     const found = new Map<number, JenkinsBuild>();
-    for (let offset = 0; offset < 500; offset += 100) {
+    for (let offset = 0; offset < HISTORY_SEARCH_LIMIT; offset += HISTORY_PAGE_SIZE) {
       if (!request.active()) break;
       const page = await this.schedule(request.environment, async () => {
         if (!request.active()) return [];
-        return this.data.getBuildsForJob(request.environment, request.jobUrl, 100, {
+        return this.data.getBuildsForJob(request.environment, request.jobUrl, HISTORY_PAGE_SIZE, {
           offset,
           bypassCache: request.refresh
         });
@@ -124,7 +130,7 @@ export class HistoryService implements vscode.Disposable {
         }
         found.set(build.number, build);
       }
-      if (page.length < 100 || (!all && found.size >= request.count))
+      if (page.length < HISTORY_PAGE_SIZE || (!all && found.size >= request.count))
         return {
           builds: [...found.values()].sort((a, b) => b.number - a.number),
           truncated: false

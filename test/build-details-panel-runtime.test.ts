@@ -429,7 +429,9 @@ describe("BuildDetailsPanelRuntime", () => {
       getArtifactActionHandler: () => undefined,
       getRefreshHost: () => undefined,
       getTestSourceNavigationUiService: () => undefined,
-      getBuildManagementWorkflow: () => undefined,
+      getBuildActions: () => undefined,
+      isCurrentController: () => true,
+      canStartAction: () => true,
       getConsoleExporter: () => {
         throw new Error("unused");
       }
@@ -1144,62 +1146,66 @@ describe("BuildDetailsPanelRuntime", () => {
     }
   );
 
-  it("renders a followed action's verified initial Run before visibility can substitute another build", async () => {
-    const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
-    const url = `${environment.url}job/app/42/`;
-    const selected = { number: 42, url, queueId: 17, displayName: "original", building: true };
-    const getBuildDetails = vi.fn(async () => ({
-      ...selected,
-      queueId: 18,
-      displayName: "replacement"
-    }));
-    const backend = {
-      status: { getBuildDetails, getWorkflowRun: vi.fn() },
-      pendingInputs: { getPendingInputActions: async () => [] },
-      tests: {},
-      console: {},
-      coverage: {},
-      restart: {}
-    };
-    let resume!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-    const assets = vi
-      .spyOn(BuildDetailsPanelView.prototype, "resolveAssetsAndRenderLoading")
-      .mockReturnValue({} as never);
-    const render = vi
-      .spyOn(BuildDetailsPanelView.prototype, "renderBuildDetails")
-      .mockImplementation(() => {});
-    const controller = new BuildDetailsPanelController(
-      { visible: true, webview: { postMessage: vi.fn() } } as never,
-      {} as never,
-      { clearCoverageContext: vi.fn(), deactivateOwner: vi.fn() } as never,
-      undefined,
-      undefined,
-      undefined,
-      () => gate
-    );
-    try {
-      const loading = controller.load(backend as never, environment, url, {
-        initialDetails: selected,
-        verifiedSelection: true
+  it.each([17, undefined])(
+    "renders the verified notification with response queue %s before visibility can substitute another build",
+    async (queueId) => {
+      const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
+      const url = `${environment.url}job/app/42/`;
+      const selected = { number: 42, url, queueId, displayName: "original", building: true };
+      const getBuildDetails = vi.fn(async () => ({
+        ...selected,
+        queueId: 18,
+        displayName: "replacement"
+      }));
+      const backend = {
+        status: { getBuildDetails, getWorkflowRun: vi.fn() },
+        pendingInputs: { getPendingInputActions: async () => [] },
+        tests: {},
+        console: {},
+        coverage: {},
+        restart: {}
+      };
+      let resume!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        resume = resolve;
       });
-      controller.handlePanelHidden();
-      await controller.handlePanelVisible();
-      await controller.refreshBuildStatus(controller.getLoadToken());
-      resume();
-      await loading;
-      assert.equal(getBuildDetails.mock.calls.length, 0);
-      assert.equal(controller.getCurrentDetails()?.queueId, 17);
-      assert.equal(render.mock.lastCall?.[0].queueId, 17);
-    } finally {
-      resume();
-      controller.dispose();
-      assets.mockRestore();
-      render.mockRestore();
+      const assets = vi
+        .spyOn(BuildDetailsPanelView.prototype, "resolveAssetsAndRenderLoading")
+        .mockReturnValue({} as never);
+      const render = vi
+        .spyOn(BuildDetailsPanelView.prototype, "renderBuildDetails")
+        .mockImplementation(() => {});
+      const controller = new BuildDetailsPanelController(
+        { visible: true, webview: { postMessage: vi.fn() } } as never,
+        {} as never,
+        { clearCoverageContext: vi.fn(), deactivateOwner: vi.fn() } as never,
+        undefined,
+        undefined,
+        undefined,
+        () => gate
+      );
+      try {
+        const loading = controller.load(backend as never, environment, url, {
+          initialDetails: selected,
+          verifiedSelection: { buildNumber: 42, queueId: 17 }
+        });
+        controller.handlePanelHidden();
+        await controller.handlePanelVisible();
+        await controller.refreshBuildStatus(controller.getLoadToken());
+        resume();
+        await loading;
+        assert.equal(getBuildDetails.mock.calls.length, 0);
+        assert.equal(controller.getCurrentDetails()?.queueId, queueId);
+        assert.equal(render.mock.lastCall?.[0].queueId, queueId);
+        assert.equal(controller.getBuildActionTarget()?.queueId, 17);
+      } finally {
+        resume();
+        controller.dispose();
+        assets.mockRestore();
+        render.mockRestore();
+      }
     }
-  });
+  );
 
   it.each([
     ...["load", "refresh"].flatMap((phase) =>

@@ -19,10 +19,15 @@ export class JenkinsReplayClient {
 
   async runReplay(
     buildUrl: string,
-    payload: JenkinsReplaySubmissionPayload
+    payload: JenkinsReplaySubmissionPayload,
+    isCurrent?: () => boolean
   ): Promise<JenkinsReplayResult> {
     const url = buildActionUrl(buildUrl, "replay/run");
-    const response = await this.context.requestPostWithCrumb(url, this.buildReplayRunBody(payload));
+    const response = await this.context.requestPostWithCrumb(
+      url,
+      this.buildReplayRunBody(payload),
+      isCurrent
+    );
     const resolvedLocation = resolveActionLocation(this.context.baseUrl, url, response.location);
     const queueLocation = isQueueLocation(resolvedLocation) ? resolvedLocation : undefined;
     const buildLocation = queueLocation

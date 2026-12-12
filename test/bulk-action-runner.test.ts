@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { WorkbenchTreeElement } from "../src/tree/TreeItems";
 import * as vscodeStub from "./helpers/vscodeStub";
@@ -92,10 +92,20 @@ function queue(id: number, env = environment): WorkbenchTreeElement {
 }
 function harness() {
   const dataService = {
-    stopBuild: vi.fn(async () => {}),
+    getBuildStopState: vi.fn(
+      async (): Promise<{ building: boolean; number?: number; queueId?: number }> => ({
+        building: true,
+        number: 1
+      })
+    ),
+    stopBuild: vi.fn(async (_environment: unknown, _url: string, _active: () => boolean) => {}),
     escalateBuildStop: vi.fn(
-      async (_environment: unknown, _url: string, _step: string) =>
-        "sent" as "sent" | "not-running" | "unsupported"
+      async (_environment: unknown, _url: string, _step: string, _active: () => boolean) =>
+        ({ sent: true }) as
+          | { sent: true; queueId?: number }
+          | "not-running"
+          | "unsupported"
+          | "cancelled"
     ),
     cancelQueueItem: vi.fn(async () => {})
   };
@@ -249,14 +259,18 @@ describe("BulkActionService", () => {
       ];
       await h.service.run(action, targets);
       if (action === "stop") {
-        assert.deepEqual(
-          h.dataService.stopBuild.mock.calls,
-          urls.map((url) => [environment, url])
+        expect(h.dataService.stopBuild.mock.calls).toEqual(
+          urls.map((url) => [environment, url, expect.any(Function)])
         );
       } else {
-        assert.deepEqual(
-          h.dataService.escalateBuildStop.mock.calls,
-          urls.map((url) => [environment, url, action === "terminate" ? "term" : "kill"])
+        expect(h.dataService.escalateBuildStop.mock.calls).toEqual(
+          urls.map((url) => [
+            environment,
+            url,
+            action === "terminate" ? "term" : "kill",
+            expect.any(Function),
+            { buildNumber: Number(url.split("/").at(-2)), queueId: undefined }
+          ])
         );
       }
       h.service.dispose();
@@ -278,15 +292,15 @@ describe("BulkActionService", () => {
         build(7, env, sibling)
       ]);
       if (action === "stop") {
-        assert.deepEqual(h.dataService.stopBuild.mock.calls, [
-          [env, nested],
-          [env, sibling]
+        expect(h.dataService.stopBuild.mock.calls).toEqual([
+          [env, nested, expect.any(Function)],
+          [env, sibling, expect.any(Function)]
         ]);
       } else {
         const step = action === "terminate" ? "term" : "kill";
-        assert.deepEqual(h.dataService.escalateBuildStop.mock.calls, [
-          [env, nested, step],
-          [env, sibling, step]
+        expect(h.dataService.escalateBuildStop.mock.calls).toEqual([
+          [env, nested, step, expect.any(Function), { buildNumber: 7, queueId: undefined }],
+          [env, sibling, step, expect.any(Function), { buildNumber: 7, queueId: undefined }]
         ]);
       }
       h.service.dispose();
@@ -328,15 +342,19 @@ describe("BulkActionService", () => {
       ]);
       const urls = [view, plugin, namedJob].map((path) => env.url + path);
       if (action === "stop") {
-        assert.deepEqual(
-          h.dataService.stopBuild.mock.calls,
-          urls.map((url) => [env, url])
+        expect(h.dataService.stopBuild.mock.calls).toEqual(
+          urls.map((url) => [env, url, expect.any(Function)])
         );
       } else {
         const step = action === "terminate" ? "term" : "kill";
-        assert.deepEqual(
-          h.dataService.escalateBuildStop.mock.calls,
-          urls.map((url) => [env, url, step])
+        expect(h.dataService.escalateBuildStop.mock.calls).toEqual(
+          urls.map((url) => [
+            env,
+            url,
+            step,
+            expect.any(Function),
+            { buildNumber: Number(url.split("/").at(-2)), queueId: undefined }
+          ])
         );
       }
       h.service.dispose();
@@ -601,6 +619,191 @@ describe("BulkActionService", () => {
   });
 });
 
+describe("Build Details stop actions", () => {
+  const item = {
+    environment,
+    buildUrl: `${environment.url}job/demo/1/`,
+    buildNumber: 1,
+    isBuilding: true,
+    label: "demo #1",
+    sourceUrlKind: "configured" as const
+  };
+  it.each(["stop", "terminate", "kill"] as const)(
+    "confirms and executes %s for the captured target only",
+    async (action) => {
+      const h = harness();
+      const current = () => true;
+      assert.equal(await h.service.runForBuild(action, item, current), true);
+      assert.equal(warning.mock.calls.length, 1);
+      const options = warning.mock.calls[0][1] as { modal: boolean; detail: string };
+      assert.equal(options.modal, true);
+      assert.ok(options.detail.includes(item.buildUrl));
+      if (action === "kill") assert.match(options.detail, /post and finally blocks will not run/);
+      if (action === "stop") {
+        expect(h.dataService.stopBuild.mock.calls).toEqual([
+          [environment, item.buildUrl, expect.any(Function)]
+        ]);
+      } else {
+        expect(h.dataService.escalateBuildStop.mock.calls).toEqual([
+          [
+            environment,
+            item.buildUrl,
+            action === "terminate" ? "term" : "kill",
+            expect.any(Function),
+            { buildNumber: 1, queueId: undefined }
+          ]
+        ]);
+      }
+      assert.deepEqual(
+        h.escalation.followUp.mock.calls,
+        action === "kill" ? [] : [[action, [item]]]
+      );
+      assert.deepEqual(h.refreshHost.fullEnvironmentRefresh.mock.calls, [
+        [{ environmentId: "one" }]
+      ]);
+      h.service.dispose();
+    }
+  );
+
+  it.each([
+    { number: 1, queueId: 55, building: true },
+    { number: 2, queueId: 54, building: true },
+    { number: 1, queueId: 54, building: false }
+  ])("checks the confirmed Stop against fresh run state %o", async (state) => {
+    const h = harness();
+    h.dataService.getBuildStopState.mockResolvedValueOnce(state);
+    assert.equal(await h.service.runForBuild("stop", { ...item, queueId: 54 }, () => true), false);
+    expect(h.dataService.stopBuild).not.toHaveBeenCalled();
+    expect(h.escalation.followUp).not.toHaveBeenCalled();
+  });
+
+  it.each(["stop", "terminate"] as const)(
+    "pins the queue learned during %s for escalation",
+    async (action) => {
+      const h = harness();
+      h.dataService.getBuildStopState.mockResolvedValueOnce({
+        building: true,
+        number: 1,
+        queueId: 54
+      });
+      h.dataService.escalateBuildStop.mockResolvedValueOnce({ sent: true, queueId: 54 });
+      assert.equal(await h.service.runForBuild(action, item, () => true), true);
+      assert.deepEqual(h.escalation.followUp.mock.calls, [[action, [{ ...item, queueId: 54 }]]]);
+    }
+  );
+
+  it.each(["stop", "terminate"] as const)(
+    "retains the panel queue after a queue-less %s response",
+    async (action) => {
+      const h = harness();
+      const active = Object.assign(() => true, { evidence: { buildNumber: 1, queueId: 54 } });
+      assert.equal(await h.service.runForBuild(action, item, active), true);
+      assert.deepEqual(h.escalation.followUp.mock.calls, [[action, [{ ...item, queueId: 54 }]]]);
+    }
+  );
+  it.each([true, false])(
+    "claims escalation before awaiting the post-stop panel refresh (running=%s)",
+    async (isBuilding) => {
+      const h = harness();
+      const active = Object.assign(() => true, {
+        evidence: { buildNumber: 1, isBuilding: true, queueId: undefined as number | undefined }
+      });
+      const refresh = vi.fn(async () => {
+        expect(h.escalation.followUp).toHaveBeenCalledOnce();
+        active.evidence = { buildNumber: 1, isBuilding, queueId: 54 };
+      });
+      await h.service.runForBuild("stop", item, active, refresh);
+      expect(refresh).toHaveBeenCalledOnce();
+      const [, , refreshed] = h.escalation.followUp.mock.calls[0] as unknown[];
+      assert.deepEqual(await refreshed, active.evidence);
+    }
+  );
+  it("does not escalate if polling observes completion during Stop", async () => {
+    const h = harness();
+    const active = Object.assign(() => true, { evidence: { buildNumber: 1, isBuilding: true } });
+    h.dataService.stopBuild.mockImplementationOnce(async () => {
+      active.evidence.isBuilding = false;
+    });
+    await h.service.runForBuild("stop", item, active);
+    expect(h.escalation.followUp).not.toHaveBeenCalled();
+    expect(h.refreshHost.fullEnvironmentRefresh).toHaveBeenCalledOnce();
+  });
+  it("reports the uncached identity to the panel before sending Stop", async () => {
+    const h = harness();
+    const state = { building: true, number: 1, queueId: 54 };
+    h.dataService.getBuildStopState.mockResolvedValueOnce(state);
+    let pinned = false;
+    h.dataService.stopBuild.mockImplementationOnce(async () => {
+      assert.ok(pinned);
+    });
+    assert.equal(
+      await h.service.runForBuild("stop", item, (observed) => {
+        if (observed?.queueId === 54 && observed.number === 1) pinned = true;
+        return true;
+      }),
+      true
+    );
+    expect(h.dataService.stopBuild).toHaveBeenCalledOnce();
+  });
+  it("sends Stop to the configured panel route without interpreting it as an internal URL", async () => {
+    const h = harness();
+    const env = { ...environment, url: "https://public/job/" };
+    const buildUrl = `${env.url}custom-runs/job/demo/1/`;
+    const target = { ...item, environment: env, buildUrl };
+    const current = () => true;
+    assert.equal(await h.service.runForBuild("stop", target, current), true);
+    expect(h.dataService.stopBuild.mock.calls).toEqual([[env, buildUrl, expect.any(Function)]]);
+    assert.deepEqual(h.escalation.followUp.mock.calls, [["stop", [target]]]);
+  });
+
+  it.each(["terminate", "kill"] as const)(
+    "honors progress cancellation during %s preflight",
+    async (action) => {
+      const h = harness();
+      let sent = false;
+      h.dataService.escalateBuildStop.mockImplementationOnce(async (_env, _url, _step, active) => {
+        token.isCancellationRequested = true;
+        if (!active()) return "cancelled";
+        sent = true;
+        return { sent: true as const };
+      });
+      assert.equal(await h.service.runForBuild(action, item, () => true), false);
+      assert.equal(sent, false);
+      assert.equal(h.escalation.followUp.mock.calls.length, 0);
+    }
+  );
+
+  it("stops before submission if the build changes during confirmation", async () => {
+    const h = harness();
+    let current = true;
+    warning.mockImplementationOnce(async (_message, _options, choice) => {
+      current = false;
+      return choice;
+    });
+    assert.equal(await h.service.runForBuild("stop", item, () => current), false);
+    assert.equal(h.dataService.stopBuild.mock.calls.length, 0);
+    assert.equal(h.refreshHost.fullEnvironmentRefresh.mock.calls.length, 0);
+    assert.equal(h.escalation.followUp.mock.calls.length, 0);
+  });
+
+  it("rejects known non-Pipeline escalation, completed builds and mismatched numbers", async () => {
+    const h = harness();
+    assert.equal(
+      await h.service.runForBuild("kill", { ...item, pipeline: false }, () => true),
+      false
+    );
+    assert.equal(
+      await h.service.runForBuild("stop", { ...item, isBuilding: false }, () => true),
+      false
+    );
+    assert.equal(
+      await h.service.runForBuild("terminate", { ...item, buildNumber: 2 }, () => true),
+      false
+    );
+    assert.equal(warning.mock.calls.length, 0);
+  });
+});
+
 describe("BulkActionService stop escalation", () => {
   it("terminates Pipeline runs after a modal and starts the next follow-up", async () => {
     const h = harness();
@@ -610,10 +813,12 @@ describe("BulkActionService stop escalation", () => {
     assert.match(message, /Terminate Builds: 1 eligible/);
     assert.equal((options as { modal: boolean }).modal, true);
     assert.equal(label, "Terminate Builds");
-    assert.deepEqual(h.dataService.escalateBuildStop.mock.calls[0], [
+    expect(h.dataService.escalateBuildStop.mock.calls[0]).toEqual([
       environment,
       "https://ci.example/job/demo/1/",
-      "term"
+      "term",
+      expect.any(Function),
+      { buildNumber: 1, queueId: undefined }
     ]);
     assert.equal(h.dataService.stopBuild.mock.calls.length, 0);
     assert.equal(h.refreshHost.fullEnvironmentRefresh.mock.calls.length, 1);

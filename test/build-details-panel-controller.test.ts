@@ -113,6 +113,23 @@ describe("BuildDetailsPanelController", () => {
     assert.equal(model.testState.results.items[0]?.name, "checkout");
   });
 
+  it.each([buildUrl, buildUrl.replace("/1/", "/lastBuild/")])(
+    "preserves only numbered selection evidence on Retry for %s",
+    async (url) => {
+      const state = new BuildDetailsPanelState();
+      state.resetForLoad(environment, url, "load");
+      state.updateDetails({ number: 1, url: buildUrl, building: false, result: "SUCCESS" });
+      state.retainActionQueueId(54);
+      const load = vi.fn();
+      await withControllerPrototype({ state, backend: {}, load }).refreshBuildDetails();
+      assert.deepEqual(
+        load.mock.calls[0][3]?.selectedRun,
+        url === buildUrl
+          ? { buildNumber: 1, queueId: 54, completion: { result: "SUCCESS" } }
+          : undefined
+      );
+    }
+  );
   it("retries build details through a full load", async () => {
     const backend = {};
     const environment = { id: "environment" };
@@ -232,64 +249,81 @@ describe("BuildDetailsPanelController", () => {
     assert.equal(pipelineNodeLogManager.resume.mock.calls.length, 1);
   });
 
-  it("retries the initial status fetch when the first details request fails", async () => {
-    vi.useFakeTimers();
-    try {
-      const loadTokenTracker = new LoadTokenTracker();
-      const token = loadTokenTracker.next();
-      const state = new BuildDetailsPanelState();
-      state.resetForLoad(environment, buildUrl, "nonce");
-      state.applyInitialState(
-        { errors: ["Build details: connection reset"] },
-        undefined,
-        "Pipeline stages: unavailable"
-      );
-      const details = { number: 1, url: buildUrl, building: false, result: "SUCCESS" };
-      const refreshBuildStatus = vi.fn(async (): Promise<void> => {
-        if (refreshBuildStatus.mock.calls.length === 1) {
-          return;
-        }
-        state.updateDetails(details as never);
-      });
-      const loadTerminalReports = vi.fn(async () => undefined);
-      const postErrors = vi.fn();
-      const controller = withControllerPrototype({
-        loadTokenTracker,
-        state,
-        view: { isVisible: () => true, postErrors },
-        runtime: { refreshBuildStatus, loadTerminalReports },
-        pollingController: { start: vi.fn() }
-      });
-      const activate = (
-        BuildDetailsPanelController.prototype as unknown as {
-          activateInitialRuntime: (
-            details: unknown,
-            workflowError: unknown,
-            token: number
-          ) => Promise<void>;
-        }
-      ).activateInitialRuntime;
+  it.each([undefined, { buildNumber: 1, queueId: 17 }])(
+    "retries a failed initial details request with selection %o",
+    async (selection) => {
+      vi.useFakeTimers();
+      try {
+        const loadTokenTracker = new LoadTokenTracker();
+        const token = loadTokenTracker.next();
+        const state = new BuildDetailsPanelState();
+        state.resetForLoad(environment, buildUrl, "nonce", selection);
+        await assert.rejects(
+          state.readBuildDetails(async () => {
+            throw new Error("connection reset");
+          }),
+          /connection reset/
+        );
+        state.applyInitialState(
+          { errors: ["Build details: connection reset"] },
+          undefined,
+          "Pipeline stages: unavailable"
+        );
+        const details = { number: 1, url: buildUrl, building: false, result: "SUCCESS" };
+        const refreshBuildStatus = vi.fn(async (): Promise<void> => {
+          if (refreshBuildStatus.mock.calls.length === 1) {
+            if (selection)
+              await assert.rejects(
+                state.readBuildDetails(async () => ({ ...details, queueId: 18 })),
+                /selected build/
+              );
+            assert.equal(state.runTarget, undefined);
+            return;
+          }
+          state.updateDetails(await state.readBuildDetails(async () => details));
+        });
+        const loadTerminalReports = vi.fn(async () => undefined);
+        const postErrors = vi.fn();
+        const controller = withControllerPrototype({
+          loadTokenTracker,
+          state,
+          view: { isVisible: () => true, postErrors },
+          runtime: { refreshBuildStatus, loadTerminalReports },
+          pollingController: { start: vi.fn() }
+        });
+        const activate = (
+          BuildDetailsPanelController.prototype as unknown as {
+            activateInitialRuntime: (
+              details: unknown,
+              workflowError: unknown,
+              token: number
+            ) => Promise<void>;
+          }
+        ).activateInitialRuntime;
 
-      await activate.call(controller, undefined, undefined, token);
-      assert.equal(refreshBuildStatus.mock.calls.length, 0);
+        await activate.call(controller, undefined, undefined, token);
+        assert.equal(refreshBuildStatus.mock.calls.length, 0);
 
-      await vi.advanceTimersByTimeAsync(5000);
-      assert.equal(refreshBuildStatus.mock.calls.length, 1);
-      assert.equal(loadTerminalReports.mock.calls.length, 0);
+        await vi.advanceTimersByTimeAsync(5000);
+        assert.equal(refreshBuildStatus.mock.calls.length, 1);
+        assert.equal(loadTerminalReports.mock.calls.length, 0);
 
-      await vi.advanceTimersByTimeAsync(5000);
-      assert.equal(refreshBuildStatus.mock.calls.length, 2);
-      assert.equal(state.currentDetails, details);
-      assert.deepEqual(state.currentErrors, ["Pipeline stages: unavailable"]);
-      assert.deepEqual(postErrors.mock.calls, [[["Pipeline stages: unavailable"]]]);
-      assert.deepEqual(loadTerminalReports.mock.calls, [[token]]);
+        await vi.advanceTimersByTimeAsync(5000);
+        assert.equal(refreshBuildStatus.mock.calls.length, 2);
+        assert.deepEqual(state.currentDetails, details);
+        assert.equal(state.actionRun?.queueId, selection?.queueId);
+        assert.equal(state.pendingSelection, undefined);
+        assert.deepEqual(state.currentErrors, ["Pipeline stages: unavailable"]);
+        assert.deepEqual(postErrors.mock.calls, [[["Pipeline stages: unavailable"]]]);
+        assert.deepEqual(loadTerminalReports.mock.calls, [[token]]);
 
-      await vi.advanceTimersByTimeAsync(30000);
-      assert.equal(refreshBuildStatus.mock.calls.length, 2);
-    } finally {
-      vi.useRealTimers();
+        await vi.advanceTimersByTimeAsync(30000);
+        assert.equal(refreshBuildStatus.mock.calls.length, 2);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("bounds initial status retries and stops them when the load is superseded", async () => {
     vi.useFakeTimers();
@@ -379,10 +413,22 @@ describe("BuildDetailsPanelController", () => {
       loadTracker: { resetLoadingRequests: vi.fn() }
     });
 
-    controller.postMessage({ type: "buildManagementActionComplete" });
+    controller.postMessage({
+      type: "buildActionComplete",
+      requestId: "id",
+      loadToken: 1,
+      targetToken: 2
+    });
     controller.dispose();
-    controller.postMessage({ type: "buildManagementActionComplete" });
+    controller.postMessage({
+      type: "buildActionComplete",
+      requestId: "id",
+      loadToken: 1,
+      targetToken: 2
+    });
 
-    assert.deepEqual(postMessage.mock.calls, [[{ type: "buildManagementActionComplete" }]]);
+    assert.deepEqual(postMessage.mock.calls, [
+      [{ type: "buildActionComplete", requestId: "id", loadToken: 1, targetToken: 2 }]
+    ]);
   });
 });

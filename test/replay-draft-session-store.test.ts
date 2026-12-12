@@ -142,6 +142,55 @@ describe("ReplayDraftSessionStore", () => {
     }
   });
 
+  it("reindexes a retained draft when submission first identifies the queue", () => {
+    const store = new ReplayDraftSessionStore(new ReplayDraftFilesystem());
+    const url = "https://jenkins.example/job/demo/12/";
+    const draft = store.createSession(environment, url, "#12", definition, 12);
+    store.updateDraftContent(draft.scripts[0].uri, "unsaved changes");
+    assert.equal(store.hasBoundSession(environment, url), false);
+    assert.equal(store.bindQueueId(draft, 54), true);
+    assert.equal(store.hasBoundSession(environment, url), true);
+    assert.equal(store.hasBoundSession(environment, url.replace("/12/", "/13/")), false);
+    assert.equal(store.getSessionForBuild(environment, url), undefined);
+    const reopened = store.createSession(environment, url, "#12", definition, 12, 54);
+    assert.equal(reopened, draft);
+    assert.equal(store.buildSubmissionPayload(reopened).mainScript, "unsaved changes");
+    assert.equal(store.bindQueueId(draft, 55), false);
+    const other = store.createSession(environment, url, "#12", definition, 12, 55);
+    assert.notEqual(other, draft);
+    store.discardSession(draft.sessionId);
+    assert.equal(store.getSessionForBuild(environment, url, 54), undefined);
+    assert.equal(store.getSessionForBuild(environment, url, 55), other);
+  });
+
+  it("shares verified view aliases without conflating plugin paths or conflicting queues", () => {
+    const store = new ReplayDraftSessionStore(new ReplayDraftFilesystem());
+    const original = store.createSession(
+      environment,
+      "https://jenkins.example/job/demo/1/",
+      "demo #1",
+      definition,
+      1,
+      10
+    );
+    assert.equal(
+      store.getSessionForBuild(environment, "https://jenkins.example/view/All/job/demo/1/", 10),
+      original
+    );
+    assert.equal(
+      store.getSessionForBuild(environment, "https://jenkins.example/job/demo/1/", 11),
+      undefined
+    );
+    assert.equal(
+      store.getSessionForBuild(
+        environment,
+        "https://jenkins.example/plugin/example/job/demo/1/",
+        10
+      ),
+      undefined
+    );
+  });
+
   it("reuses the existing build session and its drafts until discarded", () => {
     const filesystem = new ReplayDraftFilesystem();
     const store = new ReplayDraftSessionStore(filesystem);

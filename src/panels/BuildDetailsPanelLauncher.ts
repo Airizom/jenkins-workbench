@@ -17,7 +17,10 @@ export interface BuildDetailsPanelLaunchRequest {
   buildUrl: string;
   label?: string;
   pipelineNodeSelection?: PipelineNodeSelection;
+  /** One-run notification. Must verify before replacing the existing panel. */
   expectedRun?: BuildRunExpectation;
+  /** Ordinary row selection. Verify inside the panel's retryable loader. */
+  selectedRun?: BuildRunExpectation;
 }
 
 export interface BuildDetailsPanelLauncherOptions extends BuildDetailsPanelServices {

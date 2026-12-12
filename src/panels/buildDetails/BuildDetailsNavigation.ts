@@ -1,11 +1,13 @@
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { normalizeJenkinsUrlForComparison } from "../../jenkins/urls";
+import type { BuildRunExpectation } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildDetailsPanelSerializedState } from "./shared/BuildDetailsPanelWebviewState";
 
 export interface BuildDetailsNavigationEntry {
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   label?: string;
+  selectedRun?: BuildRunExpectation;
   panelState?: BuildDetailsPanelSerializedState;
 }
 

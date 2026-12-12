@@ -61,6 +61,8 @@ const buildUrl = "https://jenkins.example/job/demo/12/";
 const target = { environment, buildUrl, label: "demo #12", isBuilding: false };
 
 type State = {
+  result?: string;
+  queueId?: number;
   number: number;
   building: boolean;
   keepLog: boolean;
@@ -85,9 +87,16 @@ const dataService = {
       throw deleteError;
     }
   }),
-  setBuildDescription: vi.fn(async (_env: unknown, _url: string, description: string) => {
-    calls.push(`description:${description}`);
-  }),
+  setBuildDescription: vi.fn(
+    async (
+      _env: unknown,
+      _url: string,
+      description: string,
+      _guard?: { verifyRun: (state: State) => void }
+    ) => {
+      calls.push(`description:${description}`);
+    }
+  ),
   setBuildDisplayName: vi.fn(async (_env: unknown, _url: string, displayName: string) => {
     calls.push(`displayName:${displayName}`);
   })
@@ -105,6 +114,8 @@ const closeBuildDetailsFor = vi.fn((_env: unknown, url: string) => {
 });
 
 type Draft = {
+  buildNumber?: number;
+  queueId?: number;
   environment: typeof environment;
   buildUrl: string;
   label: string;
@@ -157,6 +168,68 @@ beforeEach(() => {
 });
 
 describe("deleteBuild", () => {
+  it.each([{ number: 13 }, { queueId: 73 }])(
+    "refuses a conflicting management read before confirmation %o",
+    async (patch) => {
+      state = { ...state, ...patch };
+      const result = await createWorkflow().deleteBuild({
+        ...target,
+        buildNumber: 12,
+        queueId: 72
+      });
+      assert.equal(result, "failed");
+      assert.deepEqual(calls, ["getState"]);
+      assert.match(errorMessages[0], /different build/);
+    }
+  );
+
+  it.each(["display", "initial"] as const)(
+    "keeps the result learned from the %s read through delete confirmation",
+    async (source) => {
+      warningChoice = "Delete";
+      if (source === "initial") state.result = "SUCCESS";
+      const result = await createWorkflow().deleteBuild(
+        { ...target, buildNumber: 12, result: source === "display" ? "SUCCESS" : undefined },
+        () => true
+      );
+      assert.equal(result, "deleted");
+      const options = dataService.deleteBuild.mock.calls[0][2] as {
+        active: { verifyRun: (state: State) => void };
+      };
+      options.active.verifyRun({ ...state, result: undefined });
+      assert.throws(
+        () => options.active.verifyRun({ ...state, result: "FAILURE" }),
+        /different build/
+      );
+      assert.throws(
+        () => options.active.verifyRun({ ...state, building: true }),
+        /different build/
+      );
+    }
+  );
+  it("retains a queue learned during confirmation for rollback after navigation", async () => {
+    warningChoice = "Delete";
+    let current = true;
+    const active = Object.assign(() => current, {
+      evidence: { buildNumber: 12, queueId: 54, isBuilding: false }
+    });
+    await createWorkflow().deleteBuild({ ...target, buildNumber: 12 }, active);
+    current = false;
+    const options = dataService.deleteBuild.mock.calls[0][2] as {
+      active: { verifyRun: (state: State) => void };
+    };
+    assert.throws(() => options.active.verifyRun({ ...state, queueId: 55 }), /different build/);
+  });
+  it("pins an initially missing queue id through confirmation and retention verification", async () => {
+    warningChoice = "Delete";
+    state.queueId = 54;
+    const result = await createWorkflow().deleteBuild({ ...target, buildNumber: 12 }, () => true);
+    assert.equal(result, "deleted");
+    const options = dataService.deleteBuild.mock.calls[0][2] as {
+      active: { verifyRun: (state: State) => void };
+    };
+    assert.throws(() => options.active.verifyRun({ ...state, queueId: 55 }), /different build/);
+  });
   it("refuses running builds without contacting Jenkins", async () => {
     const result = await createWorkflow().deleteBuild({ ...target, isBuilding: true });
 
@@ -212,11 +285,10 @@ describe("deleteBuild", () => {
       buildUrl: url
     } as never);
     assert.deepEqual(dataService.getBuildManagementState.mock.calls[0], [environment, url]);
-    assert.deepEqual(dataService.deleteBuild.mock.calls[0], [
-      environment,
-      url,
-      { releaseKeep: false }
-    ]);
+    const [env, endpoint, options] = dataService.deleteBuild.mock.calls[0];
+    assert.deepEqual([env, endpoint, options?.releaseKeep], [environment, url, false]);
+    const guard = (options as { active: { verifyRun: (state: State) => void } }).active;
+    assert.throws(() => guard.verifyRun({ ...state, number: 13 }), /different build/);
     assert.deepEqual(calls, ["getState", "delete", `close:${url}`, "refresh:env-1"]);
   });
 
@@ -359,7 +431,14 @@ describe("editDescription", () => {
     assert.deepEqual(draftManager.createDraft.mock.calls[0], [
       "demo #12",
       "line one\nline two",
-      { environment, buildUrl, label: "demo #12", originalDescription: "line one\nline two" }
+      {
+        environment,
+        buildUrl,
+        buildNumber: 12,
+        isBuilding: false,
+        label: "demo #12",
+        originalDescription: "line one\nline two"
+      }
     ]);
     assert.equal(openTextDocument.mock.calls.length, 1);
     assert.equal(showTextDocument.mock.calls.length, 1);
@@ -386,7 +465,14 @@ describe("editDescription", () => {
     assert.deepEqual(draftManager.createDraft.mock.calls[0], [
       "demo #12",
       "Nightly",
-      { environment, buildUrl, label: "demo #12", originalDescription: "Nightly" }
+      {
+        environment,
+        buildUrl,
+        buildNumber: 12,
+        isBuilding: false,
+        label: "demo #12",
+        originalDescription: "Nightly"
+      }
     ]);
     assert.equal(showTextDocument.mock.calls.length, 1);
   });
@@ -426,6 +512,76 @@ describe("submitDescriptionDraft", () => {
       originalDescription
     });
   }
+
+  it("reuses a running description draft after the provisional result changes", async () => {
+    const workflow = createWorkflow();
+    state = { ...state, building: true, queueId: 54, result: "UNSTABLE", description: "a\nb" };
+    const source = { ...target, buildNumber: 12, queueId: 54 };
+    await workflow.editDescription({ ...source, isBuilding: true, result: state.result });
+    const uri = draftManager.createDraft.mock.results[0].value as UriLike;
+    visibleDraftUris.push(uri);
+    state = { ...state, building: false, result: "FAILURE" };
+    await workflow.editDescription({ ...source, result: state.result });
+    assert.equal(draftManager.createDraft.mock.calls.length, 1);
+    documentText = "replacement";
+    assert.equal(await workflow.submitDescriptionDraft(uri as never), "changed");
+  });
+  it("shares a tree description draft with the panel for the same verified run", async () => {
+    const workflow = createWorkflow();
+    state.description = "a\nb";
+    state.queueId = 54;
+    await workflow.editDescription(target);
+    visibleDraftUris.push(draftManager.createDraft.mock.results[0].value as UriLike);
+    await workflow.editDescription({ ...target, buildNumber: 12, queueId: 54 });
+    assert.equal(draftManager.createDraft.mock.calls.length, 1);
+  });
+
+  it.each([{ queueId: 54 }, { result: "SUCCESS" }])(
+    "keeps evidence %o first observed by the final guard if the write fails",
+    async (proof) => {
+      const workflow = createWorkflow();
+      openDraft("");
+      documentText = "replacement";
+      dataService.setBuildDescription.mockImplementationOnce(
+        async (_env, _url, _description, guard) => {
+          guard?.verifyRun({ ...state, ...proof });
+          throw new Error("denied");
+        }
+      );
+      assert.equal(await workflow.submitDescriptionDraft(draftUri as never), "failed");
+      state = { ...state, queueId: 55, result: "FAILURE" };
+      assert.equal(await workflow.submitDescriptionDraft(draftUri as never), "failed");
+      assert.equal(dataService.setBuildDescription.mock.calls.length, 1);
+    }
+  );
+  it("keeps completed results on queue-less description drafts", async () => {
+    const workflow = createWorkflow();
+    state.description = "a\nb";
+    await workflow.editDescription({ ...target, buildNumber: 12, result: "SUCCESS" });
+    const uri = draftManager.createDraft.mock.results[0].value as UriLike;
+    visibleDraftUris.push(uri);
+    documentText = "new";
+    state.result = "FAILURE";
+    assert.equal(await workflow.submitDescriptionDraft(uri as never), "failed");
+    assert.equal(dataService.setBuildDescription.mock.calls.length, 0);
+    await workflow.editDescription({ ...target, buildNumber: 12, result: "FAILURE" });
+    assert.equal(draftManager.createDraft.mock.calls.length, 2);
+  });
+  it("keeps description drafts bound to their original run across replacement", async () => {
+    const workflow = createWorkflow();
+    state.description = "a\nb";
+    const open = (queueId: number) =>
+      workflow.editDescription({ ...target, buildNumber: 12, queueId });
+    await open(54);
+    const uri = draftManager.createDraft.mock.results[0].value as UriLike;
+    visibleDraftUris.push(uri);
+    documentText = "replacement text";
+    state.queueId = 55;
+    assert.equal(await workflow.submitDescriptionDraft(uri as never), "failed");
+    assert.equal(dataService.setBuildDescription.mock.calls.length, 0);
+    await open(55);
+    assert.equal(draftManager.createDraft.mock.calls.length, 2);
+  });
 
   it("reports no changes without contacting Jenkins", async () => {
     openDraft("a\nb");
@@ -521,16 +677,49 @@ describe("toBuildManagementTarget", () => {
     } as never;
   }
 
+  it("rejects an inconsistent numbered tree selection before reading or confirming deletion", async () => {
+    warningChoice = "Delete";
+    await deleteTreeBuild(createWorkflow(), buildItem({ buildNumber: 13, isBuilding: false }));
+    assert.deepEqual(calls, []);
+    assert.equal(showWarningMessage.mock.calls.length, 0);
+    assert.match(informationMessages[0], /matching numbered build/);
+  });
+  it("checks the selected queue before a tree deletion", async () => {
+    state.queueId = 55;
+    await deleteTreeBuild(
+      createWorkflow(),
+      buildItem({ buildNumber: 12, queueId: 54, isBuilding: false })
+    );
+    assert.deepEqual(calls, ["getState"]);
+    assert.equal(showWarningMessage.mock.calls.length, 0);
+  });
   it("labels the build with the job name parsed from its URL", () => {
-    assert.deepEqual(toBuildManagementTarget(buildItem()), {
-      environment,
-      buildUrl: "https://jenkins.example/job/folder/job/my%20job/12/",
-      label: "my job #12",
-      isBuilding: true
-    });
+    const resolved = toBuildManagementTarget(buildItem());
+    assert.ok(resolved);
+    const { environment: env, buildUrl: url, label, isBuilding, buildNumber } = resolved;
+    assert.deepEqual(
+      { environment: env, buildUrl: url, label, isBuilding, buildNumber },
+      {
+        buildNumber: 12,
+        environment,
+        buildUrl: "https://jenkins.example/job/folder/job/my%20job/12/",
+        label: "my job #12",
+        isBuilding: true
+      }
+    );
   });
 
+  it("leaves a missing running state unknown for tree edits and retention", () => {
+    assert.equal(
+      toBuildManagementTarget(buildItem({ observedBuilding: undefined, isBuilding: false }))
+        ?.isBuilding,
+      undefined
+    );
+  });
   it("prefers the job name hint", () => {
-    assert.equal(toBuildManagementTarget(buildItem({ jobNameHint: "hinted" })).label, "hinted #12");
+    assert.equal(
+      toBuildManagementTarget(buildItem({ jobNameHint: "hinted" }))?.label,
+      "hinted #12"
+    );
   });
 });

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import type { HistoryService } from "../history/HistoryService";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { BuildComparePanelLauncher } from "../panels/BuildComparePanelLauncher";
 import type { BuildDetailsPanelLauncher } from "../panels/BuildDetailsPanelLauncher";
@@ -65,7 +66,8 @@ export function registerBuildCommands(
   localJenkinsfileReplayWorkflow: LocalJenkinsfileReplayWorkflow,
   refreshHost: BuildCommandRefreshHost,
   buildManagement: BuildManagementCommandDependencies,
-  bulk: BulkCommandDependencies
+  bulk: BulkCommandDependencies,
+  historyService: HistoryService
 ): void {
   const { workflow: buildManagementWorkflow, descriptionDraftManager } = buildManagement;
   context.subscriptions.push(
@@ -121,7 +123,7 @@ export function registerBuildCommands(
       openInJenkins(item)
     ),
     vscode.commands.registerCommand("jenkinsWorkbench.compareWithBuild", (item?: BuildTreeItem) =>
-      compareWithBuild(dataService, buildComparePanelLauncher, item)
+      compareWithBuild(dataService, buildComparePanelLauncher, historyService, item)
     ),
     vscode.commands.registerCommand("jenkinsWorkbench.showBuildDetails", (item?: BuildTreeItem) =>
       showBuildDetails(buildDetailsPanelLauncher, item)

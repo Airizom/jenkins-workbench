@@ -1,3 +1,7 @@
+import type {
+  BuildActionGuard,
+  BuildRunExpectation
+} from "../shared/build/BuildCompletionEvidence";
 import type { BuildParameterPayload } from "./BuildParameterRequests";
 import type {
   DownstreamBuildSearchOptions,
@@ -15,6 +19,7 @@ import {
 } from "./data/JenkinsCoverageDataOperations";
 import { JenkinsDataRuntimeContext } from "./data/JenkinsDataRuntimeContext";
 import type {
+  BuildMutationGuard,
   BuildStopEscalationResult,
   ConsoleTextResult,
   ConsoleTextTailResult,
@@ -641,21 +646,27 @@ export class JenkinsDataService
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     params?: URLSearchParams | BuildParameterPayload,
-    options?: { allowEmptyParams?: boolean }
+    options?: { allowEmptyParams?: boolean; isCurrent?: () => boolean }
   ): Promise<{ queueLocation?: string }> {
     return this.buildOperations.triggerBuildWithParameters(environment, jobUrl, params, options);
   }
 
-  async stopBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    return this.buildOperations.stopBuild(environment, buildUrl);
+  async stopBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    return this.buildOperations.stopBuild(environment, buildUrl, isCurrent);
   }
 
   async escalateBuildStop(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    step: "term" | "kill"
+    step: "term" | "kill",
+    isCurrent?: BuildActionGuard,
+    expected?: BuildRunExpectation
   ): Promise<BuildStopEscalationResult> {
-    return this.buildOperations.escalateBuildStop(environment, buildUrl, step);
+    return this.buildOperations.escalateBuildStop(environment, buildUrl, step, isCurrent, expected);
   }
 
   async getBuildStopState(
@@ -668,7 +679,7 @@ export class JenkinsDataService
   async deleteBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    options?: { releaseKeep?: boolean }
+    options?: { releaseKeep?: boolean; active?: BuildMutationGuard }
   ): Promise<void> {
     return this.buildOperations.deleteBuild(environment, buildUrl, options);
   }
@@ -676,25 +687,28 @@ export class JenkinsDataService
   async setBuildKeepForever(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    keep: boolean
+    keep: boolean,
+    active?: BuildMutationGuard
   ): Promise<boolean> {
-    return this.buildOperations.setBuildKeepForever(environment, buildUrl, keep);
+    return this.buildOperations.setBuildKeepForever(environment, buildUrl, keep, active);
   }
 
   async setBuildDescription(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    description: string
+    description: string,
+    active?: BuildMutationGuard
   ): Promise<void> {
-    return this.buildOperations.setBuildDescription(environment, buildUrl, description);
+    return this.buildOperations.setBuildDescription(environment, buildUrl, description, active);
   }
 
   async setBuildDisplayName(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    displayName: string
+    displayName: string,
+    active?: BuildMutationGuard
   ): Promise<void> {
-    return this.buildOperations.setBuildDisplayName(environment, buildUrl, displayName);
+    return this.buildOperations.setBuildDisplayName(environment, buildUrl, displayName, active);
   }
 
   async getBuildManagementState(
@@ -704,8 +718,12 @@ export class JenkinsDataService
     return this.buildOperations.getBuildManagementState(environment, buildUrl);
   }
 
-  async quickReplayBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    return this.buildOperations.quickReplayBuild(environment, buildUrl);
+  async quickReplayBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    return this.buildOperations.quickReplayBuild(environment, buildUrl, isCurrent);
   }
 
   async getReplayDefinition(
@@ -718,13 +736,18 @@ export class JenkinsDataService
   async runReplay(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    payload: JenkinsReplaySubmissionPayload
+    payload: JenkinsReplaySubmissionPayload,
+    isCurrent?: () => boolean
   ): Promise<JenkinsReplayResult> {
-    return this.buildOperations.runReplay(environment, buildUrl, payload);
+    return this.buildOperations.runReplay(environment, buildUrl, payload, isCurrent);
   }
 
-  async rebuildBuild(environment: JenkinsEnvironmentRef, buildUrl: string): Promise<void> {
-    return this.buildOperations.rebuildBuild(environment, buildUrl);
+  async rebuildBuild(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    isCurrent?: () => boolean
+  ): Promise<void> {
+    return this.buildOperations.rebuildBuild(environment, buildUrl, isCurrent);
   }
 
   async getRestartFromStageInfo(

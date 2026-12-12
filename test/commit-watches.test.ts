@@ -12,7 +12,7 @@ import type { JenkinsStatusRefreshService } from "../src/services/JenkinsStatusR
 import type { BuildDetailsPanelLauncher } from "../src/panels/BuildDetailsPanelLauncher";
 import { JenkinsCommitWatchStore, type CommitWatch } from "../src/storage/JenkinsCommitWatchStore";
 
-const info = vi.fn(async (..._args: unknown[]) => undefined);
+const info = vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined);
 const warning = vi.fn(async (..._args: unknown[]) => undefined);
 vi.doMock("vscode", () => ({
   window: { showInformationMessage: info, showWarningMessage: warning, showErrorMessage: vi.fn() }
@@ -66,6 +66,7 @@ function setup() {
     );
   return {
     store,
+    launcher,
     update,
     service,
     envs,
@@ -181,13 +182,19 @@ describe("persistent commit watches", () => {
   it("keeps following an observed build beyond the bounded history window", async () => {
     const h = setup();
     await h.store.add({ ...watch, observedBuild: { number: 2, url: `${watch.jobUrl}2/` } });
-    h.data.getBuildDetails.mockResolvedValue(completedHistory().builds[0]);
+    info.mockResolvedValueOnce("Open Build");
+    h.data.getBuildDetails.mockResolvedValue({ ...completedHistory().builds[0], queueId: 54 });
     await h.service().poll();
     expect(h.data.getBuildDetails).toHaveBeenCalledWith(environment, `${watch.jobUrl}2/`, {
       revisionsOnly: true,
       bypassCache: true
     });
     expect(info).toHaveBeenCalledTimes(1);
+    expect(h.launcher.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selectedRun: { buildNumber: 2, queueId: 54, completion: { result: "SUCCESS" } }
+      })
+    );
   });
 
   it("serializes concurrent store changes without losing other watches", async () => {

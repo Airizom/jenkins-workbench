@@ -1,4 +1,9 @@
 import { asRecord, parseSetLoadingOutgoingMessage } from "../../../shared/runtimeGuards";
+import {
+  type BuildActionRequest,
+  isBuildActionMenu,
+  isBuildActionRequest
+} from "./BuildActionContracts";
 import type {
   BuildDetailsUpdateMessage,
   BuildDiagnosticsViewModel,
@@ -40,9 +45,7 @@ export type BuildDetailsOutgoingMessage =
   // Sent once the extension finishes handling an approve/reject request (including any
   // parameter prompt or confirmation), whether it succeeded, failed, or was cancelled.
   | { type: "pendingInputActionComplete"; inputId: string }
-  // Sent once a keep-forever, edit, or delete request settles (changed, cancelled, or failed)
-  // so the webview can re-enable its build management buttons.
-  | { type: "buildManagementActionComplete" }
+  | ({ type: "buildActionComplete" } & BuildActionRequest)
   | { type: "setLoading"; value: boolean };
 
 export type BuildDetailsStateMessage = Exclude<
@@ -182,8 +185,10 @@ export function parseBuildDetailsOutgoingMessage(
         ? { type: "pendingInputActionComplete", inputId }
         : undefined;
     }
-    case "buildManagementActionComplete": {
-      return { type: "buildManagementActionComplete" };
+    case "buildActionComplete": {
+      if (!isBuildActionRequest(record)) return undefined;
+      const { loadToken, targetToken, requestId } = record;
+      return { type: "buildActionComplete", loadToken, targetToken, requestId };
     }
     case "setLoading": {
       return parseSetLoadingOutgoingMessage(record);
@@ -218,6 +223,8 @@ function isBuildDetailsUpdateMessage(
   return (
     record.type === "updateDetails" &&
     hasValidBuildIdentifiers(record) &&
+    (record.loadToken === undefined || isFollowTargetToken(record.loadToken)) &&
+    (record.actionMenu === undefined || isBuildActionMenu(record.actionMenu)) &&
     stringFields.every((field) => typeof record[field] === "string") &&
     (typeof record.description === "undefined" || typeof record.description === "string") &&
     booleanFields.every((field) => typeof record[field] === "boolean") &&

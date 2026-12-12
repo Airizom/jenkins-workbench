@@ -17,6 +17,7 @@ export interface CurrentBranchRepositoryContext extends CurrentBranchRepositoryI
 }
 
 export interface CurrentBranchBuildInfo {
+  queueId?: number;
   url?: string;
   number?: number;
   result?: string;

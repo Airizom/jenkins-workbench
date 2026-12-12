@@ -19,6 +19,7 @@ import type { BuildTooltipOptions } from "./BuildTooltips";
 import type { JobTreeItem, PipelineTreeItem } from "./items/TreeJobItems";
 import { JenkinsFolderTreeItem } from "./items/TreeJobItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
+import type { BuildPageRequest } from "./loader/TreeBuildChildrenLoader";
 import { decorateMultibranchScanItem } from "./MultibranchScanPresentation";
 import {
   TreeBuildFollowPresentation,
@@ -40,7 +41,11 @@ import type {
   TreeViewSummary
 } from "./TreeDataProviderTypes";
 import type { JenkinsTreeFilter } from "./TreeFilter";
-import type { JenkinsTreeRevealProvider } from "./TreeNavigator";
+import type {
+  JenkinsTreeRevealProvider,
+  TreeBuildResolution,
+  TreeBuildRevealTarget
+} from "./TreeNavigator";
 import { JenkinsTreeRevealResolver } from "./TreeRevealResolver";
 import type { TreeViewCurationOptions } from "./TreeViewCuration";
 
@@ -267,8 +272,8 @@ export class JenkinsWorkbenchTreeDataProvider
    * bypasses the manual refresh cooldown. VS Code matches fired elements by identity, so
    * `job` must be the rendered instance (the row's command argument).
    */
-  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem): boolean {
-    if (!this.childrenLoader.loadMoreBuilds(job)) {
+  loadMoreBuilds(job: JobTreeItem | PipelineTreeItem, page?: BuildPageRequest): boolean {
+    if (!this.childrenLoader.loadMoreBuilds(job, page)) {
       return false;
     }
     this.notifyElement(job);
@@ -388,9 +393,24 @@ export class JenkinsWorkbenchTreeDataProvider
 
   async resolveJobElement(
     environment: JenkinsEnvironmentRef,
-    entry: JobSearchEntry
-  ): Promise<WorkbenchTreeElement | undefined> {
-    return this.revealResolver.resolveJobElement(environment, entry);
+    entry: JobSearchEntry,
+    active?: () => boolean
+  ): Promise<JobTreeItem | undefined> {
+    return this.revealResolver.resolveJobElement(environment, entry, active);
+  }
+
+  async resolveBuildElement(
+    job: JobTreeItem,
+    target: TreeBuildRevealTarget,
+    active: () => boolean
+  ): Promise<TreeBuildResolution> {
+    return this.revealResolver.resolveBuildElement(
+      job,
+      target,
+      active,
+      (page) => this.loadMoreBuilds(job, page),
+      () => this.childrenLoader.refreshBuildList(job)
+    );
   }
 
   async getChildren(element?: WorkbenchTreeElement): Promise<WorkbenchTreeElement[]> {

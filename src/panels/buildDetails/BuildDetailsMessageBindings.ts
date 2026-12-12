@@ -53,6 +53,7 @@ export function createBuildDetailsMessageRouter({
       void actions.handleExportConsole();
     },
     onRefreshBuildDetails: () => {
+      actions.cancelBuildAction();
       const details = controller.getCurrentDetails();
       void controller.refreshBuildDetails({
         label: details?.fullDisplayName ?? details?.displayName,
@@ -96,8 +97,8 @@ export function createBuildDetailsMessageRouter({
       buildDiagnosticsCoordinator.showProblems();
     },
     onSetBuildFollowing: (message) => actions.handleSetBuildFollowing(message),
-    onBuildManagement: (message) => {
-      void actions.handleBuildManagement(message);
+    onBuildAction: (message) => {
+      void actions.handleBuildAction(message);
     },
     onPersistUiState: (message) => {
       persistUiState(message);

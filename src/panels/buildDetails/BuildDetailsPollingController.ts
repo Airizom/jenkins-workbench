@@ -31,6 +31,7 @@ export interface BuildDetailsStatusChange {
 }
 
 export interface BuildDetailsPollingCallbacks {
+  hasPendingSelection?(): boolean;
   getBuilding(): boolean | undefined;
   getRunTarget(): PanelRunTarget | undefined;
   onWorkflowFetchStart?: () => void;
@@ -146,6 +147,7 @@ export class BuildDetailsPollingController {
   refreshConsoleSnapshot(use: (snapshot: ConsoleSnapshotResult) => void): Promise<void> {
     // A reveal may refresh the tail before React installs its listener. The ready
     // handshake consumes this same snapshot and its cursors.
+    if (this.callbacks.hasPendingSelection?.()) return Promise.resolve();
     const postSnapshot = this.consoleReady;
     return this.runConsole.withSnapshot((snapshot) => {
       if (postSnapshot && this.consoleReady) use(snapshot);
@@ -168,6 +170,10 @@ export class BuildDetailsPollingController {
     use: (snapshot: ConsoleSnapshotResult) => void,
     refresh = false
   ): Promise<void> {
+    if (this.callbacks.hasPendingSelection?.()) {
+      use({});
+      return Promise.resolve();
+    }
     return this.runConsole.withSnapshot(use, refresh);
   }
 
@@ -268,12 +274,14 @@ export class BuildDetailsPollingController {
       .then(
         ({ details }) => {
           if (!this.callbacks.hasNewerDisplayedDetails?.(details)) this.selectConsoleRun(details);
+          return true;
         },
-        () => {}
+        () => !this.callbacks.hasPendingSelection?.()
       )
-      .then(async () => {
+      .then(async (verified) => {
+        if (!verified) return;
         let result: ConsoleSnapshotResult | undefined;
-        await this.withConsoleSnapshot((snapshot) => {
+        await this.runConsole.withSnapshot((snapshot) => {
           result = snapshot;
         });
         return result;
@@ -291,6 +299,16 @@ export class BuildDetailsPollingController {
       !details || this.callbacks.hasNewerDisplayedDetails?.(details) ? {} : settled(workflowResult);
     const { value: consoleSnapshot, error: consoleRejection } = settled(consoleResult);
     const { value: pendingInputs = [], error: pendingInputsError } = settled(pendingInputsResult);
+    if (!details && this.callbacks.hasPendingSelection?.()) {
+      return {
+        errors: this.buildRequestErrors({
+          detailsError,
+          consoleError: undefined,
+          pendingInputsError: undefined
+        }),
+        pendingInputs: []
+      };
+    }
     if (pendingInputsResult.status === "fulfilled") {
       this.lastPendingInputsCount = pendingInputs.length;
     }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import { JenkinsBuildDataOperations } from "../src/jenkins/data/JenkinsBuildDataOperations";
 import { JenkinsDataRuntimeContext } from "../src/jenkins/data/JenkinsDataRuntimeContext";
-import { BuildActionError, JenkinsRequestError } from "../src/jenkins/errors";
+import { BuildActionError, CancellationError, JenkinsRequestError } from "../src/jenkins/errors";
 import type { JenkinsClient } from "../src/jenkins/JenkinsClient";
 import type { JenkinsClientProvider } from "../src/jenkins/JenkinsClientProvider";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
@@ -58,6 +58,94 @@ function keepLogSequence(...values: boolean[]): ReturnType<typeof vi.fn> {
 }
 
 describe("JenkinsBuildDataOperations.deleteBuild", () => {
+  it("rechecks an unkept run after confirmation and before deleting", async () => {
+    const { operations, client } = createOperations();
+    const active = {
+      isCurrent: () => true,
+      verifyRun: () => {
+        throw new BuildActionError("different build", "unknown");
+      }
+    };
+    await assert.rejects(
+      operations.deleteBuild(environment, buildUrl, { releaseKeep: false, active }),
+      /different build/
+    );
+    assert.equal(client.deleteBuild.mock.calls.length, 0);
+  });
+
+  it("restores retention if ownership changes after release but before deletion", async () => {
+    const getBuildDetails = keepLogSequence(true, false, false, true);
+    const { operations, client } = createOperations({ getBuildDetails });
+    const active = { isCurrent: () => getBuildDetails.mock.calls.length < 2, verifyRun: vi.fn() };
+    await assert.rejects(
+      operations.deleteBuild(environment, buildUrl, { releaseKeep: true, active }),
+      CancellationError
+    );
+    assert.equal(client.deleteBuild.mock.calls.length, 0);
+    assert.equal(client.toggleBuildKeepLog.mock.calls.length, 2);
+    assert.equal(active.verifyRun.mock.calls.length, 4);
+  });
+
+  it("refuses to delete a replacement that appeared after release", async () => {
+    const getBuildDetails = vi
+      .fn()
+      .mockResolvedValueOnce({ number: 15, queueId: 54, keepLog: true })
+      .mockResolvedValueOnce({ number: 15, queueId: 55, keepLog: false });
+    const { operations, client } = createOperations({ getBuildDetails });
+    const active = {
+      isCurrent: () => true,
+      verifyRun: ({ queueId }: { queueId?: number }) => {
+        if (queueId !== 54) throw new BuildActionError("different build", "unknown");
+      }
+    };
+    await assert.rejects(
+      operations.deleteBuild(environment, buildUrl, { releaseKeep: true, active }),
+      /different build/
+    );
+    assert.equal(client.deleteBuild.mock.calls.length, 0);
+    assert.equal(client.toggleBuildKeepLog.mock.calls.length, 1);
+  });
+
+  it("checks ownership after fresh management reads and before the first write", async () => {
+    const { operations, client } = createOperations({
+      getBuildDetails: keepLogSequence(false, true, true)
+    });
+    const active = { isCurrent: () => false, verifyRun: vi.fn() };
+    await assert.rejects(
+      operations.setBuildKeepForever(environment, buildUrl, true, active),
+      CancellationError
+    );
+    await assert.rejects(
+      operations.setBuildDisplayName(environment, buildUrl, "release", active),
+      CancellationError
+    );
+    await assert.rejects(
+      operations.deleteBuild(environment, buildUrl, { releaseKeep: true, active }),
+      CancellationError
+    );
+    assert.equal(client.getBuildDetails.mock.calls.length, 3);
+    assert.equal(client.submitBuildDisplayName.mock.calls.length, 0);
+    assert.equal(client.toggleBuildKeepLog.mock.calls.length, 0);
+    assert.equal(client.deleteBuild.mock.calls.length, 0);
+  });
+
+  it("does not trigger after file parameter preparation loses ownership", async () => {
+    const triggerBuild = vi.fn();
+    const { operations, context } = createOperations({ triggerBuild } as never);
+    let current = true;
+    vi.spyOn(context, "prepareBuildParameters").mockImplementation(async () => {
+      current = false;
+      return { hasParameters: false };
+    });
+    await assert.rejects(
+      operations.triggerBuildWithParameters(environment, `${environment.url}job/demo/`, undefined, {
+        isCurrent: () => current
+      }),
+      CancellationError
+    );
+    assert.equal(triggerBuild.mock.calls.length, 0);
+  });
+
   it("treats a 404 on the follow-up status read as a successful delete", async () => {
     const { operations, client } = createOperations({
       getBuildDetails: vi.fn(async () => {
@@ -404,14 +492,14 @@ describe("JenkinsBuildDataOperations.getBuildManagementState", () => {
     assert.deepEqual(client.getBuildDetails.mock.calls, [[buildUrl, { managementOnly: true }]]);
   });
 
-  it("defaults missing flags to false", async () => {
+  it("defaults retention to false and preserves an unknown running state", async () => {
     const { operations } = createOperations({
       getBuildDetails: vi.fn(async () => ({ number: 15, url: buildUrl, description: "notes" }))
     });
 
     assert.deepEqual(await operations.getBuildManagementState(environment, buildUrl), {
       number: 15,
-      building: false,
+      building: undefined,
       keepLog: false,
       displayName: undefined,
       description: "notes"
@@ -464,9 +552,27 @@ describe("JenkinsBuildDataOperations.getBuildsForJob descriptions", () => {
 });
 
 describe("JenkinsBuildDataOperations.escalateBuildStop", () => {
+  it.each([{ number: 16 }, { number: 15, queueId: 55 }])(
+    "rejects replacement Pipeline state %o",
+    async (patch) => {
+      const { operations, client } = escalation({ className: PIPELINE, building: true, ...patch });
+      assert.equal(
+        await operations.escalateBuildStop(environment, buildUrl, "kill", undefined, {
+          buildNumber: 15,
+          queueId: 54
+        }),
+        "cancelled"
+      );
+      assert.equal(client.killBuild.mock.calls.length, 0);
+    }
+  );
+
   const PIPELINE = "org.jenkinsci.plugins.workflow.job.WorkflowRun";
 
-  function escalation(state: { className?: string; building: boolean }, postError?: Error) {
+  function escalation(
+    state: { number?: number; queueId?: number; className?: string; building: boolean },
+    postError?: Error
+  ) {
     const fail = async () => {
       if (postError) {
         throw postError;
@@ -487,9 +593,43 @@ describe("JenkinsBuildDataOperations.escalateBuildStop", () => {
   ] as const)("posts %s to a running Pipeline run", async (step, method) => {
     const { operations, client } = escalation({ className: PIPELINE, building: true });
 
-    assert.equal(await operations.escalateBuildStop(environment, buildUrl, step), "sent");
+    assert.deepEqual(await operations.escalateBuildStop(environment, buildUrl, step), {
+      sent: true,
+      queueId: undefined
+    });
 
     assert.deepEqual(client[method].mock.calls, [[buildUrl]]);
+  });
+
+  it.each(["term", "kill"] as const)(
+    "allows the panel to reject a queue learned before %s",
+    async (step) => {
+      const { operations, client } = escalation({
+        className: PIPELINE,
+        building: true,
+        queueId: 54
+      });
+      assert.equal(
+        await operations.escalateBuildStop(
+          environment,
+          buildUrl,
+          step,
+          (observed) => observed?.number !== 15 || observed.queueId !== 54,
+          { buildNumber: 15 }
+        ),
+        "cancelled"
+      );
+      assert.equal(client.killBuild.mock.calls.length + client.terminateBuild.mock.calls.length, 0);
+    }
+  );
+  it("rechecks panel ownership after the uncached running-state read and before posting", async () => {
+    const { operations, client } = escalation({ className: PIPELINE, building: true });
+    const stillCurrent = () => client.getBuildStopState.mock.calls.length === 0;
+    assert.equal(
+      await operations.escalateBuildStop(environment, buildUrl, "kill", stillCurrent),
+      "cancelled"
+    );
+    assert.equal(client.killBuild.mock.calls.length, 0);
   });
 
   it("never posts to builds that are not Pipeline runs", async () => {

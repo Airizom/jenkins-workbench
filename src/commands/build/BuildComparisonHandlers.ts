@@ -3,114 +3,170 @@ import {
   formatOptionalDurationMs,
   formatOptionalLocaleTimestamp
 } from "../../formatters/DisplayFormatters";
+import { type ComparisonMode, findComparisonBaselines } from "../../history/BuildComparisonHistory";
+import { HISTORY_SEARCH_LIMIT, type HistoryService } from "../../history/HistoryService";
 import type { JenkinsBuild } from "../../jenkins/JenkinsClient";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
-import { parseBuildUrl } from "../../jenkins/urls";
+import { parseBuildUrl, resolveBuildMutationTarget } from "../../jenkins/urls";
 import type { BuildComparePanelLauncher } from "../../panels/BuildComparePanelLauncher";
+import type { BuildActionGuard } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTreeItem } from "../../tree/TreeItems";
-import { getTreeItemLabel, requireSelection, withActionErrorMessage } from "../CommandUtils";
+import { formatActionError, requireSelection } from "../CommandUtils";
+import { type BuildActionTarget, treeBuildActionTarget } from "./BuildCommandTargets";
 
 interface CompareBuildQuickPickItem extends vscode.QuickPickItem {
   buildUrl?: string;
 }
 
-const BUILD_COMPARE_FETCH_LIMIT = 40;
+type BuildSource = Pick<JenkinsDataService, "getBuildsForJob">;
+type Launcher = Pick<BuildComparePanelLauncher, "show">;
+const MISSING_JOB = "The selected build URL could not be resolved to its Jenkins job.";
 
 export async function compareWithBuild(
-  dataService: JenkinsDataService,
-  buildComparePanelLauncher: BuildComparePanelLauncher,
+  dataService: BuildSource,
+  launcher: Launcher,
+  history: HistoryService,
   item?: BuildTreeItem
 ): Promise<void> {
   const selected = requireSelection(item, "Select a completed build to compare.");
-  if (!selected) {
+  if (!selected) return;
+  const target = treeBuildActionTarget(selected);
+  if (!target) {
+    void vscode.window.showInformationMessage(MISSING_JOB);
     return;
   }
+  await compareBuildTarget(dataService, launcher, history, target, "pick", () => true);
+}
 
-  if (selected.isBuilding) {
+export async function compareBuildTarget(
+  dataService: BuildSource,
+  launcher: Launcher,
+  history: HistoryService,
+  target: BuildActionTarget,
+  mode: ComparisonMode,
+  active: BuildActionGuard,
+  signal?: AbortSignal
+): Promise<void> {
+  const { environment, buildNumber, label } = target;
+  const request = history.guard({ environment, active: () => active() && !signal?.aborted });
+  if (!request.active()) return;
+  if (target.isBuilding !== false) {
     void vscode.window.showInformationMessage(
       "Build comparison is only available for completed builds."
     );
     return;
   }
 
-  await withActionErrorMessage("Unable to open build comparison", async () => {
-    const selectedLabel = getTreeItemLabel(selected);
-    const parsed = parseBuildUrl(selected.buildUrl, selected.environment.url);
-    if (!parsed) {
-      void vscode.window.showInformationMessage(
-        "The selected build URL could not be resolved to its Jenkins job."
-      );
+  // Validate the numbered request and normalize its comparison identity independently.
+  // Tree endpoints can refer to Jenkins' private root. Panel endpoints are already pinned.
+  const run = resolveBuildMutationTarget(
+    environment.url,
+    target.buildUrl,
+    buildNumber,
+    target.sourceUrlKind
+  );
+  const jobUrl = run && parseBuildUrl(run.url, environment.url)?.jobUrl;
+  if (!run || !jobUrl) {
+    void vscode.window.showInformationMessage(MISSING_JOB);
+    return;
+  }
+
+  try {
+    const { builds, incomplete, bounded, targetQueueId, targetResult } =
+      await findComparisonBaselines(dataService, history, {
+        ...request,
+        jobUrl,
+        canonicalJobUrl: new URL("../", run.identity).href,
+        targetNumber: buildNumber,
+        targetQueueId: target.queueId,
+        targetResult: target.result,
+        observeTarget: active,
+        mode,
+        signal
+      });
+    if (!request.active()) return;
+    if (!builds.length) {
+      showMissingBaseline(mode, label, incomplete, bounded);
       return;
     }
 
-    const builds = await dataService.getBuildsForJob(
-      selected.environment,
-      parsed.jobUrl,
-      BUILD_COMPARE_FETCH_LIMIT,
-      {
-        detailLevel: "details",
-        includeParameters: true,
-        bypassCache: true
-      }
-    );
-    const comparableBuilds = builds
-      .filter(
-        (build) =>
-          !build.building && build.url !== selected.buildUrl && build.number < selected.buildNumber
-      )
-      .sort((left, right) => right.number - left.number);
-
-    if (comparableBuilds.length === 0) {
-      void vscode.window.showInformationMessage(
-        `No other completed builds were found for ${selectedLabel}.`
-      );
-      return;
-    }
-
-    const baseline = await promptForComparisonBuild(selected, comparableBuilds);
-    if (!baseline?.buildUrl) {
-      return;
-    }
-
-    await buildComparePanelLauncher.show({
-      environment: selected.environment,
-      baselineBuildUrl: baseline.buildUrl,
-      targetBuildUrl: selected.buildUrl,
-      label: selectedLabel
+    const baselineBuildUrl =
+      mode === "pick"
+        ? (await promptForComparisonBuild(label, builds, signal))?.buildUrl
+        : builds[0].url;
+    const baseline = builds.find((build) => build.url === baselineBuildUrl);
+    if (!baseline || !request.active()) return;
+    await launcher.show({
+      environment,
+      baselineBuildUrl: baseline.url,
+      targetBuildUrl: run.url,
+      label,
+      expectedRuns: new Map([
+        [
+          baseline.url,
+          {
+            buildNumber: baseline.number,
+            queueId: baseline.queueId,
+            completion: { result: baseline.result }
+          }
+        ],
+        [
+          run.url,
+          {
+            buildNumber,
+            queueId: active.evidence?.queueId ?? targetQueueId,
+            completion: { result: active.evidence?.result ?? targetResult }
+          }
+        ]
+      ])
     });
-  });
+  } catch (error) {
+    if (request.active()) {
+      void vscode.window.showErrorMessage(
+        `Unable to open build comparison: ${formatActionError(error)}`
+      );
+    }
+  }
+}
+
+function showMissingBaseline(
+  mode: ComparisonMode,
+  label: string,
+  incomplete: boolean,
+  bounded: boolean
+) {
+  const kind = mode === "successful" ? "successful" : "completed";
+  const message = incomplete
+    ? `Jenkins returned incomplete history. An earlier ${kind} build for ${label} could not be verified.`
+    : bounded
+      ? `No earlier ${kind} build for ${label} was found within the latest ${HISTORY_SEARCH_LIMIT} builds. Older history was not searched.`
+      : `No earlier ${kind} build was found for ${label}.`;
+  void vscode.window.showInformationMessage(message);
 }
 
 async function promptForComparisonBuild(
-  selected: BuildTreeItem,
-  builds: JenkinsBuild[]
+  label: string,
+  builds: JenkinsBuild[],
+  signal?: AbortSignal
 ): Promise<CompareBuildQuickPickItem | undefined> {
   const quickPick = vscode.window.createQuickPick<CompareBuildQuickPickItem>();
   quickPick.ignoreFocusOut = true;
   quickPick.matchOnDescription = true;
   quickPick.matchOnDetail = true;
   quickPick.title = "Compare With Build";
-  quickPick.placeholder = `Choose the baseline build for ${getTreeItemLabel(selected)}`;
+  quickPick.placeholder = `Choose the baseline build for ${label}`;
 
-  const previousBuild = builds.find((build) => build.number < selected.buildNumber);
-  const suggestedBuild = previousBuild ? createCompareBuildQuickPickItem(previousBuild) : undefined;
-  const recentItems = builds
-    .filter((build) => build.url !== previousBuild?.url)
-    .map((build) => createCompareBuildQuickPickItem(build));
+  const [suggestedBuild, ...recentItems] = builds.map(createCompareBuildQuickPickItem);
 
-  quickPick.items = suggestedBuild
-    ? [
-        { label: "Suggested", kind: vscode.QuickPickItemKind.Separator },
-        suggestedBuild,
-        { label: "Recent Builds", kind: vscode.QuickPickItemKind.Separator },
-        ...recentItems
-      ]
-    : recentItems;
-
-  if (suggestedBuild) {
-    quickPick.activeItems = [suggestedBuild];
-    quickPick.selectedItems = [suggestedBuild];
-  }
+  quickPick.items = [
+    { label: "Suggested", kind: vscode.QuickPickItemKind.Separator },
+    suggestedBuild,
+    ...(recentItems.length
+      ? [{ label: "Recent Builds", kind: vscode.QuickPickItemKind.Separator }, ...recentItems]
+      : [])
+  ];
+  quickPick.activeItems = [suggestedBuild];
+  quickPick.selectedItems = [suggestedBuild];
 
   return new Promise<CompareBuildQuickPickItem | undefined>((resolve) => {
     let settled = false;
@@ -121,7 +177,9 @@ async function promptForComparisonBuild(
       settled = true;
       accept.dispose();
       hide.dispose();
+      signal?.removeEventListener("abort", cancel);
       quickPick.hide();
+      quickPick.dispose();
       resolve(value);
     };
 
@@ -129,7 +187,9 @@ async function promptForComparisonBuild(
       const item = quickPick.selectedItems[0];
       finish(item?.buildUrl ? item : undefined);
     });
-    const hide = quickPick.onDidHide(() => finish(undefined));
+    const cancel = () => finish(undefined);
+    const hide = quickPick.onDidHide(cancel);
+    signal?.addEventListener("abort", cancel, { once: true });
 
     quickPick.show();
   });

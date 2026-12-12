@@ -6,6 +6,7 @@ import {
   StalePinnedJobTreeItem,
   type WorkbenchTreeElement
 } from "../../tree/TreeItems";
+import { type BuildActionTarget, treeBuildActionTarget } from "../build/BuildCommandTargets";
 
 export type BulkAction =
   | "stop"
@@ -18,7 +19,7 @@ export type BulkAction =
   | "unpin";
 
 export type BulkActionTarget =
-  | { kind: "build"; item: BuildTreeItem; url: string }
+  | { kind: "build"; item: BuildActionTarget; url: string }
   | { kind: "queue"; item: QueueItemTreeItem }
   | { kind: "job"; item: JobTreeItem | StalePinnedJobTreeItem; url: string; aliases: string[] };
 
@@ -76,16 +77,26 @@ export function resolveBulkActionTargets(
   return { targets, incompatible, duplicates };
 }
 
+export function resolveStopTarget(item: BuildActionTarget) {
+  if (!item.isBuilding) return undefined;
+  const run = resolveBuildMutationTarget(
+    item.environment.url,
+    item.buildUrl,
+    item.buildNumber,
+    item.sourceUrlKind
+  );
+  if (!run) return undefined;
+  return { target: { kind: "build" as const, item, url: run.url }, identity: run.identity };
+}
+
 function resolveTarget(
   item: WorkbenchTreeElement
 ): { target: BulkActionTarget; identity: string } | undefined {
   let target: BulkActionTarget;
   let identity: string;
   if (item instanceof BuildTreeItem) {
-    const run = resolveBuildMutationTarget(item.environment.url, item.buildUrl, item.buildNumber);
-    if (!run) return undefined;
-    target = { kind: "build", item, url: run.url };
-    identity = run.identity;
+    const build = treeBuildActionTarget(item);
+    return build && resolveStopTarget(build);
   } else if (item instanceof QueueItemTreeItem) {
     target = { kind: "queue", item };
     identity = String(item.queueId);

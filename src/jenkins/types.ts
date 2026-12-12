@@ -47,6 +47,7 @@ export interface JenkinsView {
 }
 
 export interface JenkinsBuildSummary {
+  queueId?: number;
   number: number;
   url?: string;
   result?: string;
@@ -201,6 +202,7 @@ export interface JenkinsTestReport {
 }
 
 export interface JenkinsBuildDetails extends JenkinsBuild {
+  _class?: string;
   fullDisplayName?: string;
   culprits?: JenkinsUser[];
   artifacts?: JenkinsArtifact[];
@@ -280,6 +282,8 @@ export function isPipelineRun(className: string | undefined): boolean {
 }
 
 export interface JenkinsBuildStopState {
+  number?: number;
+  queueId?: number;
   className?: string;
   building: boolean;
   result?: string;

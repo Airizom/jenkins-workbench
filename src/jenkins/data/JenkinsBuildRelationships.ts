@@ -178,6 +178,7 @@ export class JenkinsBuildRelationships {
                   ) {
                     matches.set(relationship.buildUrl, {
                       ...relationship,
+                      ...(build.queueId !== undefined && { queueId: build.queueId }),
                       result: typeof build.result === "string" ? build.result : undefined,
                       building: typeof build.building === "boolean" ? build.building : undefined,
                       timestamp:

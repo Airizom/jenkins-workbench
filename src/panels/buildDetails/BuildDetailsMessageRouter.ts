@@ -1,16 +1,13 @@
 import {
   type ApproveInputMessage,
   type ArtifactActionMessage,
-  type BuildManagementMessage,
   isApproveInputMessage,
   isArtifactActionMessage,
   isBuildDetailsReadyMessage,
   isClearPipelineLogNodeMessage,
   isConfigureBuildDiagnosticsMessage,
   isCopyBuildLinkMessage,
-  isDeleteBuildMessage,
   isDownloadAllArtifactsMessage,
-  isEditBuildMessage,
   isExportConsoleMessage,
   isExportPipelineNodeLogMessage,
   isNavigateBuildMessage,
@@ -25,9 +22,9 @@ import {
   isRejectInputMessage,
   isReloadTestReportMessage,
   isRestartPipelineFromStageMessage,
+  isRunBuildActionMessage,
   isSelectPipelineLogNodeMessage,
   isSetBuildFollowingMessage,
-  isSetKeepForeverMessage,
   isSetRelatedBuildsExpandedMessage,
   isShowBuildDiagnosticProblemsMessage,
   isToggleFollowLogMessage,
@@ -38,6 +35,7 @@ import {
   type RejectInputMessage,
   type ReloadTestReportMessage,
   type RestartPipelineFromStageMessage,
+  type RunBuildActionMessage,
   type SelectPipelineLogNodeMessage,
   type SetBuildFollowingMessage
 } from "./shared/BuildDetailsPanelMessages";
@@ -66,7 +64,7 @@ export interface BuildDetailsMessageRouterHandlers {
   onConfigureBuildDiagnostics(): void;
   onShowBuildDiagnosticProblems(): void;
   onSetBuildFollowing(message: SetBuildFollowingMessage): void;
-  onBuildManagement(message: BuildManagementMessage): void;
+  onBuildAction(message: RunBuildActionMessage): void;
   onPersistUiState(message: PersistUiStateMessage): void;
   onRefreshBuildDetails(): void;
   onToggleFollowLog(value: unknown): void;
@@ -136,9 +134,7 @@ function createMessageRoutes(
     createMessageRoute(isSetBuildFollowingMessage, (message) =>
       handlers.onSetBuildFollowing(message)
     ),
-    createMessageRoute(isSetKeepForeverMessage, (message) => handlers.onBuildManagement(message)),
-    createMessageRoute(isEditBuildMessage, (message) => handlers.onBuildManagement(message)),
-    createMessageRoute(isDeleteBuildMessage, (message) => handlers.onBuildManagement(message)),
+    createMessageRoute(isRunBuildActionMessage, (message) => handlers.onBuildAction(message)),
     createMessageRoute(isPersistUiStateMessage, (message) => handlers.onPersistUiState(message)),
     createMessageRoute(isToggleFollowLogMessage, (message) =>
       handlers.onToggleFollowLog(message.value)

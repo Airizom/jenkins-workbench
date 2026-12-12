@@ -66,6 +66,7 @@ function fixture() {
     pick: vi.fn(async (_uri: vscode.Uri) => ({ environment, jobUrl, label: "folder/demo" }))
   };
   const dataService = {
+    getBuildDetails: vi.fn(async () => ({ number: 4, url: `${jobUrl}4/`, queueId: 54 })),
     getJob: vi.fn(
       async (_environment: JenkinsEnvironmentRef, _jobUrl: string): Promise<JenkinsJob> => ({
         name: "demo",
@@ -139,6 +140,68 @@ beforeEach(() => {
 });
 
 describe("LocalJenkinsfileReplayWorkflow", () => {
+  const panelBuild = {
+    environment,
+    buildUrl: `${jobUrl}4/`,
+    buildNumber: 4,
+    sourceUrlKind: "configured" as const,
+    jobNameHint: "folder/demo",
+    label: "folder/demo #4",
+    isBuilding: false
+  };
+
+  it("checks the source after preparing local replay, including a newly observed queue", async () => {
+    const { workflow, dataService, refreshHost } = fixture();
+    dataService.getBuildDetails.mockResolvedValueOnce({
+      number: 4,
+      url: `${jobUrl}4/`,
+      queueId: 53
+    });
+    await workflow.runForTarget(refreshHost, panelBuild, () => true);
+    expect(dataService.getBuildDetails).toHaveBeenCalledTimes(2);
+    expect(dataService.runReplay).not.toHaveBeenCalled();
+  });
+
+  it("runs the selected historical build without opening a job picker or resolving the latest build", async () => {
+    followEnabled = true;
+    const { workflow, dataService, jobPicker, locator, getNextBuildNumber, refreshHost } =
+      fixture();
+    await workflow.runForTarget(refreshHost, panelBuild, () => true);
+    expect(jobPicker.pick).not.toHaveBeenCalled();
+    expect(dataService.getJob).not.toHaveBeenCalled();
+    expect(dataService.getReplayDefinition).toHaveBeenCalledExactlyOnceWith(
+      environment,
+      panelBuild.buildUrl
+    );
+    expect(dataService.runReplay).toHaveBeenCalledExactlyOnceWith(
+      environment,
+      panelBuild.buildUrl,
+      {
+        mainScript: "node { echo 'local unsaved' }\n",
+        loadedScripts: [{ postField: "loadedScript1", script: "return 42" }]
+      },
+      expect.any(Function)
+    );
+    expect(getNextBuildNumber.mock.invocationCallOrder[0]).toBeLessThan(
+      dataService.runReplay.mock.invocationCallOrder[0]
+    );
+    await vi.waitFor(() => expect(locator.locate).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not submit if the selected panel build changes during follow-up preparation", async () => {
+    followEnabled = true;
+    let current = true;
+    const { workflow, dataService, getNextBuildNumber, refreshHost, locator } = fixture();
+    getNextBuildNumber.mockImplementation(async () => {
+      current = false;
+      return 10;
+    });
+    await workflow.runForTarget(refreshHost, panelBuild, () => current);
+    expect(dataService.runReplay).not.toHaveBeenCalled();
+    expect(locator.locate).not.toHaveBeenCalled();
+    expect(refreshHost.fullEnvironmentRefresh).not.toHaveBeenCalled();
+  });
+
   it("submits unsaved source text against the latest completed build with loaded scripts unchanged", async () => {
     const { workflow, sourceResolver, jobPicker, dataService, waiter, refreshHost } = fixture();
     const text = "\r\nnode { echo 'dirty editor text' }  \r\n";

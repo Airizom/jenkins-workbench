@@ -560,11 +560,12 @@ export function canonicalizeJobUrlForEnvironment(
 export function resolveExactJobUrlForEnvironment(
   environmentUrl: string,
   jobUrl: string,
-  purpose: "request" | "comparison" = "request"
+  purpose: "request" | "comparison" = "request",
+  source: JenkinsBuildUrlSource = "reported"
 ) {
   // A proxy-internal path may denote either a plain job or a project child. Resolve the
   // task before testing whether it can supply the missing executable URL.
-  const location = parseItemLocation(jobUrl, environmentUrl, "task");
+  const location = parseItemLocation(jobUrl, environmentUrl, "task", source);
   if (!location || location === UNRESOLVABLE_ITEM || location.job.jobEnd !== location.parts.length)
     return undefined;
   return purpose === "request" && isPathRelativeItemUrl(jobUrl)
@@ -743,16 +744,23 @@ export function resolveLiteralBuildZeroUrl(
 export function resolveBuildMutationTarget(
   environmentUrl: string,
   buildUrl: string,
-  buildNumber: number
+  buildNumber: number,
+  source: JenkinsBuildUrlSource = "reported"
 ): { url: string; identity: string } | undefined {
   if (buildNumber === 0) {
-    const url = resolveLiteralBuildZeroUrl(environmentUrl, buildUrl, "reported");
+    const url = resolveLiteralBuildZeroUrl(environmentUrl, buildUrl, source);
     return url ? { url, identity: url } : undefined;
   }
   const literal = normalizeJenkinsUrlForComparison(buildUrl, environmentUrl);
   const onController = literal.startsWith(normalizeJenkinsUrlForComparison(environmentUrl));
   const known = { buildNumber };
-  const run = resolveBuildIdentityForEnvironment(environmentUrl, buildUrl, "request", known);
+  const run = resolveBuildIdentityForEnvironment(
+    environmentUrl,
+    buildUrl,
+    "request",
+    known,
+    source
+  );
   if (!run || run.buildNumber !== buildNumber) return undefined;
   const comparison = (url: string) =>
     resolveBuildIdentityForEnvironment(environmentUrl, url, "comparison", known, "configured")

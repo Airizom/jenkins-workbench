@@ -27,13 +27,22 @@ export class ReplayDraftManager implements vscode.Disposable {
 
   getSessionForBuild(
     environment: JenkinsEnvironmentRef,
-    buildUrl: string
+    buildUrl: string,
+    queueId?: number
   ): ReplayDraftSession | undefined {
-    return this.store.getSessionForBuild(environment, buildUrl);
+    return this.store.getSessionForBuild(environment, buildUrl, queueId);
+  }
+
+  hasBoundSession(environment: JenkinsEnvironmentRef, buildUrl: string): boolean {
+    return this.store.hasBoundSession(environment, buildUrl);
   }
 
   getVisibleSessions(): ReplayDraftSession[] {
     return this.editorCoordinator.getVisibleSessions();
+  }
+
+  bindQueueId(session: ReplayDraftSession, queueId: number): boolean {
+    return this.store.bindQueueId(session, queueId);
   }
 
   createSession(
@@ -41,9 +50,10 @@ export class ReplayDraftManager implements vscode.Disposable {
     buildUrl: string,
     label: string,
     definition: JenkinsReplayDefinition,
-    buildNumber?: number
+    buildNumber?: number,
+    queueId?: number
   ): ReplayDraftSession {
-    return this.store.createSession(environment, buildUrl, label, definition, buildNumber);
+    return this.store.createSession(environment, buildUrl, label, definition, buildNumber, queueId);
   }
 
   async openSession(session: ReplayDraftSession, focusUri?: vscode.Uri): Promise<void> {

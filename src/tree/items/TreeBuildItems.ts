@@ -23,7 +23,9 @@ export class BuildTreeItem extends vscode.TreeItem {
   public readonly buildUrl: string;
   public readonly buildNumber: number;
   public readonly queueId?: number;
+  public readonly result?: string;
   public readonly followTarget?: FollowedBuild;
+  public readonly observedBuilding?: boolean;
   public readonly isBuilding: boolean;
   public readonly awaitingInput: boolean;
   public readonly keptForever: boolean;
@@ -41,6 +43,8 @@ export class BuildTreeItem extends vscode.TreeItem {
     super(label, vscode.TreeItemCollapsibleState.Collapsed);
     this.buildUrl = build.url;
     this.buildNumber = build.number;
+    this.result = build.result;
+    this.observedBuilding = build.building;
     this.isBuilding = Boolean(build.building);
     this.awaitingInput = awaitingInput;
     this.jobNameHint = jobNameHint;

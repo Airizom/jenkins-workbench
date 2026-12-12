@@ -82,6 +82,7 @@ describe("BuildDetailsPanel.closeForBuild", () => {
       Reflect.set(BuildDetailsPanel, "currentPanel", {
         controller: {
           getEnvironment: () => environment,
+          getBuildActionTarget: () => undefined,
           getBuildUrl: () => url
         },
         panel: { dispose }
@@ -103,7 +104,11 @@ describe("BuildDetailsPanel.closeForBuild", () => {
     const environment = { ...target, url: "https://ci/public/" };
     const dispose = vi.fn();
     Reflect.set(BuildDetailsPanel, "currentPanel", {
-      controller: { getEnvironment: () => environment, getBuildUrl: () => url },
+      controller: {
+        getEnvironment: () => environment,
+        getBuildActionTarget: () => undefined,
+        getBuildUrl: () => url
+      },
       panel: { dispose }
     });
     BuildDetailsPanel.closeForBuild(
@@ -127,6 +132,7 @@ describe("BuildDetailsPanel.closeForBuild", () => {
     Reflect.set(BuildDetailsPanel, "currentPanel", {
       controller: {
         getEnvironment: () => target,
+        getBuildActionTarget: () => undefined,
         getBuildUrl: () => new URL(panel, target.url).href
       },
       panel: { dispose }

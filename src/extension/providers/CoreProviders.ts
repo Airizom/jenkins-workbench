@@ -314,7 +314,11 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
       new ReplayBuildWorkflow(
         container.get("dataService"),
         container.get("replayDraftManager"),
-        container.lazy("buildFollowUpService")
+        container.lazy("buildFollowUpService"),
+        (ref) =>
+          container
+            .get("environmentStore")
+            .isCurrentController(ref.scope, ref.environmentId, ref.url)
       ),
     artifactActionHandler: (container) => {
       const artifactPreviewer = new ArtifactPreviewer(

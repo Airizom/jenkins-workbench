@@ -20,6 +20,7 @@ vi.doMock("vscode", () => ({
 }));
 
 const { resolveBulkActionTargets } = await import("../src/commands/bulk/BulkActionTargets");
+const { treeBuildActionTarget } = await import("../src/commands/build/BuildCommandTargets");
 const { showBuildDetails } = await import("../src/commands/build/BuildNavigationHandlers");
 const { resolveDisplayedFollowTarget } = await import(
   "../src/panels/buildDetails/BuildDetailsPanelState"
@@ -148,6 +149,29 @@ it("opens a tree-followed build at the same controller endpoint used by the pane
   commands.get("jenkinsWorkbench.followBuild")?.(row);
 
   const show = vi.fn(async (_request: { buildUrl: string }) => undefined);
+  const partial = new BuildTreeItem(environment, {
+    number: 42,
+    url: run.url,
+    queueId: 17,
+    result: "UNSTABLE"
+  });
+  expect(treeBuildActionTarget(partial, "submission")).toMatchObject({
+    isBuilding: undefined,
+    queueId: 17
+  });
+  await showBuildDetails({ show }, partial);
+  expect(show).toHaveBeenCalledWith(
+    expect.objectContaining({ selectedRun: { buildNumber: 42, queueId: 17 } })
+  );
+  show.mockClear();
+  await showBuildDetails({ show }, new BuildTreeItem(environment, { ...run, queueId: 17 }));
+  expect(show).toHaveBeenCalledWith({
+    environment,
+    buildUrl: run.url,
+    label: "#42",
+    selectedRun: { buildNumber: 42, queueId: 17 }
+  });
+  show.mockClear();
   await showBuildDetails({ show }, row);
   expect(show).toHaveBeenCalledWith({
     environment,

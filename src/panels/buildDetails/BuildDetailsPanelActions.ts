@@ -1,28 +1,31 @@
 import * as vscode from "vscode";
+import type { BuildActionTarget } from "../../commands/build/BuildCommandTargets";
+import type { BuildDetailsActionService } from "../../commands/build/BuildDetailsActionService";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
 import { formatActionError } from "../../formatters/ErrorFormatters";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import { buildPendingInputBrowserUrl } from "../../jenkins/urls";
 import type { BuildConsoleExporter } from "../../services/BuildConsoleExporter";
-import type {
-  BuildManagementResult,
-  BuildManagementTarget,
-  BuildManagementWorkflow
-} from "../../services/build/BuildManagementWorkflow";
 import type { BuildCompletionTracker } from "../../services/buildFollow/BuildCompletionTracker";
 import type { BuildFollowUpService } from "../../services/buildFollow/BuildFollowUpService";
 import type { TestSourceNavigationUiService } from "../../services/TestSourceNavigationUiService";
 import { buildTestSourceNavigationContext } from "../../services/TestSourceResolver";
+import {
+  type BuildActionGuard,
+  type BuildSourceEvidence,
+  observeBuildSource
+} from "../../shared/build/BuildCompletionEvidence";
 import type { ArtifactActionHandler } from "../../ui/ArtifactActionHandler";
 import { openExternalHttpUrlWithWarning } from "../../ui/OpenExternalUrl";
 import { handlePendingInputAction } from "../../ui/PendingInputActions";
+import { availableBuildActions } from "./BuildDetailsActionTarget";
 import { MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
 import type { BuildDetailsPanelControllerAccess } from "./BuildDetailsPanelController";
 import { resolveDisplayedRun } from "./BuildDetailsRunIdentity";
 import { isPipelineRestartEligible } from "./PipelineRestartEligibility";
 import type { PipelineLogTargetViewModel } from "./shared/BuildDetailsContracts";
 import type {
-  BuildManagementMessage,
+  RunBuildActionMessage,
   SetBuildFollowingMessage
 } from "./shared/BuildDetailsPanelMessages";
 
@@ -32,7 +35,9 @@ interface BuildDetailsPanelActionsOptions {
   getConsoleExporter: () => BuildConsoleExporter;
   getRefreshHost: () => EnvironmentScopedRefreshHost | undefined;
   getTestSourceNavigationUiService: () => TestSourceNavigationUiService | undefined;
-  getBuildManagementWorkflow: () => BuildManagementWorkflow | undefined;
+  getBuildActions: () => BuildDetailsActionService | undefined;
+  isCurrentController: (environment: BuildActionTarget["environment"]) => boolean;
+  canStartAction: () => boolean;
   completionTracker: Pick<
     BuildCompletionTracker,
     | "followObservedBuild"
@@ -62,20 +67,25 @@ export class BuildDetailsPanelActions {
   private readonly getTestSourceNavigationUiService: () =>
     | TestSourceNavigationUiService
     | undefined;
-  private readonly getBuildManagementWorkflow: () => BuildManagementWorkflow | undefined;
   private readonly completionTracker: BuildDetailsPanelActionsOptions["completionTracker"];
   private readonly getBuildFollowUp: () => BuildFollowUpService | undefined;
 
   private publishedFollowTarget?: { token: number; buildUrl: string };
 
-  constructor(options: BuildDetailsPanelActionsOptions) {
+  private accepted?: { loadToken: number; targetToken: number; requestIds: Set<string> };
+  private pendingAction?: {
+    request: RunBuildActionMessage;
+    controller: AbortController;
+    guard?: BuildActionGuard;
+  };
+
+  constructor(private readonly options: BuildDetailsPanelActionsOptions) {
     this.controller = options.controller;
     this.completionTracker = options.completionTracker;
     this.getArtifactActionHandler = options.getArtifactActionHandler;
     this.getConsoleExporter = options.getConsoleExporter;
     this.getRefreshHost = options.getRefreshHost;
     this.getTestSourceNavigationUiService = options.getTestSourceNavigationUiService;
-    this.getBuildManagementWorkflow = options.getBuildManagementWorkflow;
     this.getBuildFollowUp = options.getBuildFollowUp ?? (() => undefined);
   }
 
@@ -128,49 +138,130 @@ export class BuildDetailsPanelActions {
     }
   }
 
-  /**
-   * Runs a keep-forever, edit, or delete request from the hero. The webview keeps its
-   * management buttons disabled until `buildManagementActionComplete` arrives.
-   */
-  async handleBuildManagement(message: BuildManagementMessage): Promise<void> {
-    try {
-      const workflow = this.getBuildManagementWorkflow();
-      const target = this.getBuildManagementTarget();
-      if (!workflow || !target) {
-        void vscode.window.showErrorMessage("Build details are not ready.");
-        return;
-      }
-      const result = await runBuildManagementAction(workflow, target, message);
-      if (result === "changed") {
-        // The data service drops cached details on every mutation, so this re-reads the
-        // display name, description, and keep-forever state and posts them to the webview.
-        await this.controller.refreshBuildStatus(this.controller.getLoadToken());
-      }
-    } catch (error) {
-      // The workflow reports Jenkins errors itself; this only covers unexpected failures.
-      void vscode.window.showErrorMessage(
-        `Build management action failed: ${formatActionError(error)}`
-      );
-    } finally {
-      // A "deleted" result has already closed the panel; the controller ignores posts
-      // after disposal.
-      this.controller.postMessage({ type: "buildManagementActionComplete" });
-    }
+  cancelBuildAction(): void {
+    this.pendingAction?.controller.abort();
   }
 
-  private getBuildManagementTarget(): BuildManagementTarget | undefined {
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
-    const details = this.controller.getCurrentDetails();
-    if (!environment || !buildUrl || !details) {
-      return undefined;
+  cancelStaleBuildAction(): void {
+    if (!this.pendingAction) return;
+    if (!this.matchesPanel(this.pendingAction.request)) this.cancelBuildAction();
+    // A POST may still be settling. Keep its evidence current even if the
+    // panel is closed before the operation hands off to a background workflow.
+    else this.pendingAction.guard?.();
+  }
+
+  private matchesPanel(request: RunBuildActionMessage) {
+    return (
+      request.loadToken === this.controller.getLoadToken() &&
+      request.targetToken === this.controller.getActionTargetToken()
+    );
+  }
+
+  private getActionReceipts(loadToken: number, targetToken: number) {
+    if (this.accepted?.loadToken !== loadToken || this.accepted.targetToken !== targetToken) {
+      this.accepted = { loadToken, targetToken, requestIds: new Set() };
     }
-    return {
-      environment,
-      buildUrl,
-      label: details.fullDisplayName ?? details.displayName ?? `#${details.number}`,
-      isBuilding: Boolean(details.building)
+    return this.accepted.requestIds;
+  }
+
+  private getActionContext() {
+    if (!this.options.canStartAction()) return;
+    const target = this.controller.getBuildActionTarget();
+    const service = this.options.getBuildActions();
+    if (!target || !service) {
+      void vscode.window.showErrorMessage("Build details are not ready.");
+      return;
+    }
+    if (!this.options.isCurrentController(target.environment)) {
+      void vscode.window.showWarningMessage(
+        "The Jenkins environment changed. Reopen the build to continue."
+      );
+      return;
+    }
+    return { target, service };
+  }
+
+  private createActionGuard(
+    request: RunBuildActionMessage,
+    signal: AbortSignal,
+    target: BuildActionTarget
+  ): BuildActionGuard {
+    const active: BuildActionGuard = (observed) => {
+      if (
+        signal.aborted ||
+        !this.matchesPanel(request) ||
+        !this.options.isCurrentController(target.environment)
+      )
+        return false;
+      const current = this.controller.getBuildActionTarget();
+      if (!current) return false;
+      const evidence = currentActionEvidence(active.evidence ?? target, current);
+      if (!evidence) return false;
+      active.evidence = evidence;
+      if (
+        !availableBuildActions(current, !!this.controller.getCurrentDetails()?.keepLog).includes(
+          request.action
+        )
+      )
+        return false;
+      if (observed) {
+        const verified = observeBuildSource(evidence, observed);
+        if (!verified) return false;
+        active.evidence = verified;
+        if (verified.queueId !== undefined) this.controller.retainActionQueueId(verified.queueId);
+      }
+      return true;
     };
+    return active;
+  }
+
+  async handleBuildAction(request: RunBuildActionMessage): Promise<void> {
+    if (!this.matchesPanel(request)) return;
+    const { action, loadToken, targetToken, requestId } = request;
+    const complete = () => {
+      if (this.matchesPanel(request)) {
+        this.controller.postMessage({
+          type: "buildActionComplete",
+          loadToken,
+          targetToken,
+          requestId
+        });
+      }
+    };
+    const requestIds = this.getActionReceipts(loadToken, targetToken);
+    // A retransmission can arrive after the workflow has already completed.
+    if (requestIds.has(requestId)) return;
+    const pending = this.pendingAction;
+    if (pending && this.matchesPanel(pending.request)) {
+      if (pending.request.requestId !== requestId) complete();
+      return;
+    }
+    pending?.controller.abort();
+    const controller = new AbortController();
+    this.pendingAction = { request, controller };
+    try {
+      const context = this.getActionContext();
+      if (!context) return;
+      const { target, service } = context;
+      const active = this.createActionGuard(request, controller.signal, target);
+      this.pendingAction.guard = active;
+      if (!active()) return;
+      // Keep every admitted ID until the load or run changes. Rejected
+      // messages must never evict a receipt for an earlier submission.
+      requestIds.add(requestId);
+      const refresh = async () => {
+        if (active()) await this.controller.refreshBuildStatus(loadToken);
+      };
+      if (await service.execute(action, target, active, controller.signal, refresh))
+        await refresh();
+    } catch (error) {
+      if (!controller.signal.aborted && this.matchesPanel(request)) {
+        void vscode.window.showErrorMessage(`Build action failed: ${formatActionError(error)}`);
+      }
+    } finally {
+      if (this.pendingAction?.controller === controller) this.pendingAction = undefined;
+      complete();
+    }
   }
 
   async handleApproveInput(message: { inputId: string }): Promise<void> {
@@ -187,7 +278,7 @@ export class BuildDetailsPanelActions {
    */
   async handleOpenPendingInputInJenkins(_message: { inputId: string }): Promise<void> {
     const buildUrl = this.controller.getBuildUrl();
-    if (!buildUrl) {
+    if (!buildUrl || this.controller.hasPendingSelection()) {
       void vscode.window.showErrorMessage("Build details are not ready for input approval.");
       return;
     }
@@ -239,7 +330,12 @@ export class BuildDetailsPanelActions {
     const pendingInputService = this.controller.getBackend()?.pendingInputs;
     const environment = this.controller.getEnvironment();
     const buildUrl = this.controller.getBuildUrl();
-    if (!pendingInputService || !environment || !buildUrl) {
+    if (
+      !pendingInputService ||
+      !environment ||
+      !buildUrl ||
+      this.controller.hasPendingSelection()
+    ) {
       return undefined;
     }
     const details = this.controller.getCurrentDetails();
@@ -514,23 +610,6 @@ export class BuildDetailsPanelActions {
   }
 }
 
-function runBuildManagementAction(
-  workflow: BuildManagementWorkflow,
-  target: BuildManagementTarget,
-  message: BuildManagementMessage
-): Promise<BuildManagementResult> {
-  switch (message.type) {
-    case "setKeepForever":
-      // Apply the state the hero button offered, not whatever Jenkins holds now: a
-      // stale panel must not release a build that was kept from the tree meanwhile.
-      return workflow.setKeepForever(target, message.keep);
-    case "editBuild":
-      return workflow.editBuild(target);
-    case "deleteBuild":
-      return workflow.deleteBuild(target);
-  }
-}
-
 const RESTART_CONFIRM_LABEL = "Restart";
 
 async function confirmRestartFromStage(label: string, stageName: string): Promise<boolean> {
@@ -566,4 +645,26 @@ function sanitizeFilePart(value: string): string {
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return sanitized || "pipeline-node";
+}
+
+function currentActionEvidence(
+  prior: BuildSourceEvidence,
+  current: BuildActionTarget
+): BuildSourceEvidence | undefined {
+  let evidence = prior;
+  // A transition to completed keeps the token. Check later reads against
+  // that outcome even if preparation started while the build was running.
+  if (current.queueId !== undefined) {
+    if (evidence.queueId !== undefined && evidence.queueId !== current.queueId) return undefined;
+    evidence = { ...evidence, queueId: current.queueId };
+  }
+  if (current.isBuilding === false) {
+    return observeBuildSource(evidence, {
+      number: current.buildNumber,
+      queueId: current.queueId,
+      building: false,
+      result: current.result
+    });
+  }
+  return evidence;
 }

@@ -21,8 +21,10 @@ import type {
 } from "../../services/buildFollow/BuildFollowTypes";
 import { areStringArraysEqual } from "../../shared/arrays";
 import {
+  type BuildRunExpectation,
   buildResultsCompatible,
   isBuildQueueId,
+  matchesSelectedRun,
   requestStartedAfterNotice
 } from "../../shared/build/BuildCompletionEvidence";
 import type {
@@ -86,6 +88,11 @@ export class BuildDetailsPanelState {
   private environmentValue: JenkinsEnvironmentRef | undefined;
   private currentBuildUrlValue: string | undefined;
   private currentDetailsValue: JenkinsBuildDetails | undefined;
+  private actionTargetTokenValue = 1;
+  // Selection identity is a constraint for actions, never fresh evidence
+  // for completion tracking. Jenkins may omit it in individual responses.
+  private actionRunValue?: PanelRunTarget & { completed: boolean };
+  private initialSelection?: BuildRunExpectation;
   private followTargetTokenValue = 1;
   private followTargetUrl?: string;
   private followTargetQueueId?: number;
@@ -144,6 +151,35 @@ export class BuildDetailsPanelState {
 
   get terminalRun(): PanelRunTarget | undefined {
     return this.currentDetailsValue?.building === false ? this.runTargetValue : undefined;
+  }
+
+  get pendingSelection() {
+    return this.initialSelection;
+  }
+
+  get actionRun() {
+    return this.actionRunValue;
+  }
+
+  /** The current action can identify a queue before the next poll does.
+   * This constraint is deliberately separate from completion observations. */
+  retainActionQueueId(queueId: number): void {
+    if (this.actionRunValue && isBuildQueueId(queueId)) this.actionRunValue.queueId ??= queueId;
+  }
+
+  private confirmSelection(run: PanelRunTarget | undefined) {
+    this.actionRunValue = run && {
+      ...run,
+      completed:
+        this.currentDetailsValue?.building === false || !!this.initialSelection?.completion,
+      queueId: run.queueId ?? this.initialSelection?.queueId,
+      result: run.result ?? this.initialSelection?.completion?.result
+    };
+    if (run) this.initialSelection = undefined;
+  }
+
+  get actionTargetToken(): number {
+    return this.actionTargetTokenValue;
   }
 
   get runTarget(): PanelRunTarget | undefined {
@@ -234,11 +270,18 @@ export class BuildDetailsPanelState {
     return this.pipelineNodeLogValue;
   }
 
-  resetForLoad(environment: JenkinsEnvironmentRef, buildUrl: string, nonce: string): void {
+  resetForLoad(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    nonce: string,
+    selectedRun?: BuildRunExpectation
+  ): void {
+    this.initialSelection = selectedRun;
     this.environmentValue = environment;
     this.currentBuildUrlValue = buildUrl;
     this.setCurrentDetails(undefined);
     this.runTargetValue = undefined;
+    this.actionRunValue = undefined;
     this.completionTransition = undefined;
     this.resetTerminalData();
     this.currentPipelineRunValue = undefined;
@@ -260,7 +303,8 @@ export class BuildDetailsPanelState {
   applyInitialState(
     initialState: BuildDetailsInitialState,
     pipelineRun: PipelineRun | undefined,
-    pipelineError: string | undefined
+    pipelineError: string | undefined,
+    verifiedSelection?: BuildRunExpectation
   ): boolean {
     if (
       this.currentDetailsValue &&
@@ -279,11 +323,14 @@ export class BuildDetailsPanelState {
             this.currentBuildUrlValue,
             initialState.details
           );
+    if (verifiedSelection) this.initialSelection = verifiedSelection;
+    this.confirmSelection(this.runTargetValue);
+    if (this.runTargetValue) this.actionTargetTokenValue++;
     this.resetTerminalData();
     this.currentPipelineRunValue = pipelineRun;
     this.baseErrorsValue = initialState.errors;
     this.pipelineErrorValue = pipelineError;
-    this.currentPendingInputsValue = initialState.pendingInputs ?? [];
+    this.setPendingInputs(initialState.pendingInputs ?? []);
     this.pipelineLoadingValue = false;
     this.currentErrorsValue = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
     return true;
@@ -369,6 +416,7 @@ export class BuildDetailsPanelState {
     if (sameRun && samePhase) prior.result ??= observed.result;
     else this.runTargetValue = observed;
     const targetChanged = prior !== this.runTargetValue;
+    this.updateActionRun(observed, targetChanged);
     const terminal = this.terminalRun;
     if (priorTerminal && terminal !== priorTerminal) this.resetTerminalData();
     if (prior && targetChanged && (!sameRun || priorTerminal)) {
@@ -378,6 +426,32 @@ export class BuildDetailsPanelState {
       this.currentErrorsValue = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
     }
     return targetChanged;
+  }
+
+  private updateActionRun(observed: PanelRunTarget | undefined, targetChanged: boolean): void {
+    // Polling can corroborate a selected queue ID for the first time. That
+    // changes tracker evidence without replacing the run under an open prompt.
+    const actionRun = this.actionRunValue;
+    const sameActionRun =
+      observed &&
+      actionRun &&
+      observed.buildUrl === actionRun.buildUrl &&
+      observed.buildNumber === actionRun.buildNumber &&
+      (observed.queueId === undefined ||
+        actionRun.queueId === undefined ||
+        observed.queueId === actionRun.queueId) &&
+      (!actionRun.completed ||
+        (this.currentDetailsValue?.building !== true &&
+          buildResultsCompatible(actionRun.result, observed.result)));
+    if (sameActionRun) {
+      actionRun.queueId ??= observed.queueId;
+      // Running results are provisional, including UNSTABLE during a Pipeline.
+      actionRun.result = observed.result ?? (actionRun.completed ? actionRun.result : undefined);
+      actionRun.completed ||= this.currentDetailsValue?.building === false;
+    } else if (targetChanged || actionRun) {
+      this.actionTargetTokenValue++;
+      this.confirmSelection(observed);
+    }
   }
 
   private updateCompletionTransition(
@@ -423,7 +497,15 @@ export class BuildDetailsPanelState {
     const nonce = this.currentNonceValue;
     const environment = this.environmentValue;
     const url = this.currentBuildUrlValue;
+    const selection = this.initialSelection;
     const details = await readPanelBuildDetails(read);
+    // Reuse the normal initial error page and bounded retries. No mismatched
+    // response may reach completion tracking, action state or the first render.
+    if (selection && !matchesSelectedRun(selection, details)) {
+      throw new Error(
+        "Jenkins could not confirm the selected build. Refresh the job and reopen it."
+      );
+    }
     const requestOrder = requestOrders.get(details);
     if (requestOrder === undefined || !details.building || this.currentNonceValue !== nonce)
       return details;
@@ -602,7 +684,7 @@ export class BuildDetailsPanelState {
   }
 
   setPendingInputs(pendingInputs: PendingInputAction[]): void {
-    this.currentPendingInputsValue = pendingInputs;
+    this.currentPendingInputsValue = this.initialSelection ? [] : pendingInputs;
   }
 
   setPipelineRestartInfo(

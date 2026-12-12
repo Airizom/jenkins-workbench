@@ -101,6 +101,7 @@ describe("Jenkins build tree builders", () => {
     assert.match(tree, /lastBuiltRevision\[SHA1\]/);
     assert.match(tree, /pullHash/);
     assert.doesNotMatch(tree, /changeSet|parameters|artifacts|failCount/);
+    assert.match(buildBuildDetailsTree({ revisionsOnly: true }), /,queueId,/);
     assert.doesNotMatch(
       buildBuildDetailsTree({ revisionsOnly: true }),
       /changeSet|parameters|artifacts|failCount/
@@ -186,7 +187,7 @@ describe("Jenkins build tree builders", () => {
   it("includes shared change set and action fragments for build details", () => {
     assert.equal(
       buildBuildDetailsTree({ includeCauses: true, includeParameters: true }),
-      "number,url,queueId,result,building,timestamp,duration,estimatedDuration,keepLog,displayName,fullDisplayName,description,culprits[fullName],artifacts[fileName,relativePath],changeSet[items[commitId,msg,author[fullName]]],changeSets[items[commitId,msg,author[fullName]]],actions[_class,urlName,lastBuiltRevision[SHA1],remoteUrls,failCount,skipCount,totalCount,causes[_class,shortDescription,userId,userName,upstreamProject,upstreamUrl,upstreamBuild],parameters[name,value]]"
+      "_class,number,url,queueId,result,building,timestamp,duration,estimatedDuration,keepLog,displayName,fullDisplayName,description,culprits[fullName],artifacts[fileName,relativePath],changeSet[items[commitId,msg,author[fullName]]],changeSets[items[commitId,msg,author[fullName]]],actions[_class,urlName,lastBuiltRevision[SHA1],remoteUrls,failCount,skipCount,totalCount,causes[_class,shortDescription,userId,userName,upstreamProject,upstreamUrl,upstreamBuild],parameters[name,value]]"
     );
   });
 });

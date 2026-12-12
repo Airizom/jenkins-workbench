@@ -1,9 +1,20 @@
 import * as vscode from "vscode";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
 import { formatActionError } from "../../formatters/ErrorFormatters";
-import type { JenkinsBuildManagementState } from "../../jenkins/data/JenkinsDataTypes";
+import type {
+  BuildMutationGuard,
+  JenkinsBuildManagementState
+} from "../../jenkins/data/JenkinsDataTypes";
+import { BuildActionError, CancellationError } from "../../jenkins/errors";
 import type { JenkinsBuildManagementRuntimeSurface } from "../../jenkins/JenkinsDataServiceRuntimeSurfaces";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import {
+  type BuildActionGuard,
+  type BuildSourceEvidence,
+  type BuildSourceObservation,
+  buildResultsCompatible,
+  observeBuildSource
+} from "../../shared/build/BuildCompletionEvidence";
 import { resolveCustomBuildDisplayName } from "../../shared/build/BuildDisplayName";
 import { withActionErrorMessage } from "../../ui/ActionErrorMessage";
 import type {
@@ -14,12 +25,11 @@ import { DraftEditorService } from "../DraftEditorService";
 import { resolveDraftForSubmit } from "../DraftSubmitTarget";
 
 /** A single build to manage, independent of where the action was started (tree or panel). */
-export interface BuildManagementTarget {
+export interface BuildManagementTarget extends BuildSourceEvidence {
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   /** Human-readable build label used in prompts and toasts, e.g. `my-job #12`. */
   label: string;
-  isBuilding: boolean;
 }
 
 /**
@@ -34,6 +44,7 @@ export interface BuildManagementWorkflowOptions {
   draftManager: BuildDescriptionDraftManager;
   closeBuildDetailsFor: (environment: JenkinsEnvironmentRef, buildUrl: string) => void;
   editorService?: DraftEditorService;
+  isCurrentController?: (env: JenkinsEnvironmentRef) => boolean;
 }
 
 const DELETE_LABEL = "Delete";
@@ -46,6 +57,64 @@ const BUILD_DESCRIPTION_SUBMIT_MESSAGES = {
   placeHolder: "Select which build description to submit"
 };
 
+async function runManagementMutation(message: string, submit: () => Promise<void>) {
+  let cancelled = false;
+  const succeeded = await withActionErrorMessage(message, async () => {
+    try {
+      await submit();
+    } catch (error) {
+      if (!(error instanceof CancellationError)) throw error;
+      cancelled = true;
+    }
+  });
+  return cancelled ? "cancelled" : succeeded ? "changed" : "failed";
+}
+
+function verifyRun(target: BuildSourceEvidence, observed: BuildSourceObservation) {
+  const evidence = observeBuildSource(target, observed);
+  if (!evidence) {
+    throw new BuildActionError(
+      "Jenkins returned a different build. Reopen the build to continue.",
+      "unknown"
+    );
+  }
+  return evidence;
+}
+
+function mutationGuard(
+  target: BuildManagementTarget,
+  isCurrent: BuildActionGuard,
+  state?: JenkinsBuildManagementState,
+  deleting = false,
+  retainedDraft?: BuildDescriptionDraft
+): BuildMutationGuard {
+  // A partial panel read may have omitted the queue ID. Pin the first identity
+  // supplied by Jenkins for this operation, including any later rollback.
+  let expected: BuildSourceEvidence = state ? verifyRun(target, state) : target;
+  return {
+    isCurrent,
+    verifyRun(observed) {
+      // The panel or draft may have learned the queue during confirmation.
+      // Retain that evidence for rollback even after navigation.
+      const source = retainedDraft ?? isCurrent.evidence;
+      if (source && source.buildNumber !== undefined) {
+        expected = verifyRun(expected, {
+          number: source.buildNumber,
+          queueId: source.queueId,
+          building: source.isBuilding,
+          result: source.result
+        });
+      }
+      const verified = verifyRun(expected, observed);
+      if (isCurrent() && !isCurrent(observed)) throw new CancellationError();
+      expected = verified;
+      if (retainedDraft) Object.assign(retainedDraft, expected);
+      if (deleting && observed.building === true)
+        throw new BuildActionError("The build is running. Refresh before deleting it.", "unknown");
+    }
+  };
+}
+
 export class BuildManagementWorkflow {
   private readonly dataService: JenkinsBuildManagementRuntimeSurface;
   private readonly refreshHost: EnvironmentScopedRefreshHost;
@@ -54,7 +123,7 @@ export class BuildManagementWorkflow {
   private readonly editorService: DraftEditorService;
   private readonly submittingDrafts = new Set<string>();
 
-  constructor(options: BuildManagementWorkflowOptions) {
+  constructor(private readonly options: BuildManagementWorkflowOptions) {
     this.dataService = options.dataService;
     this.refreshHost = options.refreshHost;
     this.draftManager = options.draftManager;
@@ -62,13 +131,21 @@ export class BuildManagementWorkflow {
     this.editorService = options.editorService ?? new DraftEditorService();
   }
 
-  async deleteBuild(target: BuildManagementTarget): Promise<BuildManagementResult> {
+  private controllerGuard(target: BuildManagementTarget): BuildActionGuard {
+    return () => this.options.isCurrentController?.(target.environment) !== false;
+  }
+
+  async deleteBuild(
+    target: BuildManagementTarget,
+    active: BuildActionGuard = this.controllerGuard(target)
+  ): Promise<BuildManagementResult> {
     if (target.isBuilding) {
       showStillRunning(target.label);
       return "unchanged";
     }
 
     const state = await this.loadState(target);
+    if (!active(state)) return "cancelled";
     if (!state) {
       return "failed";
     }
@@ -86,13 +163,13 @@ export class BuildManagementWorkflow {
       },
       confirmLabel
     );
-    if (choice !== confirmLabel) {
+    if (!active() || choice !== confirmLabel) {
       return "cancelled";
     }
 
     // The data layer releases keep-forever first and restores it if the delete fails.
     const releaseKeep = state.keepLog;
-    const succeeded = await withActionErrorMessage(
+    const result = await runManagementMutation(
       `Failed to delete build ${target.label}`,
       async () => {
         await vscode.window.withProgress(
@@ -101,11 +178,16 @@ export class BuildManagementWorkflow {
             title: `Deleting build ${target.label}...`,
             cancellable: false
           },
-          () => this.dataService.deleteBuild(target.environment, target.buildUrl, { releaseKeep })
+          () =>
+            this.dataService.deleteBuild(target.environment, target.buildUrl, {
+              releaseKeep,
+              active: mutationGuard(target, active, state, true)
+            })
         );
       }
     );
-    if (!succeeded) {
+    if (result === "cancelled") return result;
+    if (result === "failed") {
       // Keep-forever may have changed even though the delete failed.
       if (releaseKeep) {
         this.refresh(target);
@@ -113,7 +195,7 @@ export class BuildManagementWorkflow {
       return "failed";
     }
 
-    this.closeBuildDetailsFor(target.environment, target.buildUrl);
+    if (active()) this.closeBuildDetailsFor(target.environment, target.buildUrl);
     this.refresh(target);
     void vscode.window.showInformationMessage(`Deleted build ${target.label}.`);
     return "deleted";
@@ -121,17 +203,24 @@ export class BuildManagementWorkflow {
 
   async setKeepForever(
     target: BuildManagementTarget,
-    keep: boolean
+    keep: boolean,
+    active: BuildActionGuard = this.controllerGuard(target)
   ): Promise<BuildManagementResult> {
-    const succeeded = await withActionErrorMessage(
+    const result = await runManagementMutation(
       keep
         ? `Failed to keep build ${target.label} forever`
         : `Failed to stop keeping build ${target.label}`,
       async () => {
-        await this.dataService.setBuildKeepForever(target.environment, target.buildUrl, keep);
+        await this.dataService.setBuildKeepForever(
+          target.environment,
+          target.buildUrl,
+          keep,
+          mutationGuard(target, active)
+        );
       }
     );
-    if (!succeeded) {
+    if (result === "cancelled") return result;
+    if (result === "failed") {
       return "failed";
     }
 
@@ -144,7 +233,10 @@ export class BuildManagementWorkflow {
     return "changed";
   }
 
-  async editBuild(target: BuildManagementTarget): Promise<BuildManagementResult> {
+  async editBuild(
+    target: BuildManagementTarget,
+    active: BuildActionGuard = this.controllerGuard(target)
+  ): Promise<BuildManagementResult> {
     const items: Array<
       vscode.QuickPickItem & { action: "displayName" | "description" | "descriptionInEditor" }
     > = [
@@ -160,21 +252,25 @@ export class BuildManagementWorkflow {
       title: `Edit build ${target.label}`,
       placeHolder: "Choose what to edit"
     });
-    if (!selected) {
+    if (!selected || !active()) {
       return "cancelled";
     }
     switch (selected.action) {
       case "displayName":
-        return this.editDisplayName(target);
+        return this.editDisplayName(target, active);
       case "descriptionInEditor":
-        return this.editDescription(target, { inEditor: true });
+        return this.editDescription(target, { inEditor: true }, active);
       default:
-        return this.editDescription(target);
+        return this.editDescription(target, {}, active);
     }
   }
 
-  async editDisplayName(target: BuildManagementTarget): Promise<BuildManagementResult> {
+  async editDisplayName(
+    target: BuildManagementTarget,
+    active: BuildActionGuard = this.controllerGuard(target)
+  ): Promise<BuildManagementResult> {
     const state = await this.loadState(target);
+    if (!active(state)) return "cancelled";
     if (!state) {
       return "failed";
     }
@@ -187,7 +283,7 @@ export class BuildManagementWorkflow {
       placeHolder: defaultName,
       value: currentName
     });
-    if (value === undefined) {
+    if (value === undefined || !active()) {
       return "cancelled";
     }
 
@@ -196,17 +292,19 @@ export class BuildManagementWorkflow {
       return "unchanged";
     }
 
-    const succeeded = await withActionErrorMessage(
+    const result = await runManagementMutation(
       `Failed to update the display name of build ${target.label}`,
       async () => {
         await this.dataService.setBuildDisplayName(
           target.environment,
           target.buildUrl,
-          displayName
+          displayName,
+          mutationGuard(target, active, state)
         );
       }
     );
-    if (!succeeded) {
+    if (result === "cancelled") return result;
+    if (result === "failed") {
       return "failed";
     }
 
@@ -225,16 +323,25 @@ export class BuildManagementWorkflow {
    */
   async editDescription(
     target: BuildManagementTarget,
-    options: { inEditor?: boolean } = {}
+    options: { inEditor?: boolean } = {},
+    active: BuildActionGuard = this.controllerGuard(target)
   ): Promise<BuildManagementResult> {
     const state = await this.loadState(target);
+    if (!active(state)) return "cancelled";
     if (!state) {
       return "failed";
     }
 
     const currentDescription = state.description ?? "";
     if (options.inEditor || currentDescription.includes("\n")) {
-      return this.openDescriptionDraft(target, currentDescription);
+      return this.openDescriptionDraft(
+        {
+          ...target,
+          ...verifyRun(active.evidence ?? target, state)
+        },
+        currentDescription,
+        active
+      );
     }
 
     const value = await vscode.window.showInputBox({
@@ -242,7 +349,7 @@ export class BuildManagementWorkflow {
       prompt: `Description for ${target.label}. Leave empty to clear it.`,
       value: currentDescription
     });
-    if (value === undefined) {
+    if (value === undefined || !active()) {
       return "cancelled";
     }
 
@@ -251,17 +358,19 @@ export class BuildManagementWorkflow {
       return "unchanged";
     }
 
-    const succeeded = await withActionErrorMessage(
+    const result = await runManagementMutation(
       `Failed to update the description of build ${target.label}`,
       async () => {
         await this.dataService.setBuildDescription(
           target.environment,
           target.buildUrl,
-          description
+          description,
+          mutationGuard(target, active, state)
         );
       }
     );
-    if (!succeeded) {
+    if (result === "cancelled") return result;
+    if (result === "failed") {
       return "failed";
     }
 
@@ -319,16 +428,27 @@ export class BuildManagementWorkflow {
       return "unchanged";
     }
 
+    const active = () => this.options.isCurrentController?.(draft.environment) !== false;
+    if (!active()) {
+      void vscode.window.showWarningMessage(
+        "The Jenkins environment changed. Reopen the build to edit its description."
+      );
+      return "cancelled";
+    }
     const target: BuildManagementTarget = {
       environment: draft.environment,
       buildUrl: draft.buildUrl,
+      buildNumber: draft.buildNumber,
+      queueId: draft.queueId,
       label: draft.label,
-      isBuilding: false
+      isBuilding: draft.isBuilding,
+      result: draft.result
     };
     const state = await this.loadState(target);
     if (!state) {
       return "failed";
     }
+    Object.assign(draft, verifyRun(draft, state));
     if ((state.description ?? "") !== draft.originalDescription) {
       const choice = await vscode.window.showWarningMessage(
         `The description for ${draft.label} changed in Jenkins after this draft was opened. Overwrite it?`,
@@ -349,7 +469,13 @@ export class BuildManagementWorkflow {
             title: `Submitting the description of ${draft.label}...`,
             cancellable: false
           },
-          () => this.dataService.setBuildDescription(draft.environment, draft.buildUrl, description)
+          () =>
+            this.dataService.setBuildDescription(
+              draft.environment,
+              draft.buildUrl,
+              description,
+              mutationGuard(target, active, state, false, draft)
+            )
         );
       }
     );
@@ -370,7 +496,8 @@ export class BuildManagementWorkflow {
 
   private async openDescriptionDraft(
     target: BuildManagementTarget,
-    currentDescription: string
+    currentDescription: string,
+    active: BuildActionGuard
   ): Promise<BuildManagementResult> {
     try {
       const uri =
@@ -379,10 +506,33 @@ export class BuildManagementWorkflow {
           environment: target.environment,
           buildUrl: target.buildUrl,
           label: target.label,
+          ...(target.buildNumber !== undefined && { buildNumber: target.buildNumber }),
+          ...(target.queueId !== undefined && { queueId: target.queueId }),
+          isBuilding: target.isBuilding,
+          ...(target.isBuilding === false && target.result && { result: target.result }),
           originalDescription: currentDescription
         });
       const document = await vscode.workspace.openTextDocument(uri);
+      const retainSource = () => {
+        if (!active()) return false;
+        const source = active.evidence;
+        const draft = this.draftManager.getDraft(uri);
+        if (source?.buildNumber !== undefined && draft) {
+          Object.assign(
+            draft,
+            verifyRun(draft, {
+              number: source.buildNumber,
+              queueId: source.queueId,
+              building: source.isBuilding,
+              result: source.result
+            })
+          );
+        }
+        return true;
+      };
+      if (!retainSource()) return "cancelled";
       await vscode.window.showTextDocument(document, { preview: false });
+      if (!retainSource()) return "cancelled";
     } catch (error) {
       void vscode.window.showErrorMessage(
         `Unable to open the description editor for ${target.label}: ${formatActionError(error)}`
@@ -399,11 +549,23 @@ export class BuildManagementWorkflow {
   private findOpenDraftFor(target: BuildManagementTarget): vscode.Uri | undefined {
     return this.draftManager.getVisibleDrafts().find((entry) => {
       const draft = this.draftManager.getDraft(entry.uri);
-      return (
-        draft?.environment.environmentId === target.environment.environmentId &&
-        draft.environment.scope === target.environment.scope &&
-        draft.buildUrl === target.buildUrl
-      );
+      if (
+        !draft ||
+        draft.environment.environmentId !== target.environment.environmentId ||
+        draft.environment.scope !== target.environment.scope ||
+        draft.buildUrl !== target.buildUrl ||
+        draft.environment.url !== target.environment.url ||
+        draft.buildNumber !== target.buildNumber ||
+        draft.queueId !== target.queueId ||
+        (draft.isBuilding === false &&
+          (target.isBuilding === true || !buildResultsCompatible(draft.result, target.result)))
+      )
+        return false;
+      if (target.isBuilding === false) {
+        draft.result = target.result ?? (draft.isBuilding === false ? draft.result : undefined);
+        draft.isBuilding = false;
+      }
+      return true;
     })?.uri;
   }
 
@@ -411,7 +573,14 @@ export class BuildManagementWorkflow {
     target: BuildManagementTarget
   ): Promise<JenkinsBuildManagementState | undefined> {
     try {
-      return await this.dataService.getBuildManagementState(target.environment, target.buildUrl);
+      const state = await this.dataService.getBuildManagementState(
+        target.environment,
+        target.buildUrl
+      );
+      // Legacy management callers with no run identity still rely on the
+      // ordinary "still running" check in deleteBuild.
+      if (target.buildNumber !== undefined) verifyRun(target, state);
+      return state;
     } catch (error) {
       void vscode.window.showErrorMessage(
         `Unable to load build ${target.label}: ${formatActionError(error)}`

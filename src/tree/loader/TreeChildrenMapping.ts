@@ -4,6 +4,10 @@ import type {
   JenkinsQueueItemInfo
 } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import {
+  normalizeJenkinsUrlForComparison,
+  resolveExactJobUrlForEnvironment
+} from "../../jenkins/urls";
 import { JenkinsFolderTreeItem, JenkinsViewTreeItem, JobTreeItem } from "../items/TreeJobItems";
 import { QueueItemTreeItem } from "../items/TreeQueueItems";
 import { JobsFolderTreeItem, PinnedSectionTreeItem } from "../items/TreeRootItems";
@@ -154,6 +158,18 @@ export function buildWorkspaceDirectorySubtreePrefix(
   relativePath: string
 ): string {
   return `${buildWorkspaceDirectoryChildrenKey(buildChildrenKey, environment, jobUrl, jobScope, relativePath)}/`;
+}
+
+/** Keep the advertised URL on the row and in the scoped children cache.
+ * Translate only proven Jenkins aliases when requesting their children. */
+export function treeJobRequestUrl(environment: JenkinsEnvironmentRef, url: string): string {
+  if (
+    normalizeJenkinsUrlForComparison(url).startsWith(
+      normalizeJenkinsUrlForComparison(environment.url)
+    )
+  )
+    return url;
+  return resolveExactJobUrlForEnvironment(environment.url, url) ?? url;
 }
 
 export function toJenkinsJobCollectionRequest(

@@ -21,14 +21,15 @@ import {
 } from "../../../../../shared/webview/icons";
 import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
+import type { BuildAction } from "../../../../shared/BuildActionContracts";
 import type {
   BuildNavigationViewModel,
   BuildTestsSummaryViewModel
 } from "../../../../shared/BuildDetailsContracts";
-import type { BuildManagementMessage } from "../../../../shared/BuildDetailsPanelMessages";
 import { BuildDetailsMetaFields } from "../BuildDetailsMetaFields";
 import { AwaitingInputBanner } from "./AwaitingInputBanner";
 import { type AwaitingInputSummary } from "./awaitingInputSummary";
+import { buildActionMenuItems } from "./buildActionMenu";
 import { describeTestsPill } from "./testsPill";
 
 const AWAITING_INPUT_LABEL = "Waiting for input";
@@ -161,15 +162,11 @@ function HeroIdentity({
   );
 }
 
-type HeroManagementProps = {
-  keptForever: boolean;
-  /** Keep/edit/delete need a loaded build. */
-  canManage: boolean;
-  /** Only completed builds can be deleted. */
-  canDelete: boolean;
-  /** Set while the extension handles a management request. */
-  managementBusy: boolean;
-  onBuildManagement: (message: BuildManagementMessage) => void;
+type HeroMenuProps = {
+  actionTargetToken?: number;
+  actions: BuildAction[];
+  actionBusy: boolean;
+  onBuildAction: (action: BuildAction) => void;
 };
 
 /**
@@ -214,60 +211,22 @@ function HeroIconAction({
   );
 }
 
-function HeroManagementActions({
-  keptForever,
-  canManage,
-  canDelete,
-  managementBusy,
-  onBuildManagement
-}: HeroManagementProps): React.JSX.Element {
-  return (
-    <ActionMenu
-      label="Build actions"
-      disabled={!canManage || managementBusy}
-      actions={[
-        {
-          id: "setKeepForever",
-          label: keptForever ? "Stop keeping this build forever" : "Keep this build forever",
-          run: () => onBuildManagement({ type: "setKeepForever", keep: !keptForever })
-        },
-        {
-          id: "editBuild",
-          label: "Edit display name or description…",
-          run: () => onBuildManagement({ type: "editBuild" })
-        },
-        {
-          id: "deleteBuild",
-          label:
-            canManage && !canDelete ? "Delete build (unavailable while running)" : "Delete build…",
-          disabled: !canDelete,
-          run: () => onBuildManagement({ type: "deleteBuild" })
-        }
-      ]}
-    />
-  );
-}
-
 function HeroActions({
   testsSummary,
   stageCount,
   buildUrl,
-  buildNumber,
-  queueId,
   onOpenBuild,
   onCopyLink,
   followAction,
-  management
+  menu
 }: {
   testsSummary: BuildTestsSummaryViewModel;
   stageCount: number;
   buildUrl?: string;
-  buildNumber?: number;
-  queueId?: number;
   onOpenBuild: () => void;
   onCopyLink: () => void;
   followAction?: BuildStatusHeroProps["followAction"];
-  management: HeroManagementProps;
+  menu: HeroMenuProps;
 }): React.JSX.Element {
   const testsPill = describeTestsPill(testsSummary);
   const followLabel = followAction?.following ? "Stop Following" : "Follow This Build";
@@ -304,9 +263,12 @@ function HeroActions({
           <span className="hidden lg:inline">{followLabel}</span>
         </HeroIconAction>
       )}
-      <HeroManagementActions
-        key={`${buildUrl ?? ""}#${buildNumber ?? ""}:${queueId ?? ""}`}
-        {...management}
+      <ActionMenu
+        key={menu.actionTargetToken}
+        label="Build actions"
+        disabled={menu.actions.length === 0}
+        busy={menu.actionBusy}
+        actions={buildActionMenuItems(menu.actions, menu.onBuildAction)}
       />
       <HeroIconAction
         label="Copy link"
@@ -336,13 +298,13 @@ function HeroActions({
   );
 }
 
-type BuildStatusHeroProps = HeroManagementProps & {
+type BuildStatusHeroProps = HeroMenuProps & {
+  keptForever: boolean;
   followAction?: { following: boolean; onClick: () => void };
   navigation?: BuildNavigationViewModel;
   onNavigateBuild?: (direction: "back" | "forward") => void;
   displayName: string;
   buildNumber?: number;
-  queueId?: number;
   /** Plain text; rendered as text, never as HTML. */
   description?: string;
   resultLabel: string;
@@ -423,17 +385,14 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           testsSummary={props.testsSummary}
           stageCount={props.stageCount}
           buildUrl={props.buildUrl}
-          buildNumber={props.buildNumber}
-          queueId={props.queueId}
           onOpenBuild={props.onOpenBuild}
           onCopyLink={props.onCopyLink}
           followAction={props.followAction}
-          management={{
-            keptForever: props.keptForever,
-            canManage: props.canManage,
-            canDelete: props.canDelete,
-            managementBusy: props.managementBusy,
-            onBuildManagement: props.onBuildManagement
+          menu={{
+            actionTargetToken: props.actionTargetToken,
+            actions: props.actions,
+            actionBusy: props.actionBusy,
+            onBuildAction: props.onBuildAction
           }}
         />
       </div>

@@ -112,7 +112,7 @@ describe("Build Details opened from a one-run action", () => {
         if (open) {
           assert.deepEqual(h.panel.load.mock.lastCall?.at(-1), {
             initialDetails: details,
-            verifiedSelection: true
+            verifiedSelection: { buildNumber: 42, ...proof }
           });
         }
       } finally {
@@ -281,7 +281,12 @@ describe("BuildDetailsNavigation", () => {
 });
 
 interface TestPanel {
-  navigateToBuild(buildUrl: string, label?: string): Promise<void>;
+  navigateToBuild(
+    buildUrl: string,
+    label?: string,
+    target?: undefined,
+    selectedRun?: BuildDetailsNavigationEntry["selectedRun"]
+  ): Promise<void>;
   navigationGeneration: number;
   navigationBusy: boolean;
   disposed: boolean;
@@ -291,7 +296,9 @@ interface TestPanel {
 
 function navigationPanel(getBuildDetails: ReturnType<typeof vi.fn>): TestPanel {
   const panel = Object.assign(Object.create(BuildDetailsPanel.prototype), {
+    actions: { cancelBuildAction: vi.fn() },
     controller: {
+      getBuildActionTarget: () => undefined,
       getCurrentDetails: () => undefined,
       getBackend: () => ({ status: { getBuildDetails } }),
       getEnvironment: () => environment,
@@ -327,6 +334,59 @@ describe("BuildDetailsPanel navigation preflight", () => {
     assert.deepEqual(back?.entry.panelState?.buildDetailsUi, { selectedTab: "console" });
   });
 
+  it.each([
+    { building: true },
+    { building: false, result: "FAILURE" },
+    { building: false, result: "SUCCESS", queueId: 55 }
+  ])("rejects replacement related runs %o before changing the panel", async (observed) => {
+    const panel = navigationPanel(
+      vi.fn(async () => ({ number: 2, url: entry(2).buildUrl, ...observed }))
+    );
+    await panel.navigateToBuild(entry(2).buildUrl, entry(2).label, undefined, {
+      buildNumber: 2,
+      queueId: 54,
+      completion: { result: "SUCCESS" }
+    });
+    assert.equal(panel.load.mock.calls.length, 0);
+    assert.equal(panel.navigationBusy, false);
+  });
+  it("keeps the selected run evidence after the single access check", async () => {
+    const selectedRun = { buildNumber: 2, queueId: 54, completion: { result: "SUCCESS" } };
+    const details = { number: 2, url: entry(2).buildUrl, building: false, result: "SUCCESS" };
+    const read = vi.fn(async () => details);
+    const panel = navigationPanel(read);
+    await panel.navigateToBuild(entry(2).buildUrl, entry(2).label, undefined, selectedRun);
+    assert.equal(read.mock.calls.length, 1);
+    assert.deepEqual(panel.load.mock.calls[0][6], {
+      generation: 1,
+      target: undefined,
+      initialDetails: details,
+      verifiedSelection: selectedRun
+    });
+  });
+  it("retains refreshed queue and completion on a numbered proxy route", async () => {
+    const panel = navigationPanel(vi.fn(async () => ({ number: 2, url: entry(2).buildUrl })));
+    const history = new BuildDetailsNavigation();
+    history.record(entry(1));
+    Object.assign(panel, { navigation: history, serializedState: state(1) });
+    Object.assign((panel as unknown as { controller: object }).controller, {
+      getCurrentDetails: () => ({ number: 1, url: "http://private/job/demo/1/" }),
+      getBuildActionTarget: () => ({
+        buildNumber: 1,
+        buildUrl: entry(1).buildUrl,
+        queueId: 54,
+        isBuilding: false,
+        result: "SUCCESS"
+      })
+    });
+    await panel.navigateToBuild(entry(2).buildUrl);
+    history.record(entry(2));
+    assert.deepEqual(history.target("back")?.entry.selectedRun, {
+      buildNumber: 1,
+      queueId: 54,
+      completion: { result: "SUCCESS" }
+    });
+  });
   it("checks target access before loading and reuses the fetched details", async () => {
     const details = { number: 2, url: entry(2).buildUrl };
     const getBuildDetails = vi.fn(async () => details);
@@ -435,11 +495,13 @@ function loadablePanel(initialStatusUnavailable = false): LoadableTestPanel {
       statusUnavailable = false;
       return { status: "ok" };
     }),
+    getBuildActionTarget: () => undefined,
     getCurrentDetails: () => currentDetails,
     getEnvironment: () => currentEnvironment,
     getBuildUrl: () => currentUrl
   };
   return Object.assign(Object.create(BuildDetailsPanel.prototype), {
+    actions: { cancelBuildAction: vi.fn() },
     controller,
     navigation: new BuildDetailsNavigation(),
     navigationGeneration: 0,
@@ -491,6 +553,25 @@ describe("BuildDetailsPanel navigation load integration", () => {
     assert.equal(panel.navigation.target("forward")?.entry.buildUrl, entry(2).buildUrl);
   });
 
+  it("captures an identity learned only by a cancelled action before external panel reuse", async () => {
+    const panel = loadablePanel();
+    await panel.load({}, {}, environment, entry(1).buildUrl);
+    Object.assign((panel as unknown as { controller: object }).controller, {
+      getBuildActionTarget: () => ({
+        buildUrl: entry(1).buildUrl,
+        buildNumber: 1,
+        queueId: 54,
+        isBuilding: false,
+        result: "SUCCESS"
+      })
+    });
+    await panel.load({}, {}, environment, entry(2).buildUrl);
+    assert.deepEqual(panel.navigation.target("back")?.entry.selectedRun, {
+      buildNumber: 1,
+      queueId: 54,
+      completion: { result: "SUCCESS" }
+    });
+  });
   it("records external opens and restores the saved tab when going back", async () => {
     const panel = loadablePanel();
     await panel.load({}, {}, environment, entry(1).buildUrl);

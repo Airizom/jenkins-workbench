@@ -335,7 +335,7 @@ describe("build management state", () => {
     assert.equal(state.canDelete, false);
     assert.equal(state.canManage, false);
     assert.equal(state.description, undefined);
-    assert.equal(state.managementBusy, false);
+    assert.equal(state.activeRequestId, undefined);
   });
 
   it("reads management fields from the initial view model", () => {
@@ -383,22 +383,38 @@ describe("build management state", () => {
   it("stays busy across updates until the extension reports completion", () => {
     const state = buildInitialState({} as BuildDetailsViewModel);
 
-    const started = buildDetailsReducer(state, { type: "startBuildManagementAction" });
-    assert.equal(started.managementBusy, true);
-    assert.equal(buildDetailsReducer(started, { type: "startBuildManagementAction" }), started);
-
+    const actionMenu = { targetToken: 5, actions: ["editBuild" as const] };
+    const start = { type: "startBuildAction", requestId: "id" } as const;
+    const started = buildDetailsReducer({ ...state, loadToken: 4, actionMenu }, start);
+    assert.equal(started.activeRequestId, "id");
+    assert.equal(buildDetailsReducer(started, { ...start, requestId: "next" }), started);
     const refreshed = buildDetailsReducer(started, {
       type: "updateDetails",
-      payload: updatePayload(started, { keptForever: true })
+      payload: updatePayload(started, { actionMenu, keptForever: true })
     });
-    assert.equal(refreshed.managementBusy, true);
-
-    const completed = buildDetailsReducer(refreshed, { type: "buildManagementActionComplete" });
-    assert.equal(completed.managementBusy, false);
+    assert.equal(refreshed.activeRequestId, "id");
+    const done = {
+      type: "buildActionComplete",
+      requestId: "id",
+      targetToken: 5,
+      loadToken: 4
+    } as const;
+    for (const patch of [{ requestId: "next" }, { targetToken: 6 }, { loadToken: 3 }]) {
+      assert.equal(buildDetailsReducer(refreshed, { ...done, ...patch }), refreshed);
+    }
+    const completed = buildDetailsReducer(refreshed, done);
+    assert.equal(completed.activeRequestId, undefined);
     assert.equal(completed.keptForever, true);
-    assert.equal(
-      buildDetailsReducer(completed, { type: "buildManagementActionComplete" }),
-      completed
-    );
+    const moved = buildDetailsReducer(started, {
+      type: "updateDetails",
+      payload: updatePayload(started, { actionMenu: { ...actionMenu, targetToken: 6 } })
+    });
+    assert.equal(moved.activeRequestId, undefined);
+    for (const stale of [{ actionMenu }, { loadToken: 3 }]) {
+      assert.equal(
+        buildDetailsReducer(moved, { type: "updateDetails", payload: updatePayload(moved, stale) }),
+        moved
+      );
+    }
   });
 });

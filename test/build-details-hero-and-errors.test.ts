@@ -5,9 +5,12 @@ import { describe, it } from "vitest";
 import { assembleBuildDetailsSections } from "../src/panels/buildDetails/BuildDetailsViewModel";
 import type {
   BuildDetailsCoverageStateViewModel,
+  BuildDetailsViewModel,
   BuildTestsSummaryViewModel
 } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
 import { parseBuildDetailsOutgoingMessage } from "../src/panels/buildDetails/shared/BuildDetailsPanelMessages";
+import { buildActionControls } from "../src/panels/buildDetails/webview/buildDetailsWebviewMessages";
+import { buildInitialState } from "../src/panels/buildDetails/webview/state/buildDetailsState";
 import { BuildDetailsErrors } from "../src/panels/buildDetails/webview/components/buildDetails/BuildDetailsErrors";
 import { BuildDetailsMetaFields } from "../src/panels/buildDetails/webview/components/buildDetails/BuildDetailsMetaFields";
 import {
@@ -52,15 +55,35 @@ function renderHero(overrides: Partial<Parameters<typeof BuildStatusHero>[0]> = 
         onOpenBuild: () => undefined,
         onCopyLink: () => undefined,
         keptForever: false,
-        canManage: true,
-        canDelete: true,
-        managementBusy: false,
-        onBuildManagement: () => undefined,
+        actions: ["keepForever", "editBuild", "deleteBuild"],
+        actionBusy: false,
+        onBuildAction: () => undefined,
         ...overrides
       })
     )
   );
 }
+
+describe("Build Details action availability", () => {
+  it.each([false, true])("reflects navigation busy state (%s) in the action menu", (busy) => {
+    const state = buildInitialState({
+      loadToken: 12,
+      actionMenu: { targetToken: 1, actions: ["stop"] },
+      navigation: { canGoBack: true, canGoForward: false, busy }
+    } as BuildDetailsViewModel);
+    const controls = buildActionControls(state);
+    const html = renderHero(controls);
+    const trigger = html.match(/<button[^>]*aria-label="Build actions"[^>]*>/)?.[0];
+    assert.ok(trigger);
+    assert.equal(trigger.includes('aria-busy="true"'), busy);
+    assert.equal(controls.request("rebuild"), undefined);
+    assert.equal(controls.request("stop")?.loadToken, busy ? undefined : 12);
+    assert.equal(
+      buildActionControls({ ...state, activeRequestId: "pending" }).request("stop"),
+      undefined
+    );
+  });
+});
 
 describe("BuildStatusHero", () => {
   it("keeps the full title available and lets it wrap instead of collapsing", () => {
@@ -162,13 +185,13 @@ describe("BuildStatusHero build management", () => {
     assert.match(findButton(html, "Build actions"), /aria-haspopup="menu"/);
     assert.match(
       html,
-      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Keep this build forever/
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Keep this build forever/
     );
     assert.match(
       html,
-      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Edit display name or description/
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Edit display name or description/
     );
-    assert.match(html, /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Delete build/);
+    assert.match(html, /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Delete build/);
     assert.doesNotMatch(html, /Kept forever/);
   });
 
@@ -180,40 +203,46 @@ describe("BuildStatusHero build management", () => {
     assert.ok(html.indexOf('aria-label="Build actions"') < copyIndex);
     assert.ok(copyIndex < html.indexOf('aria-label="Open in Jenkins"'));
 
-    assert.match(findButton(renderHero(), "Copy link"), / disabled=""/);
+    assert.match(findButton(renderHero(), "Copy link"), / (?:disabled=""|aria-disabled="true")/);
   });
 
   it("offers to release a kept build and shows its badge", () => {
-    const html = renderHero({ keptForever: true });
+    const html = renderHero({
+      keptForever: true,
+      actions: ["releaseKeep", "editBuild", "deleteBuild"]
+    });
 
     assert.match(
       html,
-      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Stop keeping this build forever/
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Stop keeping this build forever/
     );
     assert.match(html, /id="detail-kept-forever"[^>]*>.*Kept forever/);
   });
 
   it("disables delete for running builds but keeps the other actions", () => {
-    const html = renderHero({ canDelete: false });
+    const html = renderHero({ actions: ["stop", "keepForever", "editBuild"] });
 
     assert.match(
       html,
-      /<button[^>]*role="menuitem"(?![^>]* disabled=)[^>]*aria-disabled="true"[^>]*>Delete build \(unavailable while running\)/
+      /<button[^>]*role="menuitem"(?![^>]* disabled=)[^>]*aria-disabled="true"[^>]*>.*?<\/svg>Delete build \(unavailable while running\)/
     );
     assert.match(
       html,
-      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Keep this build forever/
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Keep this build forever/
     );
-    assert.match(html, /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>Edit display name/);
+    assert.match(
+      html,
+      /<button[^>]*role="menuitem"(?![^>]*disabled=)[^>]*>.*?<\/svg>Edit display name/
+    );
   });
 
   it.each([
-    ["details are not loaded", { canManage: false, canDelete: false }],
-    ["a request is in progress", { managementBusy: true }]
+    ["details are not loaded", { actions: [] }],
+    ["a request is in progress", { actionBusy: true }]
   ])("disables every management action while %s", (_label, overrides) => {
     const html = renderHero(overrides);
 
-    assert.match(findButton(html, "Build actions"), / disabled=""/);
+    assert.match(findButton(html, "Build actions"), / (?:disabled=""|aria-disabled="true")/);
   });
 
   it("renders the description as plain text with preserved line breaks", () => {

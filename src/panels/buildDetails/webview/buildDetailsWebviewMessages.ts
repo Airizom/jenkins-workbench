@@ -1,6 +1,8 @@
+import type { BuildAction } from "../shared/BuildActionContracts";
 import type { ArtifactAction, BuildFailureArtifact } from "../shared/BuildDetailsContracts";
 import type {
   ArtifactActionMessage,
+  RunBuildActionMessage,
   SetBuildFollowingMessage
 } from "../shared/BuildDetailsPanelMessages";
 import type { BuildDetailsState } from "./state/buildDetailsState";
@@ -37,5 +39,25 @@ export function buildFollowActionMessage(
     buildNumber,
     queueId,
     following: !followState.following
+  };
+}
+
+export function buildActionControls(state: BuildDetailsState) {
+  const { actionMenu, loadToken } = state;
+  const actionBusy = !!state.activeRequestId || !!state.navigation?.busy;
+  return {
+    actionBusy,
+    actions: actionMenu?.actions ?? [],
+    actionTargetToken: actionMenu?.targetToken,
+    request(action: BuildAction): RunBuildActionMessage | undefined {
+      if (actionBusy || !loadToken || !actionMenu?.actions.includes(action)) return;
+      return {
+        type: "runBuildAction",
+        action,
+        requestId: crypto.randomUUID(),
+        loadToken,
+        targetToken: actionMenu.targetToken
+      };
+    }
   };
 }

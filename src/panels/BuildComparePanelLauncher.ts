@@ -3,11 +3,15 @@ import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { BuildComparePanel } from "./BuildComparePanel";
 import type { BuildDetailsPanelLauncher } from "./BuildDetailsPanelLauncher";
-import type { BuildCompareOptions } from "./buildCompare/BuildCompareOptions";
+import type {
+  BuildCompareOptions,
+  BuildCompareRunExpectations
+} from "./buildCompare/BuildCompareOptions";
 import type { BuildInspectionBackend as BuildCompareBackend } from "./shared/backend/BuildInspectionBackend";
 
 export interface BuildComparePanelLaunchRequest {
   environment: JenkinsEnvironmentRef;
+  expectedRuns?: BuildCompareRunExpectations;
   baselineBuildUrl: string;
   targetBuildUrl: string;
   label?: string;
@@ -28,6 +32,7 @@ export class BuildComparePanelLauncher {
     await BuildComparePanel.show({
       ...this.getSharedPanelOptions(),
       environment: request.environment,
+      expectedRuns: request.expectedRuns,
       baselineBuildUrl: request.baselineBuildUrl,
       targetBuildUrl: request.targetBuildUrl,
       extensionUri: this.options.extensionUri,

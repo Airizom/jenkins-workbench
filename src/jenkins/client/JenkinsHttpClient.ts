@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { buildAuthHeaders } from "../auth";
 import { type JenkinsCrumbHeader, JenkinsCrumbService } from "../crumbs";
-import { JenkinsRequestError } from "../errors";
+import { CancellationError, JenkinsRequestError } from "../errors";
 import {
   type JenkinsBufferResponse,
   type JenkinsPostResponse,
@@ -116,29 +116,35 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     );
   }
 
-  async requestVoidWithCrumb(url: string, body?: string | Uint8Array): Promise<void> {
+  async requestVoidWithCrumb(
+    url: string,
+    body?: string | Uint8Array,
+    isCurrent?: () => boolean
+  ): Promise<void> {
     await this.requestWithSsoRetry(url, async () => {
-      await this.requestPostWithCrumbInternal(url, body, buildContentHeaders(body));
+      await this.requestPostWithCrumbInternal(url, body, buildContentHeaders(body), isCurrent);
     });
   }
 
   async requestPostWithCrumb(
     url: string,
-    body?: string | Uint8Array
+    body?: string | Uint8Array,
+    isCurrent?: () => boolean
   ): Promise<JenkinsPostResponse> {
     return this.requestWithSsoRetry(url, () =>
-      this.requestPostWithCrumbInternal(url, body, buildContentHeaders(body))
+      this.requestPostWithCrumbInternal(url, body, buildContentHeaders(body), isCurrent)
     );
   }
 
   async requestPostWithCrumbRaw(
     url: string,
     body: string | Uint8Array,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    isCurrent?: () => boolean
   ): Promise<JenkinsPostResponse> {
     return this.requestWithSsoRetry(url, () => {
       const contentHeaders = buildRawContentHeaders(body, headers);
-      return this.requestPostWithCrumbInternal(url, body, contentHeaders);
+      return this.requestPostWithCrumbInternal(url, body, contentHeaders, isCurrent);
     });
   }
 
@@ -201,18 +207,22 @@ export class JenkinsHttpClient implements JenkinsClientContext {
   private async requestPostWithCrumbInternal(
     url: string,
     body: string | Uint8Array | undefined,
-    contentHeaders: Record<string, string>
+    contentHeaders: Record<string, string>,
+    isCurrent?: () => boolean
   ): Promise<JenkinsPostResponse> {
     const crumbHeader = await this.crumbService.getCrumbHeader();
     const headers = buildHeadersWithCrumb(contentHeaders, crumbHeader, this.baseHeaders);
-    return this.requestPostWithCrumbRetry(contentHeaders, headers, (requestHeaders) =>
-      requestVoidWithLocationInternal(url, {
+    return this.requestPostWithCrumbRetry(contentHeaders, headers, (requestHeaders) => {
+      // A crumb fetch, refresh or SSO retry can outlive the displayed run.
+      // Recheck on each POST attempt, without aborting a submission already sent.
+      if (isCurrent && !isCurrent()) throw new CancellationError();
+      return requestVoidWithLocationInternal(url, {
         ...this.requestOptions,
         method: "POST",
         headers: requestHeaders,
         body
-      })
-    );
+      });
+    });
   }
 
   private async requestPostTextWithCrumbInternal(

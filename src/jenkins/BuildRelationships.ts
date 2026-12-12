@@ -6,6 +6,7 @@ export interface BuildRelationship {
   jobUrl: string;
   jobName: string;
   number: number;
+  queueId?: number;
   result?: string | null;
   building?: boolean;
   timestamp?: number;

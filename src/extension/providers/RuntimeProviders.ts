@@ -1,5 +1,6 @@
 import type * as vscode from "vscode";
 import { BuildDiagnosticsCoordinator } from "../../buildDiagnostics/BuildDiagnosticsCoordinator";
+import { BuildDetailsActionService } from "../../commands/build/BuildDetailsActionService";
 import { BulkActionService } from "../../commands/bulk/BulkActionService";
 import { recoverEnvironmentConnection } from "../../commands/environment/EnvironmentConnectionRecovery";
 import { CurrentBranchActionExecutor } from "../../currentBranch/CurrentBranchActionExecutor";
@@ -139,6 +140,10 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     bulkActionService: (container) => {
       const service = new BulkActionService({
+        isCurrentController: (ref) =>
+          container
+            .get("environmentStore")
+            .isCurrentController(ref.scope, ref.environmentId, ref.url),
         dataService: container.get("dataService"),
         watchStore: container.get("watchStore"),
         pinStore: container.get("pinStore"),
@@ -167,12 +172,12 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
       history: container.get("historyService"),
       baseline: container.get("historyBaselineResolver"),
       data: container.get("dataService"),
-      openBuild: (environment, buildUrl) =>
-        container.get("buildDetailsPanelLauncher").show({ environment, buildUrl }),
-      compare: (environment, baselineBuildUrl, targetBuildUrl) =>
+      openBuild: (environment, buildUrl, selectedRun) =>
+        container.get("buildDetailsPanelLauncher").show({ environment, buildUrl, selectedRun }),
+      compare: (environment, baselineBuildUrl, targetBuildUrl, expectedRuns) =>
         container
           .get("buildComparePanelLauncher")
-          .show({ environment, baselineBuildUrl, targetBuildUrl }),
+          .show({ environment, baselineBuildUrl, targetBuildUrl, expectedRuns }),
       openJob: (environment, jobUrl) =>
         container.get("jobHistoryPanelLauncher").show(environment, jobUrl)
     }),
@@ -245,6 +250,18 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         container.get("repositoryLinkStore"),
         container.get("statusRefreshService")
       ),
+    buildDetailsActionService: (container) =>
+      new BuildDetailsActionService({
+        management: container.lazy("buildManagementWorkflow"),
+        historyDependencies: container.get("historyDependencies"),
+        follow: container.lazy("buildFollowUpService"),
+        refreshHost: container.lazy("refreshHost"),
+        compare: container.lazy("buildComparePanelLauncher"),
+        navigation: container.lazy("jobDeepLinkHandler"),
+        bulk: container.lazy("bulkActionService"),
+        localReplay: container.lazy("localJenkinsfileReplayWorkflow"),
+        replay: container.lazy("replayBuildWorkflow")
+      }),
     buildDetailsPanelLauncher: (container) =>
       new BuildDetailsPanelLauncher({
         historyDependencies: container.get("historyDependencies"),
@@ -258,9 +275,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         pendingInputProvider: container.get("pendingInputCoordinator"),
         environmentStore: container.get("environmentStore"),
         buildDiagnosticsCoordinator: container.get("buildDiagnosticsCoordinator"),
-        // Lazy: the workflow is built on the first hero action. Its draft manager is
-        // resolved at activation (ExtensionRuntime), so only the workflow is deferred.
-        buildManagementWorkflow: container.lazy("buildManagementWorkflow"),
+        buildActions: container.lazy("buildDetailsActionService"),
         // Lazy: the follow-up service holds a lazy launcher reference of its own.
         buildFollowUp: container.lazy("buildFollowUpService"),
         completionTracker: container.lazy("buildCompletionTracker"),
@@ -306,6 +321,10 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     buildManagementWorkflow: (container) =>
       new BuildManagementWorkflow({
+        isCurrentController: (ref) =>
+          container
+            .get("environmentStore")
+            .isCurrentController(ref.scope, ref.environmentId, ref.url),
         dataService: container.get("dataService"),
         refreshHost: container.get("refreshHost"),
         draftManager: container.get("buildDescriptionDraftManager"),

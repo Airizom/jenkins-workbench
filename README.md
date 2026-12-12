@@ -7,109 +7,112 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/Airizom/jenkins-workbench/ci.yml?branch=main&event=push&style=flat-square&label=CI)](https://github.com/Airizom/jenkins-workbench/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
+Browse Jenkins jobs, run builds, and trace failures to your source code in VS Code.
+
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=airizom.jenkins-workbench) · [Open VSX](https://open-vsx.org/extension/airizom/jenkins-workbench) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Airizom/jenkins-workbench/issues)
+
 ![Jenkins Workbench in VS Code: the Jenkins sidebar lists jobs awaiting input, failing, unstable, and running, next to Build Details for a failed branch build with its stages, failure history, test results, coverage, a TypeScript diagnostic, and the changelog. The status bar shows the failed build for the checked-out branch.](docs/images/hero.png)
 
-VS Code extension that brings Jenkins into your editor. Browse jobs, trigger builds, stream console logs, watch for status changes, and manage CI/CD pipelines without leaving VS Code.
+**Contents**
 
-[Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/Airizom/jenkins-workbench/issues)
+[Quick Start](#quick-start) · [Features](#features) · [Common Workflows](#common-workflows) · [Sharing Environments](#sharing-environments) · [Open and Share Builds](#open-and-share-builds) · [Tasks](#tasks) · [Requirements](#requirements) · [Extension Settings](#extension-settings) · [Commands](#commands) · [Security](#security) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
+
+## Quick Start
+
+Install **Jenkins Workbench** in VS Code 1.85 or later. If your team already [shares an environment](#sharing-environments), expand it in the Jenkins sidebar, follow the sign-in prompt, and skip to step 7. Otherwise, have your Jenkins URL and sign-in details ready.
+
+1. Open the Jenkins sidebar and click **+** or run **Jenkins: Add Environment** from the Command Palette.
+2. Choose **Workspace** for the current workspace or **Global** for all workspaces. Global environments can [sync across machines](#settings-sync).
+3. Enter your Jenkins base URL, including any path prefix (for example, `https://ci.example.com/jenkins/`). Optionally give it a display name.
+4. For HTTPS, keep **Verify certificates (recommended)** enabled. For a private certificate, see [TLS Certificate Errors](#tls-certificate-errors).
+5. Choose **Basic** for a username and Jenkins API token, or **Browser SSO** to sign in through your browser. Workbench also supports **Bearer token**, **Cookie header**, **Custom headers (JSON)**, and **None** for anonymous access.
+6. After saving, choose **Test Connection**. If a check fails, [Environment Diagnostics](#environment-diagnostics) helps you fix the saved connection.
+7. Expand **Jobs** under the environment, choose a job, and open a build to view its console, stages, and test results.
+
+**Jenkinsfile privacy** — [Automatic validation](#jenkinsfile-validation) can send unsaved edits to Jenkins. To disable the linter, set `jenkinsWorkbench.jenkinsfileValidation.enabled` to `false` before opening a Jenkinsfile.
 
 ## Features
 
-### Browse & Navigate
-
-- **Activity Bar View** — Dedicated Jenkins sidebar with a hierarchical tree view
-- **Multi-Environment Support** — Connect to multiple Jenkins instances with workspace or global scope
-- **Browse Everything** — Explore folders, multibranch pipelines, jobs, builds, and nodes
-- **Older Builds** — A job lists its 20 most recent builds; **Load 20 more builds** at the end of the list extends it in place, up to 500 builds. The longer list stays through refreshes until the window reloads. Beyond 500, use **Open Build by Number...**
-- **Activity View** — See jobs awaiting input, failing, unstable, or running without digging through folders
-- **Curated Jenkins Views** — Browse Jenkins views in a dedicated section and hide noisy defaults
-- **Go to Job...** — Quick search across all configured Jenkins environments
-- **Pin Jobs & Pipelines** — Keep critical items in a top-level pinned section for quick access
-- **Node Capacity** — Inspect executor utilization, queued work, offline impact, and label bottlenecks across an environment
-- **Open & Share Builds** — Open a build from a pasted Jenkins URL or build number, copy Jenkins or Workbench links, and follow deep links (`vscode://airizom.jenkins-workbench/...`)
-- **Summary Badges** — Section counts in the tree, a running-jobs badge on the view, and a banner when watched jobs cannot be checked
+- **Find jobs** across Jenkins servers with **Go to Job...**. Browse folders and Jenkins views, pin jobs, or use Activity to find jobs awaiting input, failing, unstable, or running.
+- **Run and monitor builds** with [parameter presets](#parameter-presets-and-secrets), [VS Code tasks](#tasks), [job watches](#watch-jobs), and notifications for individual runs.
+- **Investigate failures** in [Build Details](#build-details-panel). Stream logs, compare runs, inspect [test history](#cross-build-failure-history), and jump from [diagnostics](#build-diagnostics) to local source. View Jenkins Coverage plugin results and highlight changed lines.
+- **Inspect files** with text and image previews, [artifact downloads](#artifact-downloads), and [workspace browsing](#workspace-browsing) for classic jobs.
+- **Work from Git** with [current-branch status](#current-branch-workflow), exact-commit notifications, and [replay from a local Jenkinsfile](#replay-with-a-local-jenkinsfile).
+- **Manage Jenkins** with [job configuration](#job-management-and-configuration), [multibranch scans](#multibranch-scans), and [agent controls](#node-administration). Node Capacity shows executor utilization, queue pressure, offline agents, and label bottlenecks.
 
 ![Node Capacity panel showing queued and stuck work, saturated label pools, and busy, idle, and offline executors across agents.](docs/images/capacity.png)
 
+## Common Workflows
+
+### Browse and Navigate
+
+Each job shows its 20 most recent builds. Select **Load 20 more builds** to extend the list up to 500. Workbench remembers how many builds to show until the window reloads. For older runs, use [Open Build by Number...](#open-and-share-builds).
+
+Use the view header to filter jobs by status or right-click a multibranch folder to filter its branches. Section counts and the running-jobs badge summarize activity. A banner warns when Workbench cannot check watched jobs.
+
 ### Current Branch Workflow
 
-- **Repository Linking** — Link a local Git repository to a Jenkins multibranch pipeline
-- **Persistent Repository Links** — Links are keyed to the repository path and stored on the local machine, so the same checkout reuses its link in any workspace
-- **PR-Aware Resolution** — Prefer the active GitHub pull request job (for example `PR-123`) when the GitHub Pull Requests extension can resolve one
-- **Commit-Aware Status** — See whether Jenkins tested your checked-out commit in the status bar, with repository and revision verification plus an indication of untested local changes
-- **Current Branch Actions** — Open the resolved Jenkins job, trigger builds, inspect the latest build, or relink without browsing the tree
-- **Open Build for Current Commit** — Jump to the newest repository-verified build of local HEAD
-- **Commit Completion Notifications** — Track an exact commit with **Notify When Current Commit Finishes**, even after switching branches or restarting VS Code; inspect or cancel pending watches with **Manage Commit Watches**
+Run **Jenkins: Link Current Repository to Multibranch Pipeline**. The link follows the checkout path across workspaces on this machine. When the GitHub Pull Requests extension identifies an active PR, Workbench prefers its job, such as `PR-123`.
 
-See [commit-aware status](#commit-aware-status) for verification requirements and search limits.
+Use **Jenkins: Current Branch Actions** to open the job, trigger a build, inspect the latest run, or relink. The status bar shows whether Jenkins tested the checked-out commit and flags local changes. **Notify When Current Commit Finishes** follows that commit across branch switches and restarts. See [commit-aware status](#commit-aware-status) for verification and search limits.
 
-### Job Management & Configuration
+### Job Management and Configuration
 
-- **Create Jobs, Pipelines, Folders & Multibranch Pipelines** — Use **New Item** to create a Freestyle job, Pipeline, Folder, or Multibranch Pipeline at an environment root or in a regular folder. A Multibranch Pipeline gets a Git branch source (pick a workspace remote or enter a URL, with an optional credentials ID and Jenkinsfile path); Workbench starts its first branch scan and offers to link the workspace repository for current-branch status
-- **Copy, Rename & Delete Jobs** — Manage existing jobs and pipelines from their tree context menus
-- **Enable / Disable Jobs** — Change whether a job or pipeline is enabled without leaving the editor
-- **View & Edit Configuration** — Preview `config.xml`, or use **Update Job Config** to edit a draft alongside a diff, review XML diagnostics, and confirm submission to Jenkins
+Use **New Item** at the environment root or in a regular folder to create a Freestyle job, Pipeline, Folder, or Multibranch Pipeline. For a multibranch project, select a Git remote or enter its URL and optionally specify a credentials ID and Jenkinsfile path. Workbench starts the first scan and offers to link the repository.
 
-See [Job Actions](#job-actions) for the command reference.
+Right-click a job to copy, rename, disable, enable, or delete it. **Update Job Config** opens a draft and diff of `config.xml` for review, XML diagnostics, and confirmation. See [Job Actions](#job-actions).
 
 ### Node Administration
 
-- **Node Details & Agent Logs** — Inspect a node and follow its recent agent output in the Node Details panel
-- **Online / Offline Controls** — Take nodes temporarily offline, bring them back online, launch agents, or disconnect them
-- **Edit Node Labels** — Update configured labels on permanent agents
-- **Create, Copy & Delete Agents** — Create permanent inbound agents, copy permanent agents and review their configuration in Jenkins, or delete idle permanent agents after confirmation
-- **Open Nodes in Jenkins** — Jump from node items directly to their Jenkins page
-
-Use node context menus or the Node Details **Actions** menu for existing nodes, and **Create Node...** from the Nodes group or Command Palette. See [Nodes](#nodes) for supported node types, permissions, and action details.
+Use a node's context menu or **Actions…** in Node Details to inspect agent logs, edit labels, manage availability, launch or disconnect agents, and copy or delete permanent agents. Choose **Create Node...** from the Nodes group or Command Palette to create a permanent inbound agent. See [Nodes](#nodes) for permissions and limitations.
 
 ### Build Management
 
-- **Trigger Builds** — Start builds with support for parameterized jobs (strings, booleans, choices, passwords, credentials, run, file, text, multi-choice)
-- **Reusable Parameter Presets** — Save named per-job presets and reuse them when triggering builds
-- **Stop Builds** — Abort running builds directly from the tree. If a Pipeline keeps running about 15 seconds after Stop, a notification offers **Terminate**, and then **Kill…**, the same escalation the Jenkins web UI offers
-- **Replay Build** — Edit the Pipeline script in a draft editor and re-run with changes, or quick-replay with the original script
-- **Replay with Local Jenkinsfile** — Run your workspace Jenkinsfile, including unsaved changes, against a Pipeline job without committing
-- **Rebuild** — Re-run a build with the same parameters
-- **Rebuild with Changes…** — Open a build's parameter values in one list, change the ones you need, and run; passwords and files must be entered again. Uses `buildWithParameters`, so it doesn't need the Rebuild Plugin
-- **Follow Triggered Builds** — After Trigger Build, Rebuild, Rebuild with Changes, Replay, or Restart from Stage, get a notification when the new build starts with **View Build Details**, **Preview Log** (updates live until the build finishes), and **Notify When Finished** (tracked in the status bar)
-- **Follow This Build** — Get a completion notification for any running build, including one opened from a teammate’s link. Choose **Follow This Build** in the Build Details header or the build’s tree context menu. For a queued run, choose **Follow Queue Item** in the tree. Workbench tracks that queue ID and switches to its build number when it starts.
-- **Manage Builds** — Delete a completed build, keep it forever, or edit its display name and description (multi-line descriptions open in a draft editor)
-- **Preview Build Logs** — Open console output in a lightweight preview editor
-- **Approve / Reject Inputs** — Handle pending input steps for Pipeline builds with the same controls as Trigger Build, such as multi-select and multiline text. Inputs with file, run, or plugin parameters open the Jenkins input page, because Jenkins doesn't report enough about them to fill them in from VS Code
-- **Open in Jenkins** — Jump to any job, pipeline, or build in your browser
+Choose **Trigger Build** on a job. Parameterized jobs support strings, booleans, choices, passwords, credentials, runs, files, text, and multiple selections. Save recurring values as [parameter presets](#parameter-presets-and-secrets).
 
-### Build Insights & Artifacts
+After a trigger, rebuild, replay, or restart, the start notification offers **View Build Details**, **Preview Log**, and **Notify When Finished**. The preview updates until completion. To disable these prompts, set `jenkinsWorkbench.followTriggeredBuilds` to `false`.
 
-- **Build Progress** — Estimated progress and duration for running builds
-- **Richer Tooltips** — Optional build tooltips with causes, changes, and parameters
-- **Console Search & Export** — Quickly search logs or export console output from build details
-- **Failure Insights** — Focused diagnostics, change, test, and artifact cards that help explain failed and unstable builds
-- **Build Comparison** — Compare parameters, changes, stages, tests, and the first console divergence between two builds
-- **Coverage Insights** — View Jenkins Coverage plugin summaries and decorate modified source lines by coverage status
-- **Artifact Preview & Download** — Open images/text artifacts, download individual files, or download all build artifacts as a ZIP to your workspace
-- **Workspace Browsing** — Browse a classic job's current Jenkins workspace and preview files without leaving VS Code
+For a pending Pipeline input, approve or reject it in the tree. Multiline text and multiple selections are supported. Workbench opens the Jenkins input page for file, run, or plugin parameters when Jenkins provides too little information to render them locally.
 
-![Build Compare panel contrasting two branch builds: one new test failure, one still failing, three added tests, commits, a regressed stage, and a diverging console.](docs/images/compare.png)
+#### Parameter Presets and Secrets
+
+- Presets are stored per job and per environment scope (workspace/global).
+- Secret-like parameters are **not** persisted by default.
+- You can explicitly opt in to save individual secret values in VS Code `SecretStorage`.
+- File parameter presets store local file path references, not file contents.
+
+### Build Queue
+
+Expand the queue to see pending items and automatic updates. Choose **Cancel Queue Item** to remove queued work, or **Follow Queue Item** to track its build when it starts. For an existing run, choose **Follow This Build** in the tree or Build Details. See [managing followed builds](#followed-builds).
+
+### Watch Jobs
+
+Choose **Watch Job** to receive alerts for failures, recoveries, completions, and pending inputs across runs. Workbench retries transient errors with backoff. Adjust [watch notifications](#watch-notifications) or [polling intervals](#polling-and-refresh) to suit your server.
 
 ### Build Details Panel
 
-- **Live Console Streaming** — Watch build output in real-time with automatic scrolling
-- **Failure-to-Source Diagnostics** — Turn compiler, linter, and stack-trace failures into local Problems and clickable console/source links
-- **Pipeline Visualization** — View stage-by-stage progress for Pipeline jobs
-- **Restart From Stage** — Restart failed/unstable Declarative runs from eligible stages
-- **Build Management** — Keep forever, edit, or delete the build from the header; shows a Kept forever badge and the build description
-- **Related Builds** — Follow direct upstream and downstream build links, with Back/Forward navigation in the same panel
-- **Stage Load Feedback** — Inline loading states while pipeline stages resolve
-- **Test Results** — See test summary when builds complete; optionally include per-test logs
-- **Build Notifications** — Get notified when watched builds finish
+Open **Actions…** in the header to work with the displayed build, including one opened from a notification, shared link, Job History, or related build. The menu updates when a running build finishes. Opening it makes no Jenkins requests.
 
-![A TypeScript error from the Jenkins build underlined in the local source file and listed in Problems, with coverage highlighting on the changed lines and the failed Typecheck stage open in Build Details.](docs/images/diagnostics.png)
+- **Abort/Stop Build** asks for confirmation. For a stuck Pipeline, **Terminate Build** and **Kill Build** check that the Pipeline is still running. Kill can skip cleanup and always requires confirmation.
+- **Rebuild** uses the Jenkins Rebuild plugin. **Rebuild with Changes…** opens the job’s parameter editor with values from this build. Re-enter passwords and choose files again. This action uses `buildWithParameters` and works without the Rebuild plugin. For a job without parameters, you can switch to Rebuild.
+- **Replay Build** opens an editable Pipeline draft. **Quick Replay Build** reuses the script unchanged. **Replay with Local Jenkinsfile** uses the displayed run and your current workspace file, including unsaved edits. Replay depends on Jenkins support and permissions.
+- For a completed build, **Compare with Previous Build** uses the highest earlier completed build number in the same job. **Compare with Last Successful Build** skips earlier runs until it finds a success. **Compare With Build…** lists up to 40 earlier completed runs. All three search up to the latest 500 build summaries and report when the search limit prevents a match.
+- **Open Job History** opens the owning job. **Reveal Job in Jenkins Tree** and **Reveal Build in Jenkins Tree** keep your filters in place. If a build falls outside the latest 500 runs, Workbench selects its job and explains why. If a filter hides the job, adjust the filter and try again.
+- Keep the build forever or release it, edit its display name or description, or delete a completed build.
+
+Inspect Pipeline stages as they load, restart eligible stages of failed or unstable Declarative runs, and review test results after completion. The live console supports auto-scroll, search, export, and [links to source](#build-diagnostics).
+
+Build Compare highlights differences in parameters, changes, stages, and tests, and finds the first point where the console logs diverge.
+
+![Build Compare panel contrasting two branch builds: one new test failure, one still failing, three added tests, commits, a regressed stage, and a diverging console.](docs/images/compare.png)
+
+#### Related Builds
 
 In the Overview tab, **Related Builds** shows upstream builds immediately. Expand **Downstream builds** to search for running or completed builds triggered by this build. **Refresh** repeats the search; results do not poll automatically. Back/Forward restores the build and its selected tab for this panel session.
 
 Downstream discovery checks configured downstream jobs first, then other accessible jobs, matching their structured upstream causes. By default it checks up to 50 jobs and 100 recent builds per job. All discovery and history requests share a 100-request budget, four concurrent requests, and a 30-second deadline. Search limits and access failures are shown alongside any matches; an empty result does not prove that no downstream builds exist. Queued work remains in the queue view. Collapsing the section, hiding the panel, or navigating away cancels discovery. Use Refresh to check for newly started builds.
 
-### Cross-build failure history
+### Cross-Build Failure History
 
 ![Job History panel for a branch: an automatically detected main baseline, build success rate, and per-test failure rates with new and still-failing labels.](docs/images/history.png)
 
@@ -130,36 +133,17 @@ Large suites use a bounded active sample of 50,000 observations, divided across 
 
 Open a workspace Jenkinsfile and choose **Jenkins: Replay with Local Jenkinsfile** from the Command Palette or editor menu. Select a Pipeline job; its latest completed build supplies the replay context. The job picker suggests the file’s linked current-branch job when available.
 
-Alternatively, right-click a build and choose **Replay with Local Jenkinsfile** to use that exact build. The command uses the active workspace Jenkinsfile or offers matching files from your workspace. File detection follows `jenkinsWorkbench.jenkinsfileValidation.filePatterns`.
+To use a specific build, choose **Replay with Local Jenkinsfile** from its tree context menu or from **Actions…** in Build Details. The command uses the active workspace Jenkinsfile or offers matching files from your workspace. File detection follows `jenkinsWorkbench.jenkinsfileValidation.filePatterns`.
 
 The command submits the current editor text, including unsaved changes, without saving, committing, opening a draft, or requiring a successful lint. Only the main script is replaced: Jenkins retains the source build’s parameters and loaded Groovy scripts, and other workspace files are not uploaded. A completed source build is required for editor invocation, and Jenkins must permit editable replay. After submission, the editor stays open and Jenkins state refreshes as the replay starts.
 
 ### Jenkinsfile Validation
 
-- **Declarative Linting** — Validate Jenkinsfiles against the Jenkins declarative linter
-- **Step Intelligence** — Get step autocompletion, hover docs, and parameter hints for Jenkinsfiles
-- **Declarative Completions** — Complete pipeline sections, stage directives, `post` conditions, and `options`/`when`/`triggers`/`parameters`/`tools` entries, including entries contributed by plugins on the selected Jenkins
-- **Globals** — Complete `env.`, `params.`, and `currentBuild.` members, including environment keys and parameters declared in the file
-- **Stage Outline** — See stages, sections, and methods in the Outline view, breadcrumbs, and Go to Symbol
-- **Shared Libraries** — Complete `@Library` names and `vars/*.groovy` globals from local library checkouts, with hover docs, parameter hints, and Go to Definition
-- **Automatic Validation** — Optionally validate Jenkinsfiles on open, change, and save
-- **Diagnostics & Quick Fixes** — See errors inline and apply guided fixes
-- **CodeLens** — Inline validation status above the pipeline block
-- **Keyboard Shortcut** — Validate the active Jenkinsfile with `Cmd+Shift+J` (macOS) or `Ctrl+Shift+J`
+Choose **Jenkins: Select Jenkinsfile Environment** to select the server for validation and language intelligence. Workbench uses the only configured environment automatically. Run **Jenkins: Validate Jenkinsfile** with `Cmd+Shift+J` on macOS or `Ctrl+Shift+J` on Windows and Linux. Validation provides inline diagnostics, quick fixes, and CodeLens status.
 
-### Watch Jobs
+By default, opening, editing, or saving a matching file can send its full text, including unsaved changes, to the Jenkins Declarative linter. Set `jenkinsWorkbench.jenkinsfileValidation.runOnSave` to `false` to disable those three triggers. Choosing a validation environment or changing the file patterns can still revalidate open documents. Set `jenkinsWorkbench.jenkinsfileValidation.enabled` to `false` to disable the linter entirely. See [Jenkinsfile settings](#jenkinsfile-settings).
 
-- **Status Notifications** — Watch jobs and receive alerts when builds succeed, fail, or change status
-- **Notification Controls** — Choose failure, recovery, completion, pending-input, and watch-error alerts, or mute all job-watch notifications in [Watch Notification settings](#watch-notifications)
-- **Configurable Polling** — Adjust poll intervals to balance responsiveness and server load
-- **Smart Recovery** — Automatic retry with backoff for transient errors
-
-### Filtering
-
-- **Activity Groups** — Expand Activity under an instance to see awaiting input, failing, unstable, and running jobs
-- **Job Status Filters** — Show all jobs, only failing jobs, or only running jobs
-- **Branch Filtering** — Filter branches within multibranch pipeline folders
-- **Quick Access** — Filter icons in the view title bar for one-click filtering
+Use completions, hover documentation, and parameter hints for steps, Declarative directives, plugin entries, and `env`, `params`, and `currentBuild` members. Navigate stages, sections, and methods in Outline, breadcrumbs, and Go to Symbol. [Local shared libraries](#shared-libraries) add completions and Go to Definition for library globals.
 
 ### Multibranch Scans
 
@@ -171,52 +155,15 @@ Tracking also applies to **Scan Linked Multibranch Now** and the initial scan af
 
 ### Bulk Tree Actions
 
-Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection or use the existing Command Palette commands to stop running builds, cancel queued items, watch/unwatch jobs, or pin/unpin jobs. Inline row icons always act on that row alone.
+Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection or use the Command Palette to stop running builds, cancel queued items, watch or unwatch jobs, or pin or unpin jobs. Inline row icons always act on that row alone.
 
 Selections can include several Jenkins environments and different kinds of rows. Each action processes eligible rows, skips incompatible rows, and leaves jobs already in the requested watched/pinned state unchanged. Selecting a folder does not select its descendants. Repeated appearances of the same job, build, or queue item are processed once.
 
 Stopping builds and cancelling queued items each show one confirmation for the whole batch. Progress includes **Cancel**, which stops work that has not started; requests already sent finish normally. Individual failures do not prevent other selected items from being processed. The completion notification summarizes changes, skipped items, failures, and unattempted work; choose **Show Details** to open the **Jenkins Bulk Actions** output channel.
 
-### Build Queue
-
-- **Queue Visibility** — See pending builds waiting in the queue
-- **Cancel Queue Items** — Remove builds from the queue before they start
-- **Auto-Refresh** — Queue updates automatically when expanded
-
-## Quick Start
-
-1. **Open the Jenkins Workbench view** in the Activity Bar (look for the Jenkins icon)
-2. **Click the Add Environment button** (plus icon) or run `Jenkins: Add Environment` from the Command Palette
-3. **Choose a scope**:
-   - **Workspace** — Available only in the current workspace
-   - **Global** — Available across all workspaces
-4. **Enter your Jenkins details**:
-   - **URL** — Your Jenkins base URL (e.g., `https://jenkins.example.com`)
-   - **Display name** (optional) — Shown in the tree and pickers instead of the host name; leave empty to skip
-5. **Choose TLS certificate validation** for HTTPS environments:
-   - **Verify certificates (recommended)** — Keep certificate and hostname verification enabled
-   - **Allow insecure TLS** — Accept self-signed or untrusted certificates after confirming the warning; see [TLS Certificate Errors](#tls-certificate-errors)
-6. **Select an auth method**:
-   - **None** — No authentication headers
-   - **Basic** — Username + API token
-   - **Bearer token** — `Authorization: Bearer <token>`
-   - **Cookie header** — Send a `Cookie` header with every request
-   - **Custom headers (JSON)** — Arbitrary headers (e.g., `{"Cookie":"JSESSIONID=...","X-Forwarded-User":"jenkins"}`)
-   - **Browser SSO** — Open a browser sign-in flow and store returned session headers
-7. **Provide credentials if prompted**:
-   - **Basic** — Username + API token
-   - **Bearer token** — Token value
-   - **Cookie header** — Cookie string
-   - **Custom headers (JSON)** — JSON object of headers
-   - **Browser SSO** — Sign in through your browser when prompted
-8. **Test the connection** — Choose **Test Connection** after saving to open Environment Diagnostics. The environment stays saved if a check fails.
-9. **Browse your jobs** — Expand the environment to see jobs, builds, and nodes
-
 ## Sharing Environments
 
-Environments can also come from settings, an export file, or Settings Sync. Only server details
-are shared: credentials stay in each user's VS Code SecretStorage, and everyone signs in on their
-own machine.
+Share server URLs and sign-in hints through settings, an export file, or Settings Sync. Credentials stay in each user's VS Code SecretStorage. Each user signs in on their own machine.
 
 ### Declaring environments in settings
 
@@ -287,23 +234,18 @@ workspace. If any copy fails, nothing changes.
   `*.jenkins-environments.json` file of the form `{ "version": 1, "environments": [...] }`, using
   the same entries as the setting. Manually added environments get an `id` from their name or host,
   and the `auth` hint of their sign-in method. Nothing secret is written.
-- **Jenkins: Import Environments...** reads such a file into **Workspace settings**, **User
-  settings**, or **Local only** (Global environments on this machine). Entries whose `id` or URL
-  already exists are skipped. A summary lists what was added and skipped, with **Sign In Now** for
-  environments that need it.
+- **Jenkins: Import Environments...** reads an export file. **Workspace settings** and **User settings** skip existing IDs and URLs. **Local only** checks for duplicate URLs and assigns new IDs. These imports [can sync to other machines](#settings-sync). The summary lists added and skipped entries and offers **Sign In Now** when needed.
 - **Share Environment in Settings...** (context menu of a manually added environment, or the
   command palette) writes it to workspace or user settings under an `id` you choose, then links it
   without asking.
 
 ### Settings Sync
 
-With `jenkinsWorkbench.syncEnvironments` on (the default), Settings Sync carries your **Global**
-environments, pinned jobs, and watched jobs to your other machines. Workspace environments and
-credentials never sync. On another machine, a synced environment shows **Sign in required** until
-you sign in there. Environments that use Cookie or Custom headers auth have no hint, so they don't
-ask; they connect without credentials until you update them with **Edit Environment**. Changes from other machines or windows
-are picked up when the window regains focus. Turning the setting off stops syncing these keys, but
-data that has already synced stays on other machines.
+**Local only** imports go into Global extension storage. If VS Code Settings Sync is active and `jenkinsWorkbench.syncEnvironments` is enabled (the default), these imports can sync to your other machines along with other Global environments, pinned jobs, and watched jobs. To keep these records on this machine, disable `jenkinsWorkbench.syncEnvironments` **before importing** and leave it off.
+
+This switch controls extension storage. VS Code can also sync declarations in User settings through its own settings sync preferences. Workspace environments and credentials never sync through Workbench. Turning off the switch leaves previously synced data on other machines. Workbench checks for changes from other machines and windows when the window regains focus.
+
+On another machine, environments with Basic, Bearer, or Browser SSO hints show **Sign in required** until you sign in. Cookie and Custom headers have no hint. These environments connect anonymously until you update them with **Edit Environment**.
 
 ## Open and Share Builds
 
@@ -334,13 +276,13 @@ links use the URI scheme of the editor that copied them (for example
 `vscode-insiders://` or `cursor://`), so change the scheme if your recipients
 use a different editor.
 
-Click the following count in the status bar or run **Jenkins: Show Followed Builds**
-to see your queue items and running builds. Choose **Stop Following** in the
-list, tree, or Build Details to end a subscription. The build keeps running.
-You can close Build Details and still receive the result. Follows end when
-you close or reload the VS Code window.
+### Followed Builds
 
-## Deep Links
+Choose **Follow This Build** in the tree or Build Details to get a completion notification, including for a run opened from a shared link. **Follow Queue Item** tracks a specific queue ID and switches to its build number when it starts.
+
+Click the number of followed builds in the status bar or run **Jenkins: Show Followed Builds** to manage subscriptions. **Stop Following** ends notifications and leaves the Jenkins job running. Closing Build Details keeps the subscription active. Closing or reloading the VS Code window ends it.
+
+### Deep Links
 
 Build and job links use `vscode://airizom.jenkins-workbench/build` and
 `vscode://airizom.jenkins-workbench/job`. For URLs with query parameters, use a
@@ -365,11 +307,11 @@ remains part of the URL.
 
 ## Tasks
 
-Jenkins jobs and pipelines appear in **Run Task...** under the Jenkins Workbench task type (up to 2000 per environment). By default, a task follows the complete Jenkins lifecycle: it triggers the job, follows the exact queue item, streams the build console, waits for completion, and reports the Jenkins result through the task exit code. This makes Jenkins tasks suitable for `preLaunchTask`, task dependencies, and build gates.
+Choose **Tasks: Run Task** and select Jenkins Workbench to browse up to 2,000 jobs and pipelines per environment. By default, the task triggers a job, follows its queue item, streams the console, and returns the [build result](#task-exit-codes) as the exit code. You can use it as a `preLaunchTask` or a dependency of another task.
 
-Tasks run without local prompts, and parameterized builds only use values provided in `tasks.json`. Advanced parameter forms and reusable presets apply to the **Trigger Build** flow; they are not used by tasks or pending Jenkins input steps.
+Tasks use only the parameters in `tasks.json` and run without local prompts. The interactive parameter editor and saved presets are available through **Trigger Build**.
 
-Example `tasks.json`:
+To run a job from `.vscode/tasks.json`, replace the base URL, job path, and parameters in this example with your own. Keep secrets out of files committed to source control.
 
 ```json
 {
@@ -379,7 +321,6 @@ Example `tasks.json`:
       "label": "Jenkins: Build API",
       "type": "jenkinsWorkbench",
       "environmentUrl": "https://jenkins.example.com/",
-      "environmentId": "workspace-jenkins",
       "jobUrl": "job/api/job/build/",
       "parameters": {
         "BRANCH": "main",
@@ -387,26 +328,27 @@ Example `tasks.json`:
       },
       "waitForCompletion": true,
       "inputStepPolicy": "wait",
-      "inputTimeoutSeconds": 900,
-      "problemMatcher": "$gcc"
+      "problemMatcher": []
     }
   ]
 }
 ```
 
-If multiple environments share the same URL, set `environmentId` to disambiguate.
+Usually, `environmentUrl` is enough. When a Workspace and a Global environment share a URL, the Workspace entry takes precedence. To select a particular entry, use **Tasks: Configure Task** on the detected Jenkins task and keep its generated `environmentId`. For a [settings declaration](#declaring-environments-in-settings) with `"id": "ci"`, use `"environmentId": "settings:ci"`. The ID and URL must match the same environment.
 
-Task options:
+### Task Options
 
 | Property | Default | Description |
 |----------|---------|-------------|
 | `waitForCompletion` | `true` | Follow the queue and build, stream console output, and return the Jenkins result. Set to `false` to return successfully as soon as Jenkins accepts the build. |
-| `inputStepPolicy` | `"wait"` | Use `"wait"` to remain attached at Pipeline input steps, or `"abort"` to stop the build when an input step is detected. |
-| `inputTimeoutSeconds` | unset | Optional positive timeout for each distinct input step. The timer resets when Jenkins reaches a different input step. On expiry, the task stops the build. |
+| `inputStepPolicy` | `"wait"` | Stay attached at Pipeline input steps. Set to `"abort"` to request a stop when the task detects an input step. |
+| `inputTimeoutSeconds` | unset | Give each pending input its own positive timeout in seconds. When any timer expires, the task requests a stop. |
 
-When a task waits at an input step, approve or reject it from the Jenkins Workbench tree. Tasks do not collect input parameters in the terminal.
+Approve or reject waiting inputs from the Jenkins tree. The task terminal does not collect input values.
 
-Task exit codes:
+**Stop requests require a verified single trigger.** If Jenkins merges triggers or Workbench cannot verify ownership, the task can exit with code `5` while the build remains active. Check Jenkins before retrying. An abort or timeout policy also requires Jenkins to expose pending input actions. These policies apply only when `waitForCompletion` is `true`.
+
+### Task Exit Codes
 
 | Jenkins/task outcome | Exit code |
 |----------------------|----------:|
@@ -415,14 +357,14 @@ Task exit codes:
 | `FAILURE`, `FAILED`, or `ERROR` | 2 |
 | `NOT_BUILT` | 3 |
 | `ABORTED` or a queue item canceled outside VS Code | 4 |
-| Definition, queue attribution, Jenkins API, console, or unknown-result error | 5 |
+| Invalid definition, queue attribution failure, input policy enforcement failure, Jenkins API or console error, or unknown result | 5 |
 | User canceled the VS Code task | 130 |
 
 Canceling a task closes the VS Code task immediately with exit code 130. Jenkins queue items are left queued because Jenkins may merge identical triggers. After a build starts, cleanup requests a stop only when Jenkins reports a single trigger cause; shared or unverifiable work remains active and Jenkins Workbench reports that cleanup was skipped.
 
 ### Problem Matchers
 
-Jenkins console lines are written without extension prefixes so standard VS Code problem matchers can process them. Lifecycle messages use a separate `[Jenkins Workbench]` prefix. Add any built-in matcher accepted by the tool running on Jenkins:
+Workbench streams Jenkins console lines without prefixes and marks its own messages with `[Jenkins Workbench]`. Choose a VS Code problem matcher for the compiler output. The following example uses `$gcc`, which requires an extension that provides it, such as Microsoft C/C++.
 
 ```json
 {
@@ -434,7 +376,7 @@ Jenkins console lines are written without extension prefixes so standard VS Code
 }
 ```
 
-You can also use a custom matcher:
+Alternatively, define a custom matcher in the task.
 
 ```json
 {
@@ -461,18 +403,11 @@ The paths printed by the remote Jenkins agent must map to files in the local wor
 
 If Jenkins does not support progressive console retrieval, task output falls back to a bounded full-console read. Logs larger than 32 MiB fail the task with infrastructure exit code 5 instead of repeatedly downloading an unbounded response.
 
-## Parameter Presets & Secrets
-
-- Presets are stored per job and per environment scope (workspace/global).
-- Secret-like parameters are **not** persisted by default.
-- You can explicitly opt in to save individual secret values in VS Code `SecretStorage`.
-- File parameter presets store local file path references, not file contents.
-
 ## Requirements
 
 | Requirement | Details |
 |-------------|---------|
-| VS Code | ^1.85.0 or later |
+| VS Code | 1.85.0 or later |
 | Network | Access to your Jenkins instance(s) |
 | Jenkins API | JSON API must be accessible (`/api/json`) |
 | Permissions | Read access for browsing; write access for build actions |
@@ -495,7 +430,7 @@ If Jenkins does not support progressive console retrieval, task output falls bac
 | `jenkinsWorkbench.maxCacheEntries` | 1000 | Maximum cache entries before eviction. |
 | `jenkinsWorkbench.requestTimeoutSeconds` | 30 | Timeout for Jenkins API requests. |
 
-### Polling & Refresh
+### Polling and Refresh
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -545,6 +480,8 @@ Muting affects notification display only. Polling, saved watch status, pending-i
 | `jenkinsWorkbench.buildDetails.testSourceMatching.preferredPathScores` | `[{"fragment":"/src/test/","score":10},{"fragment":"/test/","score":5}]` | Path fragments and scores used to rank candidate test source files. |
 
 ### Build Diagnostics
+
+![A TypeScript error from the Jenkins build underlined in the local source file and listed in Problems, with coverage highlighting on the changed lines and the failed Typecheck stage open in Build Details.](docs/images/diagnostics.png)
 
 Build diagnostics are enabled by default. An open Build Details panel owns the Problems collection until it closes, including while the panel is hidden. Otherwise, diagnostics follow the active repository's newest verified current-commit build when it is running, failed, or unstable. Changing HEAD or losing revision verification clears automatic current-branch findings; successful, aborted, and not-built results also clear the collection. PR merge checkouts and local modifications can shift source locations, so their diagnostics carry a warning.
 
@@ -637,8 +574,10 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 | `jenkinsWorkbench.buildTooltips.parameters.enabled` | false | Include build parameters in tooltips. |
 | `jenkinsWorkbench.buildTooltips.parameters.allowList` | `[]` | Only show parameters whose names contain these substrings. |
 | `jenkinsWorkbench.buildTooltips.parameters.denyList` | `[]` | Hide parameters whose names contain these substrings. |
-| `jenkinsWorkbench.buildTooltips.parameters.maskPatterns` | `["password", "token", "secret", "apikey", "api_key", "credential", "passphrase"]` | Mask parameter values that match these substrings. |
+| `jenkinsWorkbench.buildTooltips.parameters.maskPatterns` | `["password", "token", "secret", "apikey", "api_key", "credential", "passphrase"]` | Mask a value when its **parameter name** contains one of these substrings (case-insensitive). |
 | `jenkinsWorkbench.buildTooltips.parameters.maskValue` | `[redacted]` | Replacement text for masked parameter values. |
+
+Parameter filters and masking also apply in Build Compare. For example, `token` masks `API_TOKEN`. A value containing `token` under the name `MESSAGE` stays visible unless another rule matches the name.
 
 ### Artifacts
 
@@ -655,14 +594,14 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 | `jenkinsWorkbench.artifactPreviewCacheMaxMb` | 200 | Maximum total size in megabytes for in-memory artifact previews. |
 | `jenkinsWorkbench.artifactPreviewCacheTtlSeconds` | 900 | Time-to-live in seconds for unused in-memory artifact previews. |
 
-### Jenkinsfile Validation
+### Jenkinsfile Settings
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `jenkinsWorkbench.jenkinsfileValidation.enabled` | true | Enable Jenkinsfile validation using the Jenkins declarative linter. |
 | `jenkinsWorkbench.jenkinsfile.intelligence.enabled` | true | Enable Jenkinsfile language intelligence: completions, hover docs, parameter hints, the stage outline, and shared library go-to-definition. |
 | `jenkinsWorkbench.jenkinsfile.sharedLibraries` | `[]` | Map shared library names to local checkouts (`{ "name", "path", "implicit" }`). Workspace folders with a top-level `vars/` are discovered automatically. |
-| `jenkinsWorkbench.jenkinsfileValidation.runOnSave` | true | Enable automatic Jenkinsfile validation on open, change, and save. |
+| `jenkinsWorkbench.jenkinsfileValidation.runOnSave` | true | Send matching documents to Jenkins for validation on open, change, and save, including unsaved edits. Disable to skip these three triggers. |
 | `jenkinsWorkbench.jenkinsfileValidation.changeDebounceMs` | 500 | Debounce delay in milliseconds before validating Jenkinsfiles on change (0 = immediate). |
 | `jenkinsWorkbench.jenkinsfileValidation.filePatterns` | `["**/Jenkinsfile","**/*.jenkinsfile","**/Jenkinsfile.*"]` | Glob patterns used to detect Jenkinsfile documents for validation and language intelligence. |
 
@@ -671,10 +610,12 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 Jenkinsfile intelligence reads shared libraries from local folders only; it never fetches library sources from Jenkins or Git. A workspace folder with a top-level `vars/` directory is treated as a library named after the folder. To use another checkout, or a library whose name differs from its folder, map it explicitly:
 
 ```json
-"jenkinsWorkbench.jenkinsfile.sharedLibraries": [
-  { "name": "pipeline-utils", "path": "${workspaceFolder}/../pipeline-utils" },
-  { "name": "org-defaults", "path": "/src/org-defaults", "implicit": true }
-]
+{
+  "jenkinsWorkbench.jenkinsfile.sharedLibraries": [
+    { "name": "pipeline-utils", "path": "${workspaceFolder}/../pipeline-utils" },
+    { "name": "org-defaults", "path": "/src/org-defaults", "implicit": true }
+  ]
+}
 ```
 
 A `path` is absolute, relative to the first workspace folder, or starts with `${workspaceFolder}`, `${workspaceFolder:<folder name>}`, or `~/`. When two workspace folders share a name, the first one is used.
@@ -682,6 +623,8 @@ A `path` is absolute, relative to the first workspace folder, or starts with `${
 A Jenkinsfile gets completions for the vars of the libraries it loads with `@Library(...)`, the `library` step, or `lib(...)` in a declarative `libraries` directive, plus libraries marked `implicit`. Hovering a library name that has no local mapping explains how to add one. Files under a library's `vars/` folder get completions, hover, and Go to Definition, but are never sent to the declarative linter.
 
 ## Commands
+
+Some commands appear only on the relevant tree item or in an editor. Right-click the item to see its available actions. For multiple items, see [Bulk Tree Actions](#bulk-tree-actions).
 
 ### Environment Management
 
@@ -692,9 +635,10 @@ A Jenkinsfile gets completions for the vars of the libraries it loads with `@Lib
 | `Jenkins: Test Connection / Environment Diagnostics` | Check connectivity, authentication, API access, and environment capabilities with recovery actions |
 | `Jenkins: Sign in with Browser SSO` | Refresh a Browser SSO environment session |
 | `Jenkins: Remove Environment` | Remove the selected environment |
+| `Jenkins: Hide Shared Environment` | From a shared environment's context menu, remove its credentials and associated records and hide the entry locally |
 | `Jenkins: Sign In to Environment` | Confirm the server and enter credentials for an environment that shows **Sign in required** |
 | `Jenkins: Export Environments...` | Write environments to a `*.jenkins-environments.json` file, without credentials |
-| `Jenkins: Import Environments...` | Add environments from an export file to workspace settings, user settings, or this machine |
+| `Jenkins: Import Environments...` | Import into workspace settings, user settings, or [Global extension storage](#settings-sync) |
 | `Jenkins: Share Environment in Settings...` | Move a manually added environment into workspace or user settings |
 | `Jenkins: Show Hidden Environments` | Restore shared environments you hid |
 | `Jenkins: Open Environment in Settings` | Open the settings entry behind a shared environment |
@@ -727,6 +671,9 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | `Jenkins: Edit Build Description` | Edit the build description; multi-line descriptions open in a draft editor |
 | `Jenkins: Submit Build Description` | Submit the active build description draft |
 | `Jenkins: Preview Build Logs` | Open console output in a read-only preview |
+| `Jenkins: Follow This Build` | Get a completion notification from a running build's context menu or Build Details |
+| `Jenkins: Follow Queue Item` | From the queue item's context menu, track its build when it starts |
+| `Jenkins: Stop Following` | End a subscription from the tree or Build Details without stopping Jenkins work |
 | `Jenkins: Show Followed Builds` | List followed queue items and builds in this window, open a started build, or stop following an item |
 | `Jenkins: View Build Details` | Open the build details panel |
 | `Jenkins: Compare With Build` | Compare the selected build with another build of the same job |
@@ -742,6 +689,7 @@ Workspace-only data in other workspaces is moved the next time the extension act
 
 | Command | Description |
 |---------|-------------|
+| `Jenkins: Open Job History` | Inspect recent builds, failure rates, and baselines for a job or branch |
 | `Jenkins: View Job Config` | Open the selected job or pipeline's `config.xml` in a read-only preview |
 | `Jenkins: Update Job Config` | Open an editable draft of `config.xml`, show a diff, validate XML, and submit with confirmation |
 | `Jenkins: Submit Job Config` | Submit the active job config draft after validation and confirmation |
@@ -754,7 +702,7 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | `Jenkins: Scan Repository Now` | Request or follow a multibranch scan and refresh branches on completion |
 | `Jenkins: View Scan Log` | Open the current/latest indexing log for the selected multibranch folder |
 
-### Artifacts
+### Artifact Commands
 
 | Command | Description |
 |---------|-------------|
@@ -768,9 +716,14 @@ Workspace-only data in other workspaces is moved the next time the extension act
 | Command | Description |
 |---------|-------------|
 | `Jenkins: Go to Job...` | Search and navigate to any job |
+| `Jenkins: Open Build by URL or Number...` | Open [Build Details](#open-and-share-builds) from a Jenkins URL, Workbench link, or build number |
+| `Jenkins: Open Build by Number...` | Enter a build number from a job or pipeline's context menu |
+| `Jenkins: Load More Builds` | Select the last row under a job to load 20 more runs, up to 500 |
+| `Jenkins: Copy Jenkins Link` | Copy the Jenkins URL for a tree item or the build open in Build Details |
+| `Jenkins: Copy Workbench Link` | Copy an editor deep link for a job, pipeline, or build |
 | `Jenkins: Open in Jenkins` | Open the selected item in your browser |
 
-### Current Branch
+### Current Branch Commands
 
 | Command | Description |
 |---------|-------------|
@@ -826,7 +779,6 @@ The **Agent Log** tab follows recent plain-text output every three seconds while
 
 Jenkins permissions still apply: label changes require **Agent/Configure**; creation and copying require **Agent/Create** (copy also requires access to the source configuration); disconnect requires **Agent/Disconnect**; deletion requires **Agent/Delete**. Logs require **Agent/Connect** or **Agent/Extended Read**, depending on Jenkins configuration. Permission failures are reported without retrying mutations automatically.
 
-
 ### Filtering
 
 | Command | Description |
@@ -853,7 +805,7 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 | `Jenkins: Watch Job` | Watch a job for status changes |
 | `Jenkins: Unwatch Job` | Stop watching a job |
 
-### Jenkinsfile Validation
+### Jenkinsfile Commands
 
 | Command | Description |
 |---------|-------------|
@@ -864,8 +816,8 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 
 ## Security
 
-Security notes:
-
+- **Jenkinsfile validation** — The Jenkins Declarative linter receives the full document, including unsaved edits. Automatic validation is enabled by default for matching files on open, change, and save when an environment is available. Review the [validation settings](#jenkinsfile-validation) before opening sensitive files.
+- **Parameter visibility** — [Masking](#build-tooltips) in tooltips and Build Compare checks parameter names only. Avoid putting secrets in ordinary build parameters, logs, or `tasks.json`.
 - **Credential storage** — API tokens, bearer tokens, cookie values, custom headers, and Browser SSO session headers are stored in VS Code SecretStorage
 - **Shared environments** — `jenkinsWorkbench.environments`, export files, and Settings Sync carry server details and an optional sign-in hint, never credentials. You confirm a server (and a Browser SSO sign-in page on another origin) declared in settings before the extension contacts it
 - **Auth headers** — Basic, Bearer, Cookie, and custom headers are sent on every request, including CSRF crumb acquisition
@@ -980,103 +932,11 @@ Select **Verify certificates (recommended)** to restore verification. Changing t
 
 ## Contributing
 
-Contributions are welcome! Please follow these guidelines:
-
-1. **Fork the repository** and create a feature branch
-2. **Follow Conventional Commits**: `type(scope): message`
-   - Examples: `feat(tree): add folder icons`, `fix(auth): handle expired tokens`
-3. **Include in your PR**:
-   - A concise summary of changes
-   - Link to related issues
-   - Screenshots for UI changes
-   - Commands run (e.g., `npm run compile`)
-
-### Development Setup
-
-The extension backend is TypeScript. Build Compare, Build Details, Node Capacity, and Node Details are four entries in a shared Vite build using React, Tailwind CSS, and Radix UI. [Biome](https://biomejs.dev/) is used for linting and formatting (not ESLint/Prettier).
-
-**Prerequisites:** Node 24 or later.
-
-For extension testing, the repository includes a preconfigured local Jenkins LTS fixture with representative jobs and the required plugins. See [dev/jenkins/README.md](dev/jenkins/README.md), or start it directly with:
-
-```bash
-docker compose -f dev/jenkins/compose.yaml up --detach --build --wait
-```
-
-```bash
-# Install dependencies
-npm install
-
-# Build the webview bundle, typecheck everything, then bundle the extension host
-npm run compile
-
-# Watch mode for development
-npm run watch
-
-# Check source files without modifying them (Biome)
-npm run check
-
-# Run changed-code Fallow audit against committed baselines
-npm run fallow:audit
-
-# Run the full Fallow report for cleanup work
-npm run fallow
-
-# Lint and format with fixes (Biome)
-npm run check:fix
-
-# Run manifest/workflow validation, test typechecking, and coverage-backed unit tests
-npm test
-
-# Launch Extension Development Host
-# Press F5 in VS Code
-```
-
-`npm run compile` is the canonical sync point for the project. It rebuilds the webview bundle, typechecks the webview and extension code, and then bundles the extension host with esbuild (`scripts/build-extension.mjs`) so the runtime webview manifest stays aligned with the backend.
-
-Fallow runs in CI as a changed-code audit using the committed files in `fallow-baselines/`. Shrink those baselines as existing dead code, duplication, and complexity findings are cleaned up.
-
-With the [local Jenkins fixture](dev/jenkins/README.md) running and Git available, `JENKINS_SCAN_LIVE=1 npm run test:integration` exercises multibranch scan tracking and the live log editor against real Jenkins. The test creates a unique multibranch job and temporary HTTP Git repository, verifies success and credential failure, then removes them. Override the loopback connection with `JENKINS_SCAN_URL`, `JENKINS_SCAN_USER`, and `JENKINS_SCAN_TOKEN`. The Git fixture defaults to `host.docker.internal` for Docker Desktop; set `JENKINS_SCAN_GIT_HOST` to the test host's Jenkins-reachable address for other layouts.
+See the [contributor guide](CONTRIBUTING.md) for development setup, local Jenkins fixtures, and automated checks.
 
 ### Manual Testing Checklist
 
-1. Run `npm run compile`, `npm run check`, and `npm test`, then press F5 to launch the Extension Development Host
-2. Add a workspace and a global environment
-3. Verify jobs, builds, and nodes load correctly
-4. Test build actions (trigger, stop, replay, rebuild, rebuild with changes), including local Jenkinsfile replay from both editor and build context menus; verify unsaved edits, retained parameters/loaded scripts, missing completed builds, denied replay access, and the original replay commands. For Rebuild with Changes, change one value and confirm the rest match the source build, that Run stays blocked until passwords and files are entered (a file can be left empty), and that a job without parameters points to Rebuild
-5. Trigger, rebuild, rebuild with changes, replay, and restart from stage; confirm the "started" notification names the new build and that View Build Details, Preview Log (live until completion), and Notify When Finished (status bar count) work. Cancel a queued item and expect the cancelled message; with `jenkinsWorkbench.followTriggeredBuilds` off, expect the previous messages
-6. Verify watch notifications work
-7. Test node actions and node details
-8. Trigger a multibranch scan from the folder, current-branch action, and new-item flow; verify queued/running/completed status, live View Scan Log, completion notifications, automatic branch/current-branch refresh, and preserved branch filters. Repeat a request while active, close the log before completion, and attach to an externally started scan. Exercise a credentials/discovery failure, a delayed scan, and a reload followed by reopening the log
-9. Confirm removing an environment clears it from the tree
-10. Preview or download a build artifact
-11. Browse a classic job workspace, expand nested folders, and preview a workspace file
-12. Pin and unpin a job or pipeline, then verify the pinned section and remove any missing pins
-13. Run a successful Jenkins task and confirm it streams console output, exits with code 0, and allows a dependent task or `preLaunchTask` to continue
-14. Run failure, unstable, aborted, and not-built jobs and confirm the documented exit codes
-15. Run a task while its required executor is unavailable and confirm the Jenkins queue reason appears
-16. Cancel one task while queued and another while running; confirm queued work remains active and Jenkins only stops a build with a single verified trigger
-17. Exercise input-step `"wait"`, `"abort"`, and timeout behavior
-18. Configure a built-in or custom problem matcher and confirm Jenkins compiler or test output populates the Problems panel
-19. Set `waitForCompletion` to `false` and confirm the task returns after Jenkins accepts the trigger
-20. Confirm a trigger response without an attributable queue item fails without attaching to a different build
-21. Fail a current-branch build without a diagnostics profile and confirm Problems populates automatically
-22. Open a different Build Details build and confirm its Problems replace current-branch findings immediately
-23. Hide Build Details while editing source and confirm its diagnostic ownership remains; close it and confirm current-branch findings return
-24. Complete the current-branch build successfully and confirm prior Problems clear
-25. Configure one multibranch parent binding and verify both branch and PR builds use it
-26. Verify prefix and regex mappings open the intended local range while ambiguous suffixes stay non-clickable and absent from Problems
-27. Exercise compiler warnings/errors, grouped stack traces, a custom multiline matcher, malformed matcher validation, and a running build that appends findings without duplicates
-28. Exercise a long/noisy console and verify the byte and Problem caps are reported explicitly
-29. In both plain and Jenkins-annotated HTML console modes, verify source links compose with search highlighting, ANSI styling, and external Jenkins links
-30. Compare two builds and verify parameter, change, stage, test, and console-difference sections
-31. Open Node Capacity and verify queue, executor, offline-node, and label-pool summaries; filter pools by label, node, or job; open a running build in Build Details; and check builds pinned to a single node
-32. Open a completed build with Jenkins Coverage data and verify its summary, modified-file data, and editor decorations
-33. Keep a build forever and release it from the tree and from Build Details; delete a kept build with Stop Keeping and Delete and confirm an open Build Details panel for it closes
-34. Edit a build's display name (and reset it), a single-line description, and a multi-line description in the draft editor, including a remote-change conflict
-35. Multi-select jobs, running builds, and queue items with Ctrl/Cmd-click and Shift-click, including rows from different environments and repeated jobs in different sections; exercise all six bulk actions from the context menu and Command Palette, verify mixed watched/pinned states and row-only inline icons, decline a stop/cancel confirmation, cancel in-progress work, and check partial-failure details and refreshed tree/watch/queue state
-36. Open Environment Diagnostics from the palette, environment context menu, and post-save offer. Verify successful authenticated and anonymous setups, rejected credentials, expired SSO, incorrect context paths, certificate errors, and restricted API permissions. Exercise recovery and automatic retesting, cancel a run, hide/reveal the panel, edit/remove the environment during a run, and inspect Copy Report for secret exclusion. Confirm all six panels load and existing tree/watch/queue and artifact behavior remains intact
-37. In a declarative Jenkinsfile, check completions in `pipeline`, `stage`, `post`, `options`, and `when`, plus `env.`, `params.`, and `currentBuild.`; confirm the Outline view, breadcrumbs, and Go to Symbol list stages. With a local shared library (auto-discovered `vars/` folder and a `jenkinsfile.sharedLibraries` entry), check `@Library('` name completion, var completion/hover/parameter hints, Go to Definition for vars and `var.method`, and the unmapped-library hover; open a `vars/*.groovy` file and confirm completions work without linter diagnostics or CodeLens. Turn `jenkinsfile.intelligence.enabled` off and confirm all of it stops
+Use the [manual testing checklist](CONTRIBUTING.md#manual-testing-checklist) to verify workflows in the Extension Development Host.
 
 ## License
 
@@ -1084,4 +944,4 @@ This project is licensed under the [MIT License](LICENSE).
 
 ---
 
-**Enjoy using Jenkins Workbench!** If you find it helpful, please consider [leaving a review](https://marketplace.visualstudio.com/items?itemName=airizom.jenkins-workbench&ssr=false#review-details) on the Visual Studio Marketplace.
+[Review Jenkins Workbench](https://marketplace.visualstudio.com/items?itemName=airizom.jenkins-workbench&ssr=false#review-details) on the Visual Studio Marketplace.

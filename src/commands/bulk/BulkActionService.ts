@@ -1,15 +1,23 @@
 import * as vscode from "vscode";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
 import { formatActionError } from "../../formatters/ErrorFormatters";
+import { CancellationError } from "../../jenkins/errors";
 import type {
   BuildStopEscalationResult,
   JenkinsDataService
 } from "../../jenkins/JenkinsDataService";
 import { stripUrlCredentials } from "../../jenkins/urls";
+import {
+  type BuildActionGuard,
+  type BuildSourceEvidence,
+  isBuildQueueId,
+  matchesStopRun
+} from "../../shared/build/BuildCompletionEvidence";
 import { createLazyOutputChannel } from "../../shared/LazyOutputChannel";
 import type { JenkinsPinStore } from "../../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../../storage/JenkinsWatchStore";
-import type { BuildTreeItem, WorkbenchTreeElement } from "../../tree/TreeItems";
+import type { WorkbenchTreeElement } from "../../tree/TreeItems";
+import type { BuildActionTarget } from "../build/BuildCommandTargets";
 import { getTreeItemLabel } from "../CommandUtils";
 import {
   BuildStopEscalation,
@@ -19,10 +27,12 @@ import {
 import {
   type BulkAction,
   type BulkActionTarget,
-  resolveBulkActionTargets
+  resolveBulkActionTargets,
+  resolveStopTarget
 } from "./BulkActionTargets";
 
 interface BulkActionDependencies {
+  isCurrentController?: BuildStopEscalationDependencies["isCurrentController"];
   dataService: JenkinsDataService;
   watchStore: JenkinsWatchStore;
   pinStore: JenkinsPinStore;
@@ -47,7 +57,7 @@ type Outcome =
   | "duplicate"
   | "unsupported";
 interface Result {
-  item: WorkbenchTreeElement;
+  item: WorkbenchTreeElement | BuildActionTarget;
   outcome: Outcome;
   error?: unknown;
 }
@@ -82,19 +92,19 @@ const CONFIRM_NOTES: Partial<Record<BulkAction, string>> = {
   ].join(" ")
 };
 
-const ESCALATION_OUTCOMES: Record<BuildStopEscalationResult, Outcome> = {
-  sent: "succeeded",
+const ESCALATION_OUTCOMES: Record<Extract<BuildStopEscalationResult, string>, Outcome> = {
+  cancelled: "unattempted",
   "not-running": "unchanged",
   unsupported: "unsupported"
 };
 
-function environmentLabel(item: WorkbenchTreeElement): string {
+function environmentLabel(item: Result["item"]): string {
   return "environment" in item
     ? (item.environment.name ?? item.environment.environmentId)
     : "Other tree items";
 }
 
-function itemLabel(item: WorkbenchTreeElement): string {
+function itemLabel(item: Result["item"]): string {
   const label = getTreeItemLabel(item);
   if ("buildUrl" in item) {
     return `${label} (${stripUrlCredentials(item.buildUrl)})`;
@@ -130,9 +140,13 @@ export class BulkActionService implements vscode.Disposable {
 
   constructor(private readonly dependencies: BulkActionDependencies) {
     const escalationDependencies: BuildStopEscalationDependencies = {
+      isCurrentController: dependencies.isCurrentController,
       dataService: dependencies.dataService,
       refreshHost: dependencies.refreshHost,
-      runAction: (action, items, options) => this.run(action, items, options),
+      runAction: async (action, items, options) => {
+        const targets = items.flatMap((item) => resolveStopTarget(item)?.target ?? []);
+        await this.runResolved(action, targets, [], options);
+      },
       log: (lines) => {
         for (const line of lines) {
           this.output.appendLine(line);
@@ -161,34 +175,70 @@ export class BulkActionService implements vscode.Disposable {
       ...incompatible.map((item): Result => ({ item, outcome: "incompatible" })),
       ...duplicates.map((item): Result => ({ item, outcome: "duplicate" }))
     ];
+    await this.runResolved(action, targets, results, options);
+  }
+
+  /** A panel acts only on its captured run, independently of any tree selection. */
+  async runForBuild(
+    action: "stop" | "terminate" | "kill",
+    item: BuildActionTarget,
+    isCurrent: BuildActionGuard,
+    refreshPanel?: () => Promise<void>
+  ): Promise<boolean> {
+    if (this.disposed || !isCurrent() || (action !== "stop" && item.pipeline === false))
+      return false;
+    const resolved = resolveStopTarget(item);
+    if (!resolved) return false;
+    return this.runResolved(action, [resolved.target], [], {}, isCurrent, refreshPanel);
+  }
+
+  private async runResolved(
+    action: BulkAction,
+    targets: readonly BulkActionTarget[],
+    results: Result[],
+    options: BulkActionRunOptions,
+    isCurrent?: BuildActionGuard,
+    refreshPanel?: () => Promise<void>
+  ): Promise<boolean> {
     if (targets.length === 0) {
       await this.report(action, results, "No eligible items selected");
-      return;
+      return false;
     }
     const remote = REMOTE_ACTIONS.has(action);
     const preconfirmed = action === "terminate" && options.confirmed === true;
     if (remote && !preconfirmed && !(await this.confirm(action, targets, results.length))) {
-      return;
+      return false;
     }
+    if (isCurrent && !isCurrent()) return false;
 
+    const stopped: BuildActionTarget[] = [];
     const refresh = new Set<string>();
     let next = 0;
     let completed = 0;
     await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: titles[action], cancellable: true },
       async (progress, token) => {
+        const attempt = async (
+          target: BulkActionTarget
+        ): Promise<Pick<Result, "outcome" | "error">> => {
+          try {
+            const result = await this.execute(action, target, refresh, token, isCurrent);
+            if (typeof result === "string") return { outcome: result };
+            stopped.push(result);
+            return { outcome: "succeeded" };
+          } catch (error) {
+            return error instanceof CancellationError
+              ? { outcome: "unattempted" }
+              : { outcome: "failed", error };
+          }
+        };
         const worker = async (): Promise<void> => {
           while (next < targets.length && !token.isCancellationRequested && !this.disposed) {
+            if (isCurrent && !isCurrent()) return;
             const target = targets[next++];
-            let outcome: Outcome = "failed";
-            let error: unknown;
-            if (remote) {
+            const { outcome, error } = await attempt(target);
+            if (remote && outcome !== "unattempted") {
               refresh.add(target.item.environment.environmentId);
-            }
-            try {
-              outcome = await this.execute(action, target, refresh, token);
-            } catch (caught) {
-              error = caught;
             }
             results.push({ item: target.item, outcome, error });
             completed++;
@@ -207,39 +257,76 @@ export class BulkActionService implements vscode.Disposable {
     for (const environmentId of refresh) {
       this.dependencies.refreshHost.fullEnvironmentRefresh({ environmentId });
     }
+    if (isCurrent && !isCurrent() && results.every((r) => r.outcome === "unattempted"))
+      return false;
     const reporting = this.report(action, results);
-    if ((action === "stop" || action === "terminate") && !this.disposed) {
-      this.startStopEscalation(action, results);
+    const refreshed = this.followStoppedBuilds(action, stopped, isCurrent, refreshPanel);
+    // A panel should be usable while the non-modal result toast is still visible.
+    if (isCurrent) {
+      void reporting.catch((error) => console.warn("Unable to report Jenkins build action", error));
+    } else {
+      await reporting;
     }
-    await reporting;
+    await refreshed;
+    return stopped.length > 0;
   }
 
-  private startStopEscalation(stage: BuildStopEscalationStage, results: readonly Result[]): void {
-    const stopped = results
-      .filter((result) => result.outcome === "succeeded")
-      .map((result) => result.item as BuildTreeItem);
+  private followStoppedBuilds(
+    action: BulkAction,
+    stopped: BuildActionTarget[],
+    isCurrent?: BuildActionGuard,
+    refreshPanel?: () => Promise<void>
+  ) {
+    if (!stopped.length) return;
+    const refreshed = refreshPanel
+      ? Promise.resolve()
+          .then(refreshPanel)
+          .catch((error) => console.warn("Unable to refresh build after stop", error))
+          .then(() => {
+            isCurrent?.();
+            return isCurrent?.evidence;
+          })
+      : undefined;
+    if ((action === "stop" || action === "terminate") && !this.disposed) {
+      const evidence = isCurrent?.evidence;
+      if (evidence?.isBuilding !== false) {
+        const queueId = evidence?.queueId;
+        this.startStopEscalation(
+          action,
+          queueId === undefined ? stopped : [{ ...stopped[0], queueId }],
+          refreshed
+        );
+      }
+    }
+    return refreshed;
+  }
+
+  private startStopEscalation(
+    stage: BuildStopEscalationStage,
+    stopped: readonly BuildActionTarget[],
+    refreshed?: Promise<BuildSourceEvidence | undefined>
+  ): void {
     if (stopped.length === 0) {
       return;
     }
-    void this.stopEscalation.followUp(stage, stopped).catch((error: unknown) => {
-      this.output.appendLine(`Stop follow-up failed: ${formatActionError(error)}`);
-    });
+    void this.stopEscalation
+      .followUp(stage, stopped, ...(refreshed ? [refreshed] : []))
+      .catch((error: unknown) => {
+        this.output.appendLine(`Stop follow-up failed: ${formatActionError(error)}`);
+      });
   }
 
   private async execute(
     action: BulkAction,
     target: BulkActionTarget,
     refresh: Set<string>,
-    token: vscode.CancellationToken
-  ): Promise<Outcome> {
+    token: vscode.CancellationToken,
+    isCurrent?: BuildActionGuard
+  ): Promise<Outcome | BuildActionTarget> {
     const { dataService } = this.dependencies;
     const { environment } = target.item;
     if (target.kind === "build") {
-      if (action === "terminate" || action === "kill") {
-        return this.escalateBuild(action, target.url, environment);
-      }
-      await dataService.stopBuild(environment, target.url);
-      return "succeeded";
+      return this.stopBuildTarget(action, target, token, isCurrent);
     }
     if (target.kind === "queue") {
       await dataService.cancelQueueItem(environment, target.item.queueId);
@@ -252,17 +339,59 @@ export class BulkActionService implements vscode.Disposable {
     return this.removeJobTarget(target, watching, refresh);
   }
 
-  private async escalateBuild(
-    action: "terminate" | "kill",
-    buildUrl: string,
-    environment: BuildTreeItem["environment"]
-  ): Promise<Outcome> {
-    const result = await this.dependencies.dataService.escalateBuildStop(
-      environment,
-      buildUrl,
-      action === "terminate" ? "term" : "kill"
+  private async stopBuildTarget(
+    action: BulkAction,
+    target: Extract<BulkActionTarget, { kind: "build" }>,
+    token: vscode.CancellationToken,
+    isCurrent?: BuildActionGuard
+  ): Promise<Outcome | BuildActionTarget> {
+    const { dataService } = this.dependencies;
+    const { environment } = target.item;
+    const active: BuildActionGuard = (observed) =>
+      !this.disposed &&
+      !token.isCancellationRequested &&
+      this.dependencies.isCurrentController?.(environment) !== false &&
+      (isCurrent?.(observed) ?? true);
+    if (!active()) return "unattempted";
+    let queueId: number | undefined;
+    if (action === "terminate" || action === "kill") {
+      const result = await dataService.escalateBuildStop(
+        environment,
+        target.url,
+        action === "terminate" ? "term" : "kill",
+        active,
+        { buildNumber: target.item.buildNumber, queueId: target.item.queueId }
+      );
+      if (typeof result === "string") return ESCALATION_OUTCOMES[result];
+      return isBuildQueueId(result.queueId)
+        ? { ...target.item, queueId: result.queueId }
+        : target.item;
+    }
+    if (isCurrent) {
+      const checked = await this.checkPanelStop(target, active);
+      if (typeof checked === "string") return checked;
+      queueId = checked.queueId;
+    }
+    await dataService.stopBuild(environment, target.url, active);
+    return isBuildQueueId(queueId) ? { ...target.item, queueId } : target.item;
+  }
+
+  private async checkPanelStop(
+    target: Extract<BulkActionTarget, { kind: "build" }>,
+    active: BuildActionGuard
+  ) {
+    // A numbered panel endpoint can be reused while the modal is open.
+    const state = await this.dependencies.dataService.getBuildStopState(
+      target.item.environment,
+      target.url
     );
-    return ESCALATION_OUTCOMES[result];
+    if (!active()) return "unattempted";
+    if (!matchesStopRun(target.item, state))
+      throw new Error("The Jenkins build changed. Reopen the build to stop it.");
+    if (state.building !== true) return "unchanged";
+    if (!active({ ...state, number: state.number ?? target.item.buildNumber }))
+      return "unattempted";
+    return state;
   }
 
   private async addJobTarget(

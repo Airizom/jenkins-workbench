@@ -1,5 +1,11 @@
 import type { OpenExternalMessage } from "../../../shared/runtimeGuards";
 import { hasMessageType, isOpenExternalMessage } from "../../../shared/runtimeGuards";
+import {
+  type BuildAction,
+  type BuildActionRequest,
+  isBuildAction,
+  isBuildActionRequest
+} from "./BuildActionContracts";
 import type { ArtifactAction, PipelineLogTargetViewModel } from "./BuildDetailsContracts";
 import {
   isBuildQueueId,
@@ -120,21 +126,10 @@ export interface ShowBuildDiagnosticProblemsMessage {
   type: "showBuildDiagnosticProblems";
 }
 
-/** Carries the state the hero offered, so a stale panel cannot flip a build kept elsewhere. */
-export interface SetKeepForeverMessage {
-  type: "setKeepForever";
-  keep: boolean;
+export interface RunBuildActionMessage extends BuildActionRequest {
+  type: "runBuildAction";
+  action: BuildAction;
 }
-
-export interface EditBuildMessage {
-  type: "editBuild";
-}
-
-export interface DeleteBuildMessage {
-  type: "deleteBuild";
-}
-
-export type BuildManagementMessage = SetKeepForeverMessage | EditBuildMessage | DeleteBuildMessage;
 
 export interface SetRelatedBuildsExpandedMessage {
   type: "setRelatedBuildsExpanded";
@@ -181,9 +176,7 @@ export type BuildDetailsIncomingMessage =
   | OpenDiagnosticSourceMessage
   | ConfigureBuildDiagnosticsMessage
   | ShowBuildDiagnosticProblemsMessage
-  | SetKeepForeverMessage
-  | EditBuildMessage
-  | DeleteBuildMessage
+  | RunBuildActionMessage
   | PersistUiStateMessage;
 
 export function isSetBuildFollowingMessage(message: unknown): message is SetBuildFollowingMessage {
@@ -343,16 +336,15 @@ export function isShowBuildDiagnosticProblemsMessage(
   return hasMessageType(message, "showBuildDiagnosticProblems");
 }
 
-export function isSetKeepForeverMessage(message: unknown): message is SetKeepForeverMessage {
-  return hasMessageType(message, "setKeepForever") && typeof message.keep === "boolean";
-}
-
-export function isEditBuildMessage(message: unknown): message is EditBuildMessage {
-  return hasMessageType(message, "editBuild");
-}
-
-export function isDeleteBuildMessage(message: unknown): message is DeleteBuildMessage {
-  return hasMessageType(message, "deleteBuild");
+export function isRunBuildActionMessage(message: unknown): message is RunBuildActionMessage {
+  return (
+    hasMessageType(message, "runBuildAction") &&
+    isBuildActionRequest(message) &&
+    isBuildAction(message.action) &&
+    Object.keys(message).every((key) =>
+      ["type", "loadToken", "targetToken", "requestId", "action"].includes(key)
+    )
+  );
 }
 
 export function isPersistUiStateMessage(message: unknown): message is PersistUiStateMessage {

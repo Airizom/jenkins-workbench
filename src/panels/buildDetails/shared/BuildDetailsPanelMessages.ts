@@ -6,7 +6,6 @@ export type {
   ApproveInputMessage,
   ArtifactActionMessage,
   BuildDetailsIncomingMessage,
-  BuildManagementMessage,
   OpenDiagnosticSourceMessage,
   OpenPendingInputInJenkinsMessage,
   OpenTestSourceMessage,
@@ -14,6 +13,7 @@ export type {
   RejectInputMessage,
   ReloadTestReportMessage,
   RestartPipelineFromStageMessage,
+  RunBuildActionMessage,
   SelectPipelineLogNodeMessage,
   SetBuildFollowingMessage
 } from "./BuildDetailsIncomingMessages";
@@ -24,9 +24,7 @@ export {
   isClearPipelineLogNodeMessage,
   isConfigureBuildDiagnosticsMessage,
   isCopyBuildLinkMessage,
-  isDeleteBuildMessage,
   isDownloadAllArtifactsMessage,
-  isEditBuildMessage,
   isExportConsoleMessage,
   isExportPipelineNodeLogMessage,
   isNavigateBuildMessage,
@@ -41,9 +39,9 @@ export {
   isRejectInputMessage,
   isReloadTestReportMessage,
   isRestartPipelineFromStageMessage,
+  isRunBuildActionMessage,
   isSelectPipelineLogNodeMessage,
   isSetBuildFollowingMessage,
-  isSetKeepForeverMessage,
   isSetRelatedBuildsExpandedMessage,
   isShowBuildDiagnosticProblemsMessage,
   isToggleFollowLogMessage

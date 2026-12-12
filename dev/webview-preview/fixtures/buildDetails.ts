@@ -127,6 +127,26 @@ const consoleText = [
 ].join("\n");
 
 const failed: BuildDetailsViewModel = {
+  loadToken: 1,
+  actionMenu: {
+    targetToken: 1,
+    actions: [
+      "rebuild",
+      "rebuildWithChanges",
+      "replay",
+      "quickReplay",
+      "localReplay",
+      "comparePrevious",
+      "compareSuccessful",
+      "compareWithBuild",
+      "jobHistory",
+      "revealJob",
+      "revealBuild",
+      "keepForever",
+      "editBuild",
+      "deleteBuild"
+    ]
+  },
   keptForever: false,
   canManage: true,
   canDelete: true,
@@ -304,6 +324,24 @@ const failed: BuildDetailsViewModel = {
 const running: BuildDetailsViewModel = {
   ...failed,
   canDelete: false,
+  actionMenu: {
+    targetToken: 2,
+    actions: [
+      "stop",
+      "terminate",
+      "kill",
+      "rebuild",
+      "rebuildWithChanges",
+      "replay",
+      "quickReplay",
+      "localReplay",
+      "jobHistory",
+      "revealJob",
+      "revealBuild",
+      "keepForever",
+      "editBuild"
+    ]
+  },
   displayName: "web-app » main #1483",
   resultLabel: "Running",
   resultClass: "running",
@@ -414,6 +452,22 @@ const success: BuildDetailsViewModel = {
 
 const freestyle: BuildDetailsViewModel = {
   ...failed,
+  actionMenu: {
+    targetToken: 3,
+    actions: [
+      "rebuild",
+      "rebuildWithChanges",
+      "comparePrevious",
+      "compareSuccessful",
+      "compareWithBuild",
+      "jobHistory",
+      "revealJob",
+      "revealBuild",
+      "keepForever",
+      "editBuild",
+      "deleteBuild"
+    ]
+  },
   displayName: "nightly-cleanup #88",
   pipelineStages: [],
   testState: running.testState,

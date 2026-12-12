@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
-import type { BuildTreeItem } from "../src/tree/TreeItems";
+import type { BuildActionTarget } from "../src/commands/build/BuildCommandTargets";
 import * as vscodeStub from "./helpers/vscodeStub";
 
 const warning = vi.fn(async (_message: string, ..._actions: string[]) => undefined as unknown);
@@ -14,7 +14,6 @@ vi.doMock("vscode", () => ({
 }));
 
 const { BuildStopEscalation } = await import("../src/commands/bulk/BuildStopEscalation");
-const { BuildTreeItem: BuildTreeItemClass } = await import("../src/tree/TreeItems");
 
 const PIPELINE = "org.jenkinsci.plugins.workflow.job.WorkflowRun";
 const FREESTYLE = "hudson.model.FreeStyleBuild";
@@ -26,20 +25,23 @@ const environment: JenkinsEnvironmentRef = {
   url: "https://ci.example/"
 };
 
-function build(number: number, env = environment): BuildTreeItem {
-  return Object.assign(Object.create(BuildTreeItemClass.prototype), {
+function build(number: number, env = environment): BuildActionTarget {
+  return {
     environment: env,
     buildUrl: `${env.url}job/demo/${number}/`,
     buildNumber: number,
     isBuilding: true,
     jobNameHint: "demo",
     label: `#${number}`
-  }) as BuildTreeItem;
+  };
 }
 
-type State = { className?: string; building: boolean };
+type State = { number?: number; queueId?: number; className?: string; building: boolean };
 
-function harness(states: Record<number, State | Error | (State | Error)[]>) {
+function harness(
+  states: Record<number, State | Error | (State | Error)[]>,
+  isCurrentController?: () => boolean
+) {
   const reads = new Map<number, number>();
   const getBuildStopState = vi.fn(async (_environment: unknown, url: string) => {
     const number = Number(url.match(/\/(\d+)\/$/)?.[1]);
@@ -59,6 +61,7 @@ function harness(states: Record<number, State | Error | (State | Error)[]>) {
   const showLog = vi.fn();
   const refreshHost = { fullEnvironmentRefresh: vi.fn(() => ({ executed: true })) };
   const escalation = new BuildStopEscalation({
+    isCurrentController,
     dataService: { getBuildStopState } as never,
     refreshHost: refreshHost as never,
     runAction,
@@ -84,6 +87,37 @@ async function settle(promise: Promise<void>): Promise<void> {
 }
 
 describe("BuildStopEscalation", () => {
+  it("drops a removed controller both before reading and while prompting", async () => {
+    let current = true;
+    const h = harness({ 1: { className: PIPELINE, building: true } }, () => current);
+    warning.mockImplementationOnce(async () => {
+      current = false;
+      return "Terminate";
+    });
+    await settle(h.escalation.followUp("stop", [build(1)]));
+    assert.equal(warning.mock.calls.length, 1);
+    assert.equal(h.runAction.mock.calls.length, 0);
+    h.getBuildStopState.mockClear();
+    await settle(h.escalation.followUp("stop", [build(1)]));
+    assert.equal(h.getBuildStopState.mock.calls.length, 0);
+  });
+
+  it("retains an identity learned on the first escalation poll", async () => {
+    const h = harness({
+      1: [54, 55].map((queueId) => ({ queueId, building: true, className: PIPELINE }))
+    });
+    await settle(h.escalation.followUp("stop", [build(1)]));
+    assert.equal(h.getBuildStopState.mock.calls.length, 2);
+    assert.equal(warning.mock.calls.length, 0);
+  });
+
+  it("drops reused endpoints before offering a stronger stop", async () => {
+    const h = harness({ 1: { number: 1, queueId: 55, className: PIPELINE, building: true } });
+    await settle(h.escalation.followUp("stop", [{ ...build(1), queueId: 54 }]));
+    assert.equal(warning.mock.calls.length, 0);
+    assert.equal(h.runAction.mock.calls.length, 0);
+  });
+
   it("stays quiet and refreshes once when stopped builds finish within the window", async () => {
     const h = harness({
       1: [
@@ -116,7 +150,7 @@ describe("BuildStopEscalation", () => {
     assert.equal(h.runAction.mock.calls.length, 1);
     const [action, items, options] = h.runAction.mock.calls[0] as unknown as [
       string,
-      BuildTreeItem[],
+      BuildActionTarget[],
       { confirmed?: boolean }
     ];
     assert.equal(action, "terminate");
@@ -165,7 +199,7 @@ describe("BuildStopEscalation", () => {
       message,
       /^2 build\(s\) still running after Stop\. 1 of them are not Pipeline runs/
     );
-    const items = (h.runAction.mock.calls[0] as unknown as [string, BuildTreeItem[]])[1];
+    const items = (h.runAction.mock.calls[0] as unknown as [string, BuildActionTarget[]])[1];
     assert.deepEqual(
       items.map((item) => item.buildNumber),
       [1]
@@ -183,6 +217,14 @@ describe("BuildStopEscalation", () => {
     assert.match(h.logged.join("\n"), /type unknown/);
     assert.equal(h.showLog.mock.calls.length, 1);
     assert.equal(h.runAction.mock.calls.length, 0);
+  });
+
+  it("retains panel evidence of a freestyle build when the stop check omits the class", async () => {
+    const h = harness({ 1: { building: true } });
+    await settle(h.escalation.followUp("stop", [{ ...build(1), pipeline: false }]));
+    const [message, ...actions] = warning.mock.calls[0];
+    assert.match(message, /not Pipeline runs/);
+    assert.deepEqual(actions, ["Show Details", "Open in Jenkins"]);
   });
 
   it("reads at most three builds at a time", async () => {
@@ -206,6 +248,27 @@ describe("BuildStopEscalation", () => {
     assert.equal(h.getBuildStopState.mock.calls.length, 6);
   });
 
+  it("keeps a newer Terminate in charge if an older panel refresh settles later", async () => {
+    const h = harness({ 1: { className: PIPELINE, building: true } });
+    let finish!: () => void;
+    const pending = new Promise<undefined>((resolve) => {
+      finish = () => resolve(undefined);
+    });
+    const stop = h.escalation.followUp("stop", [build(1)], pending);
+    const term = h.escalation.followUp("terminate", [build(1)]);
+    finish();
+    await settle(Promise.all([stop, term]).then(() => {}));
+    assert.equal(warning.mock.calls.length, 1);
+    assert.match(String(warning.mock.calls[0][0]), /after Terminate/);
+  });
+  it.each([{ isBuilding: false }, { queueId: 54 }])(
+    "respects evidence from the immediate refresh %o",
+    async (evidence) => {
+      const h = harness({ 1: { className: PIPELINE, building: true, queueId: 55 } });
+      await settle(h.escalation.followUp("stop", [build(1)], Promise.resolve(evidence)));
+      assert.equal(warning.mock.calls.length, 0);
+    }
+  );
   it("hands a build to the newest follow-up so it is prompted only once", async () => {
     const h = harness({ 1: { className: PIPELINE, building: true } });
     warning.mockResolvedValue(undefined);

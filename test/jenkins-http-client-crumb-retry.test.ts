@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { describe, it, vi } from "vitest";
-import { JenkinsRequestError } from "../src/jenkins/errors";
+import { CancellationError, JenkinsRequestError } from "../src/jenkins/errors";
 import type { JenkinsSimpleRequestOptions } from "../src/jenkins/request";
 
 const BASE_URL = "https://jenkins.example.com/";
@@ -63,6 +63,23 @@ vi.doMock("../src/jenkins/request", () => requestMock);
 const { JenkinsHttpClient } = await import("../src/jenkins/client/JenkinsHttpClient");
 
 describe("JenkinsHttpClient crumb retry", () => {
+  it.each([1, 2])("rejects an invalidated action after crumb fetch %s", async (cutoff) => {
+    resetHarness();
+    const client = new JenkinsHttpClient({ baseUrl: BASE_URL });
+    postBehavior = async () => {
+      throw new JenkinsRequestError("Jenkins API request failed (403 Forbidden)", 403);
+    };
+    await assert.rejects(
+      client.requestVoidWithCrumb(
+        `${BASE_URL}job/demo/1/rebuild/`,
+        undefined,
+        () => crumbFetches < cutoff
+      ),
+      CancellationError
+    );
+    assert.equal(crumbFetches, cutoff);
+    assert.equal(postAttempts.length, cutoff - 1);
+  });
   it.each(["post", "void", "raw", "text"] as const)(
     "preserves authentication cookies with fresh session cookies on %s posts and retries",
     async (method) => {
