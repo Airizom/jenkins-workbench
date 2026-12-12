@@ -7,13 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.72.0] - 2026-12-12
+
 ### Added
 
-- Compare two selected builds in the Jenkins tree. In Build Compare, change either run, use historical shortcuts, or copy a Workbench or Markdown link that preserves the displayed direction.
+- feat(compare): select two completed builds of the same job in the Jenkins tree and choose **Compare Selected Builds**.
+- feat(compare): change either run in Build Compare or copy a Workbench or Markdown link that preserves the displayed order.
 
 ### Changed
 
-- Build Details, the tree, and the Command Palette share a comparison picker with previous, successful, and failed suggestions. Enter historical build numbers or paste build URLs beyond the 500-summary search window. Cross-job baselines remain managed through Job History.
+- feat(compare): use the same picker in Build Details, the Jenkins tree, and the Command Palette. Choose the previous completed, last successful, or last failed build, or enter a number or URL to reach builds beyond the latest 500 summaries. Manage cross-job baselines in Job History.
 
 ## [1.71.0] - 2026-12-11
 
