@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.73.0] - 2026-12-13
+
+### Added
+
+- feat(activity): limit folder requests per scan with `jenkinsWorkbench.activity.maxFolderRequests` (default 100, including retries). Activity flags incomplete results when a scan reaches the job or folder limit.
+- feat(builds): jump from the Build Details overview to failed tests or coverage. Each tab remembers its scroll position, and test filters stay in place when you switch tabs.
+- feat(nodes): highlight running builds and monitor warnings in Node Details, flag unavailable queues, and use Jenkins disk space thresholds. Jump to the latest agent log entry or keep your place as the log refreshes.
+
+### Changed
+
+- perf(tree): reduce Jenkins requests by batching pending input updates, reusing build rows when paging, and loading tooltips on demand.
+
 ## [1.72.0] - 2026-12-12
 
 ### Added
