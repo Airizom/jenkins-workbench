@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.73.1] - 2026-12-13
+
+### Changed
+
+- refactor(panels): replace nested cards with dividers and plain metric labels across all six panels. Remove redundant headings, status icons, and pulse animations, and update loading placeholders to match.
+- chore(dev): require Node.js 26 or later to build the extension.
+
 ## [1.73.0] - 2026-12-13
 
 ### Added
