@@ -79,6 +79,7 @@ it("requests build descriptions for tree build lists on top of the configured op
     } as unknown as JenkinsDataService,
     {} as PendingInputRefreshCoordinator,
     {
+      getCachedChildren: () => undefined,
       getOrLoadChildren: (
         _key: string,
         _element: unknown,
@@ -122,7 +123,8 @@ it("requests build descriptions for tree build lists on top of the configured op
 const PAGE_SIZE = 20;
 
 /** Loads through a shared children cache, as rendered copies of one job do. */
-function createPagingFixture(totalBuilds: number) {
+function createPagingFixture(initialBuilds: number) {
+  let totalBuilds = initialBuilds;
   const environment: JenkinsEnvironmentRef = {
     environmentId: "env-1",
     scope: "workspace",
@@ -141,14 +143,16 @@ function createPagingFixture(totalBuilds: number) {
         options?: BuildListFetchOptions
       ) => {
         requests.push({ jobUrl, limit, offset: options?.offset });
-        return Array.from({ length: Math.min(limit, totalBuilds) }, (_, index) => ({
-          number: totalBuilds - index,
-          url: `${jobUrl}${totalBuilds - index}/`
+        const offset = options?.offset ?? 0;
+        return Array.from({ length: Math.min(limit, totalBuilds - offset) }, (_, index) => ({
+          number: totalBuilds - offset - index,
+          url: `${jobUrl}${totalBuilds - offset - index}/`
         }));
       }
     } as unknown as JenkinsDataService,
     {} as PendingInputRefreshCoordinator,
     {
+      getCachedChildren: (key: string) => cached.get(key),
       getOrLoadChildren: async (
         key: string,
         _element: unknown,
@@ -185,7 +189,16 @@ function createPagingFixture(totalBuilds: number) {
       jobScope: ROOT_TREE_JOB_SCOPE,
       label: name
     }) as unknown as JobTreeItem;
-  return { loader, requests, clearedKeys, placeholders, job };
+  return {
+    loader,
+    requests,
+    clearedKeys,
+    placeholders,
+    job,
+    setTotal: (total: number) => {
+      totalBuilds = total;
+    }
+  };
 }
 
 it("pages a job's builds from allBuilds and clears only that job's cached children", async () => {
@@ -194,16 +207,16 @@ it("pages a job's builds from allBuilds and clears only that job's cached childr
 
   await fixture.loader.loadBuildChildren(job);
   assert.equal(fixture.loader.loadMoreBuilds(job), true);
+  const items = await fixture.loader.loadBuildChildren(job);
   assert.deepEqual(fixture.clearedKeys, [
     fixture.loader.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope)
   ]);
-  const items = await fixture.loader.loadBuildChildren(job);
 
   assert.deepEqual(
     fixture.requests.map(({ limit, offset }) => ({ limit, offset })),
     [
       { limit: 20, offset: undefined },
-      { limit: 40, offset: 0 }
+      { limit: 21, offset: 19 }
     ]
   );
   assert.equal(items.filter((item) => item instanceof BuildTreeItem).length, 40);
@@ -278,3 +291,40 @@ it("binds the load more row to the job item being expanded after a section reloa
   assert.equal((reloadedRow.command as { arguments: unknown[] }).arguments[0], reloadedRender);
   assert.equal(reloadedRow.description, "Showing 20");
 });
+
+it("fetches only the next page and one boundary build through the 500-build cap", async () => {
+  const { loader, requests, job } = createPagingFixture(800);
+  const item = job("demo");
+  const first = (await loader.loadBuildChildren(item))[0];
+  for (let shown = PAGE_SIZE; shown < MAX_TREE_BUILDS; shown += PAGE_SIZE) {
+    assert.equal(loader.loadMoreBuilds(item), true);
+    const rows = await loader.loadBuildChildren(item);
+    assert.equal(rows[0], first);
+    assert.equal(rows.length, shown + PAGE_SIZE + 1);
+    assert.equal(requests.at(-1)?.offset, shown - 1);
+  }
+  assert.equal(
+    requests.reduce((total, request) => total + request.limit, 0),
+    524
+  );
+});
+
+it.each([99, 101])(
+  "reloads a shifted history when the build count changes from 100 to %i",
+  async (total) => {
+    const { loader, requests, job, setTotal } = createPagingFixture(100);
+    const item = job("demo");
+    await loader.loadBuildChildren(item);
+    setTotal(total);
+    loader.loadMoreBuilds(item);
+    const rows = await loader.loadBuildChildren(item);
+    assert.deepEqual(
+      requests.map(({ offset }) => offset),
+      [undefined, 19, 0]
+    );
+    assert.deepEqual(
+      rows.filter((row) => row instanceof BuildTreeItem).map((row) => row.buildNumber),
+      Array.from({ length: 40 }, (_, i) => total - i)
+    );
+  }
+);

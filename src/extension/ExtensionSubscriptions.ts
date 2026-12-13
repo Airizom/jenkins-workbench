@@ -48,6 +48,7 @@ const JENKINSFILE_VALIDATION_CONFIG_KEYS = [
 const ACTIVITY_CONFIG_KEYS = [
   CONFIG_KEYS.activityMaxItemsPerGroup,
   CONFIG_KEYS.activityMaxScanResults,
+  CONFIG_KEYS.activityMaxFolderRequests,
   CONFIG_KEYS.activityJobSearchBatchSize,
   CONFIG_KEYS.activityPendingInputCandidateLimit,
   CONFIG_KEYS.activityPendingInputLookupConcurrency,

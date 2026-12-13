@@ -237,3 +237,28 @@ describe("NodeDetailsPanel node actions", () => {
     assert.equal(getNodeDetails.mock.calls.length, 0);
   });
 });
+
+it("distinguishes a failed queue request from a successful empty retry", async () => {
+  const empty = { matchingQueueItems: [], anyQueueItems: [], selfLabelQueueItems: [] };
+  const { panel, updates } = createPanel({
+    dataService: {
+      getNodeDetails: vi
+        .fn()
+        .mockResolvedValue({ displayName: "agent", offline: false, temporarilyOffline: false })
+    },
+    nodeQueuedWorkService: {
+      getQueuedWorkForNode: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("HTTP 403"))
+        .mockResolvedValueOnce(empty)
+    }
+  });
+  await panel["refreshDetailsWith"]("basic");
+  await panel["refreshDetailsWith"]("basic");
+  const [failed, retried] = updates();
+  assert.equal(failed.detailsAvailable, true);
+  assert.equal(failed.queuedWork, null);
+  assert.match(failed.errors[0], /HTTP 403/);
+  assert.deepEqual(retried.queuedWork, empty);
+  assert.deepEqual(retried.errors, []);
+});

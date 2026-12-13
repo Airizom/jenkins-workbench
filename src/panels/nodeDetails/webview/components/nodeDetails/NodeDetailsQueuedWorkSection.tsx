@@ -14,6 +14,15 @@ export function NodeDetailsQueuedWorkSection({
   queuedWork,
   onOpenExternal
 }: NodeDetailsQueuedWorkSectionProps): React.JSX.Element {
+  if (queuedWork === null) {
+    return (
+      <EmptyState
+        title="Queue unavailable"
+        tone="warning"
+        description="Couldn’t determine which queued builds match this node."
+      />
+    );
+  }
   const total = countQueuedWorkItems(queuedWork);
 
   if (total === 0) {
@@ -58,7 +67,7 @@ function QueueGroup({
 }: {
   title: string;
   description: string;
-  items: NodeDetailsState["queuedWork"]["matchingQueueItems"];
+  items: NonNullable<NodeDetailsState["queuedWork"]>["matchingQueueItems"];
   onOpenExternal: (url: string) => void;
 }): React.JSX.Element | null {
   if (items.length === 0) {

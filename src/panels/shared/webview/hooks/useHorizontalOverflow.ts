@@ -98,8 +98,16 @@ export function useHorizontalOverflow<T extends HTMLElement>(
     revealActive("auto");
 
     element.addEventListener("scroll", update, { passive: true });
+    let previousWidth = element.clientWidth;
+    const onResize = () => {
+      update();
+      // Splitting an editor can hide the selected tab without changing its state.
+      // Leave manual scrolling alone on initial observation and height-only changes.
+      if (element.clientWidth < previousWidth) revealActive("auto");
+      previousWidth = element.clientWidth;
+    };
     const resizeObserver =
-      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(onResize);
     resizeObserver?.observe(element);
     const mutationObserver =
       typeof MutationObserver === "undefined"

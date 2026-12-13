@@ -205,3 +205,18 @@ describe("NodeDetailsPanelMessages", () => {
     }
   });
 });
+
+it("accepts explicit queue unavailability and validates monitor warning flags", () => {
+  const entry = { key: "disk", summary: "Low space", raw: {} };
+  assert.ok(
+    isNodeDetailsViewModel(
+      createNodeDetailsViewModel({ queuedWork: null, monitorData: [{ ...entry, warning: true }] })
+    )
+  );
+  assert.equal(
+    isNodeDetailsViewModel(
+      createNodeDetailsViewModel({ monitorData: [{ ...entry, warning: "false" }] })
+    ),
+    false
+  );
+});

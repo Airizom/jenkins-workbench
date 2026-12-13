@@ -265,3 +265,42 @@ describe("JenkinsJobIndex", () => {
     assert.deepEqual(folderRequests, [rootFolderUrl]);
   });
 });
+
+it("consumes leaves before opening additional folders and keeps truncated scans out of search", async () => {
+  const folders = Array.from({ length: 300 }, (_, i) =>
+    job(String(i), `${environment.url}job/${i}/`, "multibranch")
+  );
+  const getFolderJobs = vi.fn(async (url: string) =>
+    Array.from({ length: 50 }, (_, i) => job(String(i), `${url}job/${i}/`, "job"))
+  );
+  const client = {
+    getRootJobs: async () => folders,
+    getFolderJobs,
+    classifyJob: (j: TestJob) => j.kind
+  };
+  const cache = new JenkinsDataCache();
+  const index = new JenkinsJobIndex(cache, {
+    getAuthSignature: async () => "auth",
+    getClient: async () => client
+  } as unknown as JenkinsClientProvider);
+  const onLimitReached = vi.fn();
+  const results = await index.getAllJobsForEnvironment(environment, {
+    maxResults: 100,
+    maxFolderRequests: 100,
+    onLimitReached
+  });
+  assert.equal(results.length, 100);
+  assert.ok(getFolderJobs.mock.calls.length <= 5);
+  assert.equal(onLimitReached.mock.calls.length, 1);
+  assert.deepEqual(cache.keys(), []);
+  getFolderJobs.mockClear();
+  const limited = await index.getAllJobsForEnvironment(environment, {
+    maxResults: 2000,
+    maxFolderRequests: 2,
+    onLimitReached
+  });
+  assert.equal(limited.length, 100);
+  assert.equal(getFolderJobs.mock.calls.length, 2);
+  assert.equal(onLimitReached.mock.calls.length, 2);
+  assert.deepEqual(cache.keys(), []);
+});

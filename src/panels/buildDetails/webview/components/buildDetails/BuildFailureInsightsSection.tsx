@@ -22,17 +22,22 @@ const INSIGHT_GRID_CLASS = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,18re
 function InsightsGroup({
   id,
   title,
+  action,
   children
 }: {
   id: string;
   title: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
     <section aria-labelledby={id} className="space-y-2">
-      <h2 id={id} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <h2 id={id} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </h2>
+        {action}
+      </div>
       <div className={INSIGHT_GRID_CLASS}>{children}</div>
     </section>
   );
@@ -74,6 +79,8 @@ function BuildSummaryGroup({
 
 type BuildFailureInsightsSectionProps = {
   resultClass?: string;
+  analysisAction?: React.ReactNode;
+  afterAnalysis?: React.ReactNode;
   insights: BuildFailureInsightsViewModel;
   diagnostics: BuildDiagnosticsViewModel;
   /** False when the overview already renders a test summary card above. */
@@ -96,6 +103,8 @@ type BuildFailureInsightsSectionProps = {
  */
 export function BuildFailureInsightsSection({
   resultClass = "neutral",
+  analysisAction,
+  afterAnalysis,
   insights,
   diagnostics,
   showTestsSummary,
@@ -128,19 +137,25 @@ export function BuildFailureInsightsSection({
     />
   ) : null;
 
+  const analysisTests = visibility.testsCardInAnalysis ? testsCard : null;
   return (
     <div className="space-y-3">
       {visibility.showAnalysis ? (
-        <InsightsGroup id="build-details-failure-analysis" title={FAILURE_ANALYSIS_TITLE}>
+        <InsightsGroup
+          id="build-details-failure-analysis"
+          title={FAILURE_ANALYSIS_TITLE}
+          action={analysisAction}
+        >
           <BuildFailureDiagnosticsCard
             diagnostics={diagnostics}
             onOpenSource={onOpenDiagnosticSource}
             onShowProblems={onShowDiagnosticProblems}
             onConfigure={onConfigureBuildDiagnostics}
           />
-          {visibility.testsCardInAnalysis ? testsCard : null}
+          {analysisTests}
         </InsightsGroup>
       ) : null}
+      {afterAnalysis}
       {visibility.showSummary ? (
         <BuildSummaryGroup
           insights={insights}

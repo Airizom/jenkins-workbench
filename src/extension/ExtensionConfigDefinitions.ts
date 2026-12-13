@@ -28,6 +28,7 @@ export const CONFIG_KEYS = {
   buildTooltipParametersMaskValue: "buildTooltips.parameters.maskValue",
   treeViewsExcludedNames: "treeViews.excludedNames",
   activityMaxItemsPerGroup: "activity.maxItemsPerGroup",
+  activityMaxFolderRequests: "activity.maxFolderRequests",
   activityMaxScanResults: "activity.maxScanResults",
   activityJobSearchBatchSize: "activity.jobSearchBatchSize",
   activityPendingInputCandidateLimit: "activity.pendingInputCandidateLimit",
@@ -85,6 +86,9 @@ export const DEFAULT_BUILD_TOOLTIP_PARAMETER_MASK_VALUE = "[redacted]";
 export const DEFAULT_TREE_VIEW_CURATION_EXCLUDED_NAMES = ["all"];
 export const DEFAULT_ACTIVITY_MAX_ITEMS_PER_GROUP = 50;
 export const MAX_ACTIVITY_ITEMS_PER_GROUP = 100;
+export const DEFAULT_ACTIVITY_MAX_FOLDER_REQUESTS = 100;
+export const MIN_ACTIVITY_MAX_FOLDER_REQUESTS = 1;
+export const MAX_ACTIVITY_MAX_FOLDER_REQUESTS = 1000;
 export const MIN_ACTIVITY_SCAN_MAX_RESULTS = 100;
 export const DEFAULT_ACTIVITY_SCAN_MAX_RESULTS = 2000;
 export const MAX_ACTIVITY_SCAN_MAX_RESULTS = 10_000;

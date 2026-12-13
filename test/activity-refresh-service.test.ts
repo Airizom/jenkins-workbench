@@ -8,6 +8,7 @@ function createActivityOptions(refreshMinIntervalMs: number): TreeActivityOption
   return {
     maxItemsPerGroup: 10,
     collection: {
+      maxFolderRequests: 100,
       maxScanResults: 100,
       jobSearchBatchSize: 20,
       pendingInputCandidateLimit: 10,
@@ -45,6 +46,9 @@ describe("ActivityRefreshService", () => {
     service.handleActivityFolderExpanded(workspace);
     service.handleActivityFolderExpanded(global);
     service.handleStatusTick();
+    assert.equal(refreshed.length, 0);
+    vi.advanceTimersByTime(10_000);
+    service.handleStatusTick();
     assert.deepEqual(refreshed, [workspace, global]);
 
     vi.advanceTimersByTime(5_000);
@@ -69,6 +73,7 @@ describe("ActivityRefreshService", () => {
 
     service.handleActivityFolderExpanded(workspace);
     service.handleActivityFolderExpanded(global);
+    vi.advanceTimersByTime(5_000);
     service.handleEnvironmentCollapsed(workspace);
     service.handleEnvironmentStoreChange({
       kind: "environment-removed",
@@ -101,6 +106,7 @@ describe("ActivityRefreshService", () => {
     });
     service.updateEnvironment(edited);
     service.updateEnvironment(createEnvironment("global"));
+    vi.advanceTimersByTime(5_000);
     service.handleStatusTick();
 
     assert.deepEqual(refreshed, [edited]);
@@ -124,6 +130,7 @@ describe("ActivityRefreshService", () => {
       urlChanged: false,
       environment: { id: workspace.environmentId, url: "https://edited.example/" }
     });
+    vi.advanceTimersByTime(5_000);
     service.handleStatusTick();
 
     assert.deepEqual(refreshed, [workspace]);
@@ -141,6 +148,7 @@ describe("ActivityRefreshService", () => {
     const updated = { ...original, url: "https://updated.jenkins.example/" };
 
     service.handleActivityFolderExpanded(original);
+    vi.advanceTimersByTime(10_000);
     service.handleStatusTick();
     vi.advanceTimersByTime(5_000);
     service.handleActivityFolderExpanded(updated);

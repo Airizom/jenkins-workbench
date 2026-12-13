@@ -1,8 +1,4 @@
-import type {
-  BuildListFetchOptions,
-  JenkinsDataService,
-  JobSearchEntry
-} from "../../jenkins/JenkinsDataService";
+import type { JenkinsDataService, JobSearchEntry } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { PendingInputRefreshCoordinator } from "../../services/PendingInputRefreshCoordinator";
 import type { ActivityViewModel, TreeActivityOptions } from "../ActivityTypes";
@@ -10,12 +6,16 @@ import { classifyActivityGroup } from "./ActivityClassifier";
 import type { ActivityGroups } from "./ActivityCollectionModel";
 import { createActivityGroups, promoteAwaitingInputJobs } from "./ActivityCollectionPolicy";
 import { buildActivityViewModel } from "./ActivityViewModelBuilder";
-import { AwaitingInputEnricher } from "./AwaitingInputEnricher";
+import { ActivityInputs, AwaitingInputEnricher } from "./AwaitingInputEnricher";
 
 export interface ActivityCollectorOptions {
   activityOptions: TreeActivityOptions;
-  buildListFetchOptions: BuildListFetchOptions;
   bypassCache?: boolean;
+  isCurrent?: () => boolean;
+}
+
+export interface ActivitySnapshot extends ActivityViewModel {
+  updateInputs(changes: ReadonlyMap<string, boolean>): ActivityViewModel | undefined;
 }
 
 interface ActivityScanState {
@@ -38,7 +38,7 @@ export class ActivityCollector {
   async collect(
     environment: JenkinsEnvironmentRef,
     options: ActivityCollectorOptions
-  ): Promise<ActivityViewModel> {
+  ): Promise<ActivitySnapshot> {
     const displayLimit = options.activityOptions.maxItemsPerGroup;
     const collectionLimit = displayLimit + 1;
     const collectionOptions = options.activityOptions.collection;
@@ -46,9 +46,10 @@ export class ActivityCollector {
       collectionLimit,
       collectionOptions.pendingInputCandidateLimit
     );
+    let limited = false;
     const cancellation = {
       get isCancellationRequested(): boolean {
-        return scan.stop;
+        return scan.stop || options.isCurrent?.() === false;
       }
     };
 
@@ -56,6 +57,10 @@ export class ActivityCollector {
       cancellation,
       mode: options.bypassCache ? "refresh" : undefined,
       maxResults: collectionOptions.maxScanResults,
+      maxFolderRequests: collectionOptions.maxFolderRequests,
+      onLimitReached: () => {
+        limited = true;
+      },
       batchSize: collectionOptions.jobSearchBatchSize
     })) {
       collectBatchEntries(scan, batch);
@@ -64,19 +69,40 @@ export class ActivityCollector {
       }
     }
 
+    const inputs = new ActivityInputs();
     const runningEntries = scan.groups.get("running") ?? [];
     const awaitingInputJobUrls = await this.awaitingInputEnricher.findAwaitingInputJobUrls(
       environment,
       runningEntries.slice(0, collectionOptions.pendingInputCandidateLimit),
       {
-        buildListFetchOptions: options.buildListFetchOptions,
         buildLookupLimit: collectionOptions.pendingInputBuildLookupLimit,
-        lookupConcurrency: collectionOptions.pendingInputLookupConcurrency
-      }
+        lookupConcurrency: collectionOptions.pendingInputLookupConcurrency,
+        ...(options.isCurrent && { isCurrent: options.isCurrent })
+      },
+      inputs
     );
-    promoteAwaitingInputJobs(scan.groups, runningEntries, awaitingInputJobUrls, collectionLimit);
-
-    return buildActivityViewModel(scan.groups, displayLimit);
+    const present = (awaiting: ReadonlySet<string>) => {
+      // Reclassify from the original order, including candidates hidden by the display cap.
+      const groups = new Map(scan.groups);
+      groups.set("awaitingInput", []);
+      promoteAwaitingInputJobs(groups, runningEntries, awaiting, collectionLimit);
+      const model = buildActivityViewModel(groups, displayLimit);
+      if (limited) model.summary.scanLimited = true;
+      return model;
+    };
+    let awaiting = awaitingInputJobUrls;
+    return {
+      ...present(awaiting),
+      updateInputs(changes) {
+        if (!inputs.apply(changes)) return undefined;
+        const next = inputs.jobs();
+        // Resolving just one of several approvals may leave group membership unchanged.
+        if (next.size === awaiting.size && [...next].every((url) => awaiting.has(url)))
+          return undefined;
+        awaiting = next;
+        return present(next);
+      }
+    };
   }
 }
 

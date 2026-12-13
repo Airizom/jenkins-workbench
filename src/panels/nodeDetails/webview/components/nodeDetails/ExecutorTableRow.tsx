@@ -14,10 +14,6 @@ type ExecutorTableRowProps = {
   onOpenExternal: (url: string) => void;
 };
 
-function resolveBuildLabel(entry: ExecutorEntry, busy: boolean, freeLabel: string): string {
-  return entry.workLabel ?? (busy ? entry.statusLabel || "Busy" : freeLabel);
-}
-
 function ExecutorStatusCell({
   busy,
   freeLabel
@@ -39,38 +35,11 @@ function ExecutorStatusCell({
   );
 }
 
-function ExecutorWorkCell({
-  entry,
-  busy,
-  buildLabel
-}: {
-  entry: ExecutorEntry;
-  busy: boolean;
-  buildLabel: string;
-}): React.JSX.Element {
-  const showStatus = !busy && entry.statusLabel && entry.statusLabel !== buildLabel;
-  return (
-    <TableCell className="py-1.5 px-3">
-      <div className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
-        <span
-          className={cn("text-xs", busy ? "text-foreground" : "text-muted-foreground")}
-          title={entry.workLabel}
-        >
-          {buildLabel}
-        </span>
-        {showStatus ? (
-          <span className="text-caption text-muted-foreground">{entry.statusLabel}</span>
-        ) : null}
-      </div>
-    </TableCell>
-  );
-}
-
 function ExecutorProgressCell({ entry }: { entry: ExecutorEntry }): React.JSX.Element {
   const progressPercent = entry.progressPercent;
   if (progressPercent === undefined) {
     return (
-      <TableCell className="py-1.5 px-3">
+      <TableCell className="hidden sm:table-cell py-1.5 px-3">
         <span className="text-xs text-muted-foreground">—</span>
       </TableCell>
     );
@@ -79,7 +48,11 @@ function ExecutorProgressCell({ entry }: { entry: ExecutorEntry }): React.JSX.El
     <TableCell className="py-1.5 px-3">
       <div className="flex items-center gap-1.5">
         {/* Narrow panels keep the percent and drop the bar. */}
-        <Progress value={progressPercent} className="hidden h-1.5 w-28 shrink-0 sm:block" />
+        <Progress
+          aria-label="Build progress"
+          value={progressPercent}
+          className="hidden h-1.5 w-24 shrink-0 md:block"
+        />
         <span className="truncate text-caption text-muted-foreground">
           {entry.progressLabel ?? `${progressPercent}%`}
         </span>
@@ -98,13 +71,13 @@ function ExecutorOpenCell({
   const workUrl = entry.workUrl;
   if (!workUrl) {
     return (
-      <TableCell className="py-1.5 px-3">
+      <TableCell className="hidden sm:table-cell py-1.5 px-3">
         <span className="text-xs text-muted-foreground">—</span>
       </TableCell>
     );
   }
   return (
-    <TableCell className="py-1.5 px-3">
+    <TableCell className="py-1.5 px-3 max-sm:ml-auto">
       <button
         type="button"
         className="focus-ring inline-flex items-center gap-0.5 rounded-sm text-caption text-link hover:text-link-hover hover:underline"
@@ -124,19 +97,32 @@ export function ExecutorTableRow({
 }: ExecutorTableRowProps): React.JSX.Element {
   const busy = !entry.isIdle;
   const freeLabel = formatFreeExecutorLabel(isOffline);
-  const buildLabel = resolveBuildLabel(entry, busy, freeLabel);
+  const buildLabel = busy ? entry.workLabel || entry.statusLabel || "Busy" : freeLabel;
 
   return (
-    <TableRow>
+    <TableRow className="max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-3 max-sm:py-2">
       <ExecutorStatusCell busy={busy} freeLabel={freeLabel} />
       <TableCell
         className="truncate font-mono text-caption text-muted-foreground py-1.5 px-3"
         title={entry.id}
       >
-        {entry.id}
+        <span className="sm:hidden">{formatExecutorName(entry.id)}</span>
+        <span className="hidden sm:inline">{entry.id}</span>
       </TableCell>
-      <ExecutorWorkCell entry={entry} busy={busy} buildLabel={buildLabel} />
-      <TableCell className="hidden md:table-cell text-xs text-muted-foreground py-1.5 px-3">
+      <TableCell
+        className={cn(
+          "py-1.5 text-xs wrap-anywhere",
+          busy ? "max-sm:order-first max-sm:w-full max-sm:font-medium" : "text-muted-foreground"
+        )}
+      >
+        {buildLabel}
+      </TableCell>
+      <TableCell
+        className={cn(
+          "text-xs text-muted-foreground py-1.5 px-3",
+          !entry.workDurationLabel && "hidden sm:table-cell"
+        )}
+      >
         {entry.workDurationLabel ?? "—"}
       </TableCell>
       <ExecutorProgressCell entry={entry} />

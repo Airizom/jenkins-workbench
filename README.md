@@ -589,6 +589,7 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 | `jenkinsWorkbench.treeViews.excludedNames` | `["all"]` | Case-insensitive Jenkins view names to hide from the Views section. |
 | `jenkinsWorkbench.activity.maxItemsPerGroup` | 50 | Maximum jobs to show in each Activity group (clamped to 100). |
 | `jenkinsWorkbench.activity.maxScanResults` | 2000 | Maximum Jenkins jobs to scan while collecting Activity groups. |
+| `jenkinsWorkbench.activity.maxFolderRequests` | 100 | Maximum folder requests per Activity scan, including retries (1–1000). Activity indicates when the job or folder limit leaves results incomplete. This does not limit Go to Job. |
 | `jenkinsWorkbench.activity.jobSearchBatchSize` | 50 | Jenkins job search batch size used while collecting Activity groups. |
 | `jenkinsWorkbench.activity.pendingInputCandidateLimit` | 100 | Maximum running jobs to enrich when checking Activity jobs for pending input. |
 | `jenkinsWorkbench.activity.pendingInputLookupConcurrency` | 4 | Maximum concurrent build lookups used when checking Activity jobs for pending input. |

@@ -105,6 +105,7 @@ describe("PendingInputsSection", () => {
     );
 
     assert.match(html, />Approve in Jenkins</);
+    assert.ok(html.indexOf("</dl>") < html.indexOf(">Approve in Jenkins<"));
     assert.doesNotMatch(html, />Approve…</);
     assert.ok(html.includes(`title="${BROWSER_APPROVE_TITLE}"`));
     assert.match(html, />Reject</);

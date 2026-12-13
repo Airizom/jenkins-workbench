@@ -344,6 +344,7 @@ describe("TestResultsToolbar", () => {
   const render = (results: BuildTestResultsViewModel) =>
     renderToStaticMarkup(
       createElement(TestResultsToolbar, {
+        isActive: true,
         summary,
         results,
         statusFilter: "failed",

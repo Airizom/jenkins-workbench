@@ -62,3 +62,30 @@ describe("NodeDetailsApp", () => {
     );
   });
 });
+
+it("shows a retryable unavailable queue without claiming there are no matches", () => {
+  const html = render(nodeDetailsScenarios.queueUnavailable);
+  assert.match(html, /Queue unavailable/);
+  assert.match(html, /Retry/);
+  assert.doesNotMatch(html, /No queued builds|Queue is empty|>0<\/span>/);
+  assert.match(render(nodeDetailsScenarios.idle), /No queued builds/);
+});
+
+it("previews running work on small nodes and keeps the slot grid on large nodes", () => {
+  const model = nodeDetailsScenarios.online;
+  const html = render(model);
+  assert.match(html, /Running builds/);
+  assert.match(html, /web-app » main #1483/);
+  assert.match(html, /1m 40s · 42%/);
+  assert.doesNotMatch(html, /executor-slot-grid/);
+  const large = render({
+    ...model,
+    executors: Array.from({ length: 16 }, (_, i) => ({ ...model.executors[0], id: String(i) }))
+  });
+  assert.match(large, /executor-slot-grid/);
+  assert.doesNotMatch(large, /Running builds/);
+});
+
+it("shows a low space warning in Overview", () => {
+  assert.match(render(nodeDetailsScenarios.lowDisk), /Low space · 486.4 MiB free/);
+});

@@ -1,6 +1,7 @@
 import type * as vscode from "vscode";
+import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { BuildCompletionTracker } from "../services/buildFollow/BuildCompletionTracker";
-import { BuildTreeItem } from "./items/TreeBuildItems";
+import { applyPendingInputChange, BuildTreeItem } from "./items/TreeBuildItems";
 import { QueueItemTreeItem } from "./items/TreeQueueItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 
@@ -22,7 +23,7 @@ export class TreeBuildFollowPresentation implements vscode.Disposable {
   private subscription?: vscode.Disposable;
 
   constructor(
-    private readonly tracker: TreeBuildFollowState,
+    private readonly tracker: TreeBuildFollowState | undefined,
     private readonly notifyRow: (item: FollowRow) => void
   ) {}
 
@@ -40,7 +41,7 @@ export class TreeBuildFollowPresentation implements vscode.Disposable {
       return;
     }
     // The tracker and downstream subscriptions remain lazy until a followable row is displayed.
-    this.subscription ??= this.tracker.onDidChange(() => this.refreshChangedRows());
+    this.subscription ??= this.tracker?.onDidChange(() => this.refreshChangedRows());
     this.rowsByParent.set(
       parent.id,
       new Map(rows.map((item) => [item, this.getFollowState(item)]))
@@ -55,12 +56,23 @@ export class TreeBuildFollowPresentation implements vscode.Disposable {
     return { ...item, contextValue: `${item.contextValue} ${token}` };
   }
 
+  updateInputs(environment: JenkinsEnvironmentRef, changes: ReadonlyMap<string, boolean>): void {
+    for (const rows of this.rowsByParent.values()) {
+      for (const row of rows.keys()) {
+        if (row instanceof BuildTreeItem && applyPendingInputChange(row, environment, changes)) {
+          this.notifyRow(row);
+        }
+      }
+    }
+  }
+
   dispose(): void {
     this.subscription?.dispose();
     this.rowsByParent.clear();
   }
 
   private getFollowState(item: FollowRow): FollowState {
+    if (!this.tracker) return "available";
     if (item instanceof QueueItemTreeItem) {
       return this.tracker.isFollowingQueueItem(item.environment, item.queueId)
         ? "following"

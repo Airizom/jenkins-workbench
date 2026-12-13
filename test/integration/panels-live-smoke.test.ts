@@ -238,6 +238,30 @@ describe("local Jenkins panel and refresh smoke", () => {
         );
         assert.ok(nodesFolder);
         assert.ok(queueFolder);
+        const activity = folders.find((item: vscode.TreeItem) => item.contextValue === "activity");
+        assert.ok(activity);
+        await waitFor(async () => {
+          const groups = await provider.getChildren(activity);
+          return groups.some((item: { group?: string }) => item.group === "failing");
+        }, "Activity did not show the failed fixture build");
+        const failing = (await provider.getChildren(activity)).find(
+          (item: { group?: string }) => item.group === "failing"
+        );
+        const failedJob = (await provider.getChildren(failing)).find(
+          (item: vscode.TreeItem) => item.label === "Workbench - Failure"
+        );
+        assert.ok(failedJob);
+        await waitFor(async () => {
+          const rows = await provider.getChildren(failedJob);
+          const row = rows.find(
+            (item: { buildNumber?: number }) => item.buildNumber === failure.number
+          );
+          if (!row) return false;
+          const item = provider.getTreeItem(row);
+          assert.equal(item.tooltip, undefined);
+          assert.ok(provider.resolveTreeItem(item, row).tooltip instanceof vscode.MarkdownString);
+          return true;
+        }, "Activity did not load the build tooltip");
         await waitFor(
           async () =>
             (await provider.getChildren(nodesFolder)).some((item: { contextValue?: string }) =>

@@ -16,6 +16,7 @@ import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
 import type { TreeActivityOptions } from "./ActivityTypes";
 import type { BuildTooltipOptions } from "./BuildTooltips";
+import { BuildTreeItem } from "./items/TreeBuildItems";
 import type { JobTreeItem, PipelineTreeItem } from "./items/TreeJobItems";
 import { JenkinsFolderTreeItem } from "./items/TreeJobItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
@@ -32,6 +33,7 @@ import type { TreeRefreshWaiter } from "./TreeDataProviderRefreshCoordinator";
 import { TreeDataProviderRefreshCoordinator } from "./TreeDataProviderRefreshCoordinator";
 import { TreeDataProviderSummaryState } from "./TreeDataProviderSummaryState";
 import type {
+  ExpansionChildIndex,
   FullEnvironmentRefreshRequest,
   InvalidateBuildArtifactsRequest,
   RefreshViewOnlyRequest,
@@ -84,7 +86,15 @@ export class JenkinsWorkbenchTreeDataProvider
   private readonly hierarchyState: TreeDataProviderHierarchyState;
   private readonly expansionResolver: TreeDataProviderExpansionResolver;
   private readonly summaryState: TreeDataProviderSummaryState;
-  private readonly buildFollowPresentation?: TreeBuildFollowPresentation;
+  private readonly buildFollowPresentation: TreeBuildFollowPresentation;
+  private readonly pendingInputs = new Map<
+    string,
+    {
+      environment: JenkinsEnvironmentRef;
+      changes: Map<string, boolean>;
+    }
+  >();
+  private inputTimer?: NodeJS.Timeout;
   private scanSubscription: vscode.Disposable | undefined;
   private pendingInputUnsubscribe: (() => void) | undefined;
 
@@ -106,11 +116,9 @@ export class JenkinsWorkbenchTreeDataProvider
     private readonly scanState?: MultibranchScanStateStore,
     buildFollowTracker?: TreeBuildFollowState
   ) {
-    if (buildFollowTracker) {
-      this.buildFollowPresentation = new TreeBuildFollowPresentation(buildFollowTracker, (row) =>
-        this.notifyElement(row)
-      );
-    }
+    this.buildFollowPresentation = new TreeBuildFollowPresentation(buildFollowTracker, (row) =>
+      this.notifyElement(row)
+    );
     const scanPresentations = new Map<string, string>();
     this.scanSubscription = scanState?.onDidChange((state) => {
       const key = multibranchScanKey(state.target);
@@ -145,11 +153,33 @@ export class JenkinsWorkbenchTreeDataProvider
       buildListFetchOptions,
       pendingInputCoordinator,
       this.notifyElement.bind(this),
-      this.notifyEnvironment.bind(this)
+      this.notifyEnvironment.bind(this),
+      (environment, summary) => {
+        const folder = this.hierarchyState.notifyActivityFolderInstance(environment);
+        if (folder) {
+          folder.updateSummary(summary);
+          this.notifyElement(folder);
+        }
+      }
     );
     this.pendingInputUnsubscribe = pendingInputCoordinator.onSummaryChange((change) => {
-      this.childrenLoader.clearPendingInputDependentCaches(change.environment);
-      this.notifyElement(undefined);
+      const { environment, buildUrl, summary } = change;
+      const key = JSON.stringify([environment.scope, environment.environmentId, environment.url]);
+      let batch = this.pendingInputs.get(key);
+      if (!batch) {
+        batch = { environment, changes: new Map() };
+        this.pendingInputs.set(key, batch);
+      }
+      batch.changes.set(buildUrl, summary.awaitingInput);
+      // The coordinator flushes one event per URL. Apply the whole burst together.
+      this.inputTimer ??= setTimeout(() => {
+        this.inputTimer = undefined;
+        for (const { environment, changes } of this.pendingInputs.values()) {
+          this.buildFollowPresentation.updateInputs(environment, changes);
+          this.childrenLoader.updatePendingInputs(environment, changes);
+        }
+        this.pendingInputs.clear();
+      }, 0);
     });
 
     this.revealResolver = new JenkinsTreeRevealResolver(
@@ -163,7 +193,10 @@ export class JenkinsWorkbenchTreeDataProvider
   }
 
   dispose(): void {
-    this.buildFollowPresentation?.dispose();
+    clearTimeout(this.inputTimer);
+    this.pendingInputs.clear();
+    this.childrenLoader.clearViewCache();
+    this.buildFollowPresentation.dispose();
     this.scanSubscription?.dispose();
     if (this.pendingInputUnsubscribe) {
       this.pendingInputUnsubscribe();
@@ -242,9 +275,8 @@ export class JenkinsWorkbenchTreeDataProvider
     );
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through the tree refresh host
   refreshActivity(environment: JenkinsEnvironmentRef): void {
-    if (this.isSignInRequired(environment)) {
+    if (this.isSignInRequired(environment) || this.childrenLoader.isActivityLoading(environment)) {
       return;
     }
     this.childrenLoader.refreshActivityCache(environment);
@@ -353,6 +385,13 @@ export class JenkinsWorkbenchTreeDataProvider
     this.childrenLoader.clearChildrenCacheForEnvironment(environmentId);
   }
 
+  resolveTreeItem(item: vscode.TreeItem, element: WorkbenchTreeElement): vscode.TreeItem {
+    if (element instanceof BuildTreeItem) {
+      item.tooltip ??= element.resolveTooltip();
+    }
+    return item;
+  }
+
   getTreeItem(element: WorkbenchTreeElement): vscode.TreeItem {
     if (element instanceof JenkinsFolderTreeItem && element.folderKind === "multibranch") {
       const state = this.scanState?.get({
@@ -367,7 +406,7 @@ export class JenkinsWorkbenchTreeDataProvider
         return decorateMultibranchScanItem(element, state);
       }
     }
-    return this.buildFollowPresentation?.getTreeItem(element) ?? element;
+    return this.buildFollowPresentation.getTreeItem(element);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through watch status callbacks
@@ -387,8 +426,11 @@ export class JenkinsWorkbenchTreeDataProvider
     return this.expansionResolver.buildExpansionPath(element);
   }
 
-  async resolveExpansionPath(path: TreeExpansionPath): Promise<TreeExpansionResolveResult> {
-    return this.expansionResolver.resolveExpansionPath(path);
+  async resolveExpansionPath(
+    path: TreeExpansionPath,
+    index?: ExpansionChildIndex
+  ): Promise<TreeExpansionResolveResult> {
+    return this.expansionResolver.resolveExpansionPath(path, index);
   }
 
   async resolveJobElement(
@@ -430,7 +472,7 @@ export class JenkinsWorkbenchTreeDataProvider
     const items = await this.childrenLoader.getChildren(element);
     const withParent = this.hierarchyState.withParent(element, items, trackRenderedItems);
     if (trackRenderedItems) {
-      this.buildFollowPresentation?.trackChildren(element, items);
+      this.buildFollowPresentation.trackChildren(element, items);
     }
     this.emitSummary();
     return withParent;

@@ -86,24 +86,26 @@ export function RelatedBuildsSection({
     onExpandedChange(value);
   };
 
+  const hasUpstream = relationships.upstream.length > 0;
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Related Builds</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div>
-          <h4 className="mb-1 text-xs font-semibold">Upstream builds</h4>
-          {relationships.upstream.length > 0 ? (
+      {hasUpstream ? (
+        <CardHeader>
+          <CardTitle>Related Builds</CardTitle>
+        </CardHeader>
+      ) : null}
+      <CardContent className={hasUpstream ? "space-y-3" : "space-y-2 p-3"}>
+        {hasUpstream ? (
+          <div>
+            <h4 className="mb-1 text-xs font-semibold">Upstream builds</h4>
+
             <RelatedBuildList
               builds={relationships.upstream}
               busy={navigationBusy}
               onOpenBuild={onOpenBuild}
             />
-          ) : (
-            <p className="text-xs text-muted-foreground">No upstream builds recorded.</p>
-          )}
-        </div>
+          </div>
+        ) : null}
         <Collapsible open={expanded} onOpenChange={changeExpanded}>
           <CollapsibleTrigger className="text-xs font-semibold">
             Downstream builds{relationships.searched ? ` (${relationships.downstream.length})` : ""}

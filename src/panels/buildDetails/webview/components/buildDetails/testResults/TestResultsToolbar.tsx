@@ -9,9 +9,11 @@ import type {
   BuildTestResultsViewModel,
   BuildTestsSummaryViewModel
 } from "../../../../shared/BuildDetailsContracts";
+import { useStickyHeight } from "../../../hooks/useStickyHeight";
 import type { TestStatusFilter } from "./testResultsTypes";
 
 export function TestResultsToolbar({
+  isActive,
   summary,
   results,
   statusFilter,
@@ -20,6 +22,7 @@ export function TestResultsToolbar({
   onQueryChange,
   onReloadWithLogs
 }: {
+  isActive: boolean;
   summary: BuildTestsSummaryViewModel;
   results: BuildTestResultsViewModel;
   statusFilter: TestStatusFilter;
@@ -28,8 +31,12 @@ export function TestResultsToolbar({
   onQueryChange: (value: string) => void;
   onReloadWithLogs: () => void;
 }) {
+  const toolbarRef = useStickyHeight<HTMLDivElement>("--test-toolbar-height", isActive);
   return (
-    <div className="sticky-header sticky-header--below-hero rounded border border-border bg-background/95 p-3 backdrop-blur">
+    <div
+      ref={toolbarRef}
+      className="sticky-header sticky-header--below-hero rounded border border-border bg-background/95 p-3 backdrop-blur"
+    >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <ToggleGroup

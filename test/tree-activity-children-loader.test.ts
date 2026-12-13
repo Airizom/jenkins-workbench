@@ -94,7 +94,6 @@ describe("TreeActivityChildrenLoader", () => {
         } as unknown as TreeJobUrlStateLoader,
         (kind, env, extra) => childrenCache.buildKey(env, kind, extra),
         {} as never,
-        () => ({}) as never,
         placeholders,
         () => undefined
       );
@@ -148,7 +147,6 @@ describe("TreeActivityChildrenLoader", () => {
       {} as TreeJobUrlStateLoader,
       (kind, env, extra) => `${env.scope}:${env.environmentId}:${kind}:${extra ?? ""}`,
       {} as never,
-      () => ({}) as never,
       placeholders,
       () => undefined
     );

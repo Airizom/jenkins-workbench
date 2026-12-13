@@ -18,9 +18,18 @@ export type TreeExpansionResolveResult = {
   pendingElement?: WorkbenchTreeElement;
 };
 
+/** Only shared by paths in one restore. Keys are parent instances (undefined for the root). */
+export type ExpansionChildIndex = Map<
+  WorkbenchTreeElement | undefined,
+  Map<string, WorkbenchTreeElement>
+>;
+
 export interface TreeExpansionResolver {
   buildExpansionPath(element: WorkbenchTreeElement): Promise<TreeExpansionPath | undefined>;
-  resolveExpansionPath(path: TreeExpansionPath): Promise<TreeExpansionResolveResult>;
+  resolveExpansionPath(
+    path: TreeExpansionPath,
+    index?: ExpansionChildIndex
+  ): Promise<TreeExpansionResolveResult>;
   onDidChangeTreeData: vscode.Event<WorkbenchTreeElement | undefined>;
 }
 

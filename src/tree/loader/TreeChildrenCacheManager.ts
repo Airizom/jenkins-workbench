@@ -135,12 +135,6 @@ export class TreeChildrenCacheManager {
     this.childrenCache.clearMatching(matches);
   }
 
-  clearChildrenCacheForKind(environment: JenkinsEnvironmentRef, kind: string): void {
-    const prefix = `${this.childrenCache.buildEnvironmentKey(environment)}:${kind}:`;
-    this.clearPendingAndLoadTokensByPrefix(prefix);
-    this.childrenCache.clearForEnvironmentKind(environment, kind);
-  }
-
   clearWorkspaceChildrenForJob(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,

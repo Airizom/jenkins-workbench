@@ -1,19 +1,40 @@
-import type {
-  BuildListFetchOptions,
-  JenkinsDataService,
-  JobSearchEntry
-} from "../../jenkins/JenkinsDataService";
+import type { JenkinsDataService, JobSearchEntry } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { PendingInputRefreshCoordinator } from "../../services/PendingInputRefreshCoordinator";
 import { runWithConcurrency } from "../../shared/concurrency";
 
 export interface AwaitingInputEnrichmentOptions {
-  buildListFetchOptions: BuildListFetchOptions;
   buildLookupLimit: number;
   lookupConcurrency: number;
+  isCurrent?: () => boolean;
 }
 
 type PendingInputSummaries = Awaited<ReturnType<PendingInputRefreshCoordinator["getSummaries"]>>;
+
+/** Only running URLs and flags are retained. A job can have several blocked runs. */
+export class ActivityInputs {
+  readonly buildsByJob = new Map<string, string[]>();
+  readonly awaiting = new Map<string, boolean>();
+
+  jobs(): Set<string> {
+    const jobs = new Set<string>();
+    for (const [jobUrl, urls] of this.buildsByJob) {
+      if (urls.some((url) => this.awaiting.get(url))) jobs.add(jobUrl);
+    }
+    return jobs;
+  }
+
+  apply(changes: ReadonlyMap<string, boolean>): boolean {
+    let changed = false;
+    for (const [url, awaiting] of changes) {
+      if (this.awaiting.has(url) && this.awaiting.get(url) !== awaiting) {
+        this.awaiting.set(url, awaiting);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
 
 export class AwaitingInputEnricher {
   constructor(
@@ -24,30 +45,27 @@ export class AwaitingInputEnricher {
   async findAwaitingInputJobUrls(
     environment: JenkinsEnvironmentRef,
     runningCandidates: JobSearchEntry[],
-    options: AwaitingInputEnrichmentOptions
+    options: AwaitingInputEnrichmentOptions,
+    inputs = new ActivityInputs()
   ): Promise<Set<string>> {
     if (runningCandidates.length === 0) {
       return new Set();
     }
 
-    const buildUrlsByJobUrl = await this.collectRunningBuildUrlsByJob(
+    await this.collectRunningBuildUrlsByJob(
       environment,
       runningCandidates,
-      options
+      options,
+      inputs.buildsByJob
     );
-    if (buildUrlsByJobUrl.size === 0) {
+    if (inputs.buildsByJob.size === 0 || options.isCurrent?.() === false) {
       return new Set();
     }
 
-    const summaries = await this.fetchPendingInputSummaries(
-      environment,
-      collectUniqueBuildUrls(buildUrlsByJobUrl)
-    );
-    if (!summaries) {
-      return new Set();
-    }
-
-    return selectJobUrlsAwaitingInput(buildUrlsByJobUrl, summaries);
+    const urls = collectUniqueBuildUrls(inputs.buildsByJob);
+    const summaries = await this.fetchPendingInputSummaries(environment, urls);
+    for (const url of urls) inputs.awaiting.set(url, summaries?.get(url)?.awaitingInput ?? false);
+    return inputs.jobs();
   }
 
   private async fetchPendingInputSummaries(
@@ -66,15 +84,17 @@ export class AwaitingInputEnricher {
   private async collectRunningBuildUrlsByJob(
     environment: JenkinsEnvironmentRef,
     runningCandidates: JobSearchEntry[],
-    options: AwaitingInputEnrichmentOptions
-  ): Promise<Map<string, string[]>> {
-    const buildUrlsByJobUrl = new Map<string, string[]>();
+    options: AwaitingInputEnrichmentOptions,
+    buildUrlsByJobUrl: Map<string, string[]>
+  ): Promise<void> {
     const buildListFetchOptions = {
-      ...options.buildListFetchOptions,
+      // Tooltip fields (parameters, causes and changesets) are never used here.
+      detailLevel: "summary" as const,
       // Pending-input checks need fresh build state, not TTL-cached lists.
       bypassCache: true
     };
     await runWithConcurrency(runningCandidates, options.lookupConcurrency, async (entry) => {
+      if (options.isCurrent?.() === false) return;
       try {
         const builds = await this.dataService.getBuildsForJob(
           environment,
@@ -95,7 +115,6 @@ export class AwaitingInputEnricher {
         // Activity should still load if one running job cannot be enriched.
       }
     });
-    return buildUrlsByJobUrl;
   }
 }
 
@@ -111,17 +130,4 @@ function collectUniqueBuildUrls(buildUrlsByJobUrl: ReadonlyMap<string, string[]>
     }
   }
   return buildUrls;
-}
-
-function selectJobUrlsAwaitingInput(
-  buildUrlsByJobUrl: ReadonlyMap<string, string[]>,
-  summaries: PendingInputSummaries
-): Set<string> {
-  const awaitingJobUrls = new Set<string>();
-  for (const [jobUrl, candidateBuildUrls] of buildUrlsByJobUrl) {
-    if (candidateBuildUrls.some((buildUrl) => summaries.get(buildUrl)?.awaitingInput)) {
-      awaitingJobUrls.add(jobUrl);
-    }
-  }
-  return awaitingJobUrls;
 }

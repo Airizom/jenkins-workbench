@@ -111,6 +111,7 @@ describe("discrete count configuration", () => {
     "jenkinsWorkbench.maxCacheEntries",
     "jenkinsWorkbench.activity.maxItemsPerGroup",
     "jenkinsWorkbench.activity.maxScanResults",
+    "jenkinsWorkbench.activity.maxFolderRequests",
     "jenkinsWorkbench.activity.jobSearchBatchSize",
     "jenkinsWorkbench.activity.pendingInputCandidateLimit",
     "jenkinsWorkbench.activity.pendingInputLookupConcurrency",

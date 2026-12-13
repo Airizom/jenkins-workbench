@@ -135,6 +135,7 @@ function fixture() {
         pendingInputLookupConcurrency: 2,
         pendingInputCandidateLimit: 2,
         pendingInputBuildLookupLimit: 5,
+        maxFolderRequests: 100,
         maxScanResults: 100,
         jobSearchBatchSize: 20
       }

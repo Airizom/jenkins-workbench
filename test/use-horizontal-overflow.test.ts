@@ -35,7 +35,17 @@ describe("useHorizontalOverflow", () => {
           disconnect() {}
         }
       );
-      vi.stubGlobal("ResizeObserver", undefined);
+      let onResize: (() => void) | undefined;
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback: () => void) {
+            onResize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        }
+      );
       vi.stubGlobal("document", {
         body: {
           classList: {
@@ -80,6 +90,13 @@ describe("useHorizontalOverflow", () => {
 
       onMutation([{ type: "attributes" }]);
       assert.equal(strip.scrollTo.mock.calls.length, 2);
+
+      assert.ok(onResize);
+      onResize();
+      assert.equal(strip.scrollTo.mock.calls.length, 2);
+      strip.clientWidth = 80;
+      onResize();
+      assert.deepEqual(strip.scrollTo.mock.lastCall, [{ left: 194, behavior: "auto" }]);
     }
   );
 });

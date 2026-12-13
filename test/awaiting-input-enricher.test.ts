@@ -38,7 +38,6 @@ function createEntry(name: string): JobSearchEntry {
 
 function createOptions(overrides: Partial<AwaitingInputEnrichmentOptions> = {}) {
   return {
-    buildListFetchOptions: { detailLevel: "summary" } as BuildListFetchOptions,
     buildLookupLimit: 5,
     lookupConcurrency: 2,
     ...overrides
@@ -128,7 +127,7 @@ describe("AwaitingInputEnricher.findAwaitingInputJobUrls", () => {
     assert.equal(summaryCalls.length, 0);
   });
 
-  it("forces bypassCache on build list lookups while keeping the other fetch options", async () => {
+  it("requests fresh summary builds without detailed tooltip fields", async () => {
     const job = createEntry("deploy");
     const { dataService, calls } = createDataService(new Map([[job.url, []]]));
     const { coordinator } = createCoordinator(new Map());

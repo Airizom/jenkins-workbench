@@ -171,6 +171,10 @@ export class ActivityFolderTreeItem extends vscode.TreeItem {
     this.id = ActivityFolderTreeItem.buildId(environment);
     this.contextValue = "activity";
     this.iconPath = PULSE_ICON;
+    this.updateSummary(summary);
+  }
+
+  updateSummary(summary?: ActivityDisplaySummary): void {
     this.description = summary ? formatActivitySummaryDescription(summary) : undefined;
     this.tooltip = summary
       ? formatActivitySummaryTooltip(summary)
@@ -345,11 +349,12 @@ function formatActivitySummaryDescription(summary: ActivityDisplaySummary): stri
       );
     }
   }
+  if (summary.scanLimited) parts.push("Partial scan");
   return parts.length > 0 ? parts.join(" • ") : "No activity";
 }
 
 function formatActivitySummaryTooltip(summary: ActivityDisplaySummary): string {
-  if (summary.displayedTotal === 0) {
+  if (!summary.scanLimited && summary.displayedTotal === 0) {
     return "No jobs are failing, unstable, running, or awaiting input.";
   }
   const parts: string[] = [];
@@ -360,6 +365,8 @@ function formatActivitySummaryTooltip(summary: ActivityDisplaySummary): string {
       );
     }
   }
+  if (summary.scanLimited)
+    parts.push("The scan reached its job or folder limit. More activity may exist.");
   if (summary.isTruncated) {
     parts.push("", "Lists are capped; + means more may exist.");
   }

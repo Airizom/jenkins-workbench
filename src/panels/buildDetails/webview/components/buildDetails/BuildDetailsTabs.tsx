@@ -1,5 +1,6 @@
-import type * as React from "react";
+import * as React from "react";
 import { TabCountBadge } from "../../../../shared/webview/components/TabCountBadge";
+import { TestStatusIcon } from "../../../../shared/webview/components/TestStatusIcon";
 import {
   Tabs,
   TabsContent,
@@ -8,7 +9,6 @@ import {
 } from "../../../../shared/webview/components/ui/tabs";
 import {
   AlertCircleIcon,
-  CheckCircleIcon,
   GaugeIcon,
   TerminalIcon,
   TestTubeIcon,
@@ -28,8 +28,9 @@ import type {
   PipelineNodeLogViewModel,
   PipelineStageViewModel
 } from "../../../shared/BuildDetailsContracts";
+import { useBuildDetailsTabScroll } from "../../hooks/useBuildDetailsTabScroll";
 import type { BuildDetailsTab } from "../../hooks/useBuildDetailsTabs";
-import { useTabsBarHeightVariable } from "../../hooks/useTabsBarHeightVariable";
+import { useStickyHeight } from "../../hooks/useStickyHeight";
 import type { ConsoleHtmlModel } from "../../lib/consoleHtml";
 import type { PendingInputProcessingAction } from "../../state/buildDetailsState";
 import { resolveBuildDetailsSelectedTab } from "./buildDetailsTabsModel";
@@ -41,6 +42,7 @@ import { PendingInputsSection } from "./PendingInputsSection";
 import { PipelineSection } from "./PipelineSection";
 import type { PipelineStageRequest } from "./pipelineSectionState";
 import { TestResultsSection } from "./TestResultsSection";
+import type { TestDestination } from "./testResults/testResultsTypes";
 import { describeTestOutcome } from "./testResults/testResultsUtils";
 
 const TAB_TRIGGER_CLASS = "group/tab text-xs";
@@ -119,13 +121,12 @@ function TestsTabStatus({
       />
     );
   }
-  if (summary.hasAnyResults) {
+  if (summary.hasAnyResults && summary.totalCount > 0) {
+    const { tone } = describeTestOutcome(summary);
     return (
       <>
-        <CheckCircleIcon className="h-3 w-3 text-success" />
-        <span className="sr-only">
-          ({describeTestOutcome(summary).tone === "skipped" ? "all skipped" : "no failures"})
-        </span>
+        <TestStatusIcon status={tone} size={12} />
+        <span className="sr-only">({tone === "skipped" ? "all skipped" : "no failures"})</span>
       </>
     );
   }
@@ -236,7 +237,16 @@ export function BuildDetailsTabs({
     hasPipelineStages,
     hasTests
   });
-  useTabsBarHeightVariable();
+  const tabsRef = useStickyHeight<HTMLDivElement>("--build-details-tabs-bar-height");
+  useBuildDetailsTabScroll(activeTab, buildUrl);
+
+  // A fresh request distinguishes a repeated shortcut from an ordinary tab
+  // switch, which should preserve the reader's query, filter and position.
+  const [testRequest, setTestRequest] = React.useState<{ destination: TestDestination }>();
+  const navigateFromOverview = (tab: BuildDetailsTab, destination?: TestDestination) => {
+    if (destination) setTestRequest({ destination });
+    onTabChange(tab);
+  };
 
   return (
     <Tabs
@@ -246,7 +256,7 @@ export function BuildDetailsTabs({
     >
       {/* Docked below the hero so tab switching stays reachable while reading a
        * long console log or test list. */}
-      <div className="build-details-tabs-bar">
+      <div ref={tabsRef} className="build-details-tabs-bar">
         <TabsList className="w-full justify-start">
           <TabsTrigger
             value="overview"
@@ -298,7 +308,11 @@ export function BuildDetailsTabs({
             <TabsTrigger
               value="tests"
               data-tab-value="tests"
-              title="Tests"
+              title={
+                describeTestOutcome(testsSummary).tone === "skipped"
+                  ? "Tests (all skipped)"
+                  : "Tests"
+              }
               className={TAB_TRIGGER_CLASS}
             >
               <TestTubeIcon className="h-3.5 w-3.5" />
@@ -324,7 +338,7 @@ export function BuildDetailsTabs({
           insights={insights}
           diagnostics={diagnostics}
           hasTests={hasTests}
-          onNavigateTab={onTabChange}
+          onNavigateTab={navigateFromOverview}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
           onArtifactAction={onArtifactAction}
           onOpenDiagnosticSource={onOpenDiagnosticSource}
@@ -385,6 +399,8 @@ export function BuildDetailsTabs({
       {hasTests ? (
         <TabsContent value="tests" className="space-y-3" forceMount>
           <TestResultsSection
+            isActive={activeTab === "tests"}
+            request={testRequest}
             buildUrl={buildUrl}
             summary={testsSummary}
             results={testResults}

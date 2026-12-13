@@ -174,6 +174,7 @@ export function NodeDetailsApp(): React.JSX.Element {
           <NodeDetailsAlerts
             errors={state.errors}
             refreshFailed={state.refreshFailed}
+            queueUnavailable={state.queuedWork === null}
             loading={state.loading}
             onRetry={handleRefresh}
           />

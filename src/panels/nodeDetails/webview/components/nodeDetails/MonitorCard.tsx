@@ -5,8 +5,8 @@ import {
   AccordionItem,
   AccordionTrigger
 } from "../../../../shared/webview/components/ui/accordion";
-import { ScrollArea } from "../../../../shared/webview/components/ui/scroll-area";
 import type { NodeMonitorViewModel } from "../../../shared/NodeDetailsContracts";
+import { JsonViewer } from "./JsonViewer";
 import { formatMonitorLabel } from "./monitorLabels";
 import { formatJson } from "./nodeDetailsUtils";
 import { OverviewCard } from "./OverviewCard";
@@ -37,22 +37,27 @@ export function MonitorCard({ icon, title, entries }: MonitorCardProps): React.J
               className="overflow-hidden rounded-md border border-border bg-surface-sunken transition-colors data-[state=open]:border-border-strong data-[state=open]:bg-surface-raised"
             >
               <AccordionTrigger className="w-full px-3 py-1.5 hover:bg-accent-soft">
-                <div className="flex flex-1 items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 wrap-anywhere">
                   <span className="text-xs text-muted-foreground" title={entry.key}>
                     {formatMonitorLabel(entry.key)}
                   </span>
-                  <span className="text-xs font-medium">{entry.summary}</span>
+                  <span
+                    className={
+                      entry.warning
+                        ? "text-right text-xs font-semibold text-warning-foreground"
+                        : "text-right text-xs font-medium"
+                    }
+                  >
+                    {entry.summary}
+                  </span>
                 </div>
               </AccordionTrigger>
               <AccordionContent className="border-t border-border px-3 pb-2 pt-2">
-                <ScrollArea
-                  orientation="both"
-                  className="max-h-48 rounded border border-border bg-muted-strong"
-                >
-                  <pre className="m-0 px-2.5 py-1.5 text-caption font-mono text-muted-foreground whitespace-pre">
-                    {formatJson(entry.raw)}
-                  </pre>
-                </ScrollArea>
+                <JsonViewer
+                  compact
+                  label={`${formatMonitorLabel(entry.key)} JSON`}
+                  text={formatJson(entry.raw)}
+                />
               </AccordionContent>
             </AccordionItem>
           ))}

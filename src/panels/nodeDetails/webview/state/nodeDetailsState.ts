@@ -59,11 +59,7 @@ const FALLBACK_STATE: NodeDetailsState = {
   manualLaunchLabel: undefined,
   executors: [],
   oneOffExecutors: [],
-  queuedWork: {
-    matchingQueueItems: [],
-    anyQueueItems: [],
-    selfLabelQueueItems: []
-  },
+  queuedWork: null,
   monitorData: [],
   loadStatistics: [],
   rawJson: "",

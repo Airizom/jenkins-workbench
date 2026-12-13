@@ -1,6 +1,10 @@
 import type * as vscode from "vscode";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
-import type { TreeExpansionPath, TreeExpansionResolveResult } from "./TreeDataProviderTypes";
+import type {
+  ExpansionChildIndex,
+  TreeExpansionPath,
+  TreeExpansionResolveResult
+} from "./TreeDataProviderTypes";
 import { getWorkbenchTreeElementId, isLoadingPlaceholder } from "./TreeDataProviderUtils";
 
 type TreeParentResolver = (
@@ -32,20 +36,23 @@ export class TreeDataProviderExpansionResolver {
     return path.length > 0 ? path.reverse() : undefined;
   }
 
-  async resolveExpansionPath(path: TreeExpansionPath): Promise<TreeExpansionResolveResult> {
+  async resolveExpansionPath(
+    path: TreeExpansionPath,
+    index: ExpansionChildIndex = new Map()
+  ): Promise<TreeExpansionResolveResult> {
     let parent: WorkbenchTreeElement | undefined;
 
     for (const id of path) {
-      const children = await this.getChildren(parent);
-      let match: WorkbenchTreeElement | undefined;
+      let siblings = index.get(parent);
       let pending = false;
-      for (const child of children) {
-        if (getWorkbenchTreeElementId(child) === id) {
-          match = child;
-          break;
-        }
-        pending ||= isLoadingPlaceholder(child);
+      if (!siblings) {
+        siblings = new Map();
+        index.set(parent, siblings);
+        pending = indexChildren(await this.getChildren(parent), siblings);
+        // Never retain a placeholder across a retry.
+        if (pending) index.delete(parent);
       }
+      const match = siblings.get(id);
       if (!match) {
         return {
           element: undefined,
@@ -58,4 +65,17 @@ export class TreeDataProviderExpansionResolver {
 
     return { element: parent, pending: false };
   }
+}
+
+function indexChildren(
+  children: WorkbenchTreeElement[],
+  siblings: Map<string, WorkbenchTreeElement>
+): boolean {
+  let pending = false;
+  for (const child of children) {
+    const id = getWorkbenchTreeElementId(child);
+    if (id) siblings.set(id, child);
+    pending ||= isLoadingPlaceholder(child);
+  }
+  return pending;
 }

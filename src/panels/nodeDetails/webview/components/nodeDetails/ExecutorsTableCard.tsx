@@ -68,7 +68,7 @@ export function ExecutorsTableCard({
 
   return (
     <div className="overflow-hidden rounded-lg border border-card-border bg-card shadow-sm">
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-raised px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-raised px-3 py-2">
         <div className="flex items-center gap-1.5">
           <CpuIcon className="h-3.5 w-3.5 text-muted-foreground" />
           <span className="text-xs font-medium">{title}</span>
@@ -103,7 +103,7 @@ export function ExecutorsTableCard({
                 <ToggleGroupItem value="idle">{freeLabel}</ToggleGroupItem>
               </ToggleGroup>
             </div>
-            <div className="sm:hidden w-[120px]">
+            <div className="sm:hidden w-24">
               <Select
                 value={activeFilter}
                 onValueChange={(value) => setFilter(value as ExecutorFilter)}
@@ -123,22 +123,22 @@ export function ExecutorsTableCard({
       </div>
       <div className="overflow-x-auto">
         {/* Fixed column widths keep the Executors and One-off tables aligned. */}
-        <Table className="table-fixed">
-          <TableHeader>
+        <Table className="table-fixed max-sm:block max-sm:[&_td]:p-0">
+          <TableHeader className="max-sm:sr-only">
             <TableRow>
               <TableHead className="w-7 py-1.5 pl-3 pr-0">
                 <span className="sr-only">Status</span>
               </TableHead>
-              <TableHead className="w-24 py-1.5 sm:w-28">Executor</TableHead>
+              <TableHead className="w-24 py-1.5 md:w-28">Executor</TableHead>
               <TableHead className="py-1.5">Build</TableHead>
-              <TableHead className="hidden w-24 py-1.5 md:table-cell">Duration</TableHead>
-              <TableHead className="w-24 py-1.5 sm:w-48">Progress</TableHead>
+              <TableHead className="w-24 py-1.5">Duration</TableHead>
+              <TableHead className="w-24 py-1.5 md:w-44">Progress</TableHead>
               <TableHead className="w-16 py-1.5">
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="max-sm:block">
             {filteredEntries.map((entry) => (
               <ExecutorTableRow
                 key={entry.id}

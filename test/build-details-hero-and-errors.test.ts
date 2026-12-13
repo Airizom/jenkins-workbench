@@ -366,11 +366,30 @@ describe("CoverageGlanceCard", () => {
 
   it("links to coverage details with a matching accessible name", () => {
     const html = renderToStaticMarkup(
-      createElement(CoverageGlanceCard, { coverageState: idle, onShowTests: () => undefined })
+      createElement(CoverageGlanceCard, {
+        coverageState: {
+          ...idle,
+          status: "available",
+          qualityGates: [{ name: "Lines", statusLabel: "Passed", statusClass: "success" }]
+        },
+        onShowCoverage: () => undefined
+      })
     );
-    assert.match(html, /Loading coverage results/);
     assert.match(html, />View coverage details</);
     assert.doesNotMatch(html, /aria-label="Open the Tests tab/);
+  });
+
+  it("omits the shortcut until there are gates or modified files to inspect", () => {
+    for (const status of ["idle", "loading", "unavailable", "error", "available"] as const) {
+      const html = renderToStaticMarkup(
+        createElement(CoverageGlanceCard, {
+          coverageState: { ...idle, status },
+          onShowCoverage: () => undefined
+        })
+      );
+      assert.doesNotMatch(html, /View coverage details/);
+      if (status === "idle") assert.match(html, /Loading coverage results/);
+    }
   });
 
   it("shows the error message with a failure border", () => {

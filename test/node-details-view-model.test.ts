@@ -21,11 +21,7 @@ describe("NodeDetailsViewModel", () => {
     assert.equal(viewModel.statusClass, "unknown");
     assert.equal(viewModel.activityLabel, "Not available");
     assert.equal(viewModel.executorsLabel, "Not available");
-    assert.deepEqual(viewModel.queuedWork, {
-      matchingQueueItems: [],
-      anyQueueItems: [],
-      selfLabelQueueItems: []
-    });
+    assert.equal(viewModel.queuedWork, null);
     assert.deepEqual(viewModel.errors, ["load failed"]);
     assert.equal(viewModel.advancedLoaded, false);
     assert.equal(viewModel.rawJson, "");
@@ -138,7 +134,7 @@ describe("NodeDetailsViewModel", () => {
     assert.equal(viewModel.executorsLabel, "1 of 2 busy");
     assert.equal(viewModel.canTakeOffline, true);
     assert.equal(viewModel.advancedLoaded, true);
-    assert.equal(viewModel.queuedWork.matchingQueueItems[0]?.name, "queued-job");
+    assert.equal(viewModel.queuedWork?.matchingQueueItems[0]?.name, "queued-job");
 
     assert.equal(viewModel.executors[0]?.id, "#0");
     assert.equal(viewModel.executors[0]?.progressPercent, 100);
@@ -261,5 +257,60 @@ describe("NodeDetailsViewModel", () => {
 
     assert.equal(viewModel.executorsLabel, "4 offline");
     assert.equal(viewModel.activityLabel, "Offline");
+  });
+});
+
+describe("Node Details monitor summaries", () => {
+  it("uses Jenkins thresholds and units and puts low space first", () => {
+    const disk = { size: 512 * 1024 ** 2, threshold: 1024, warningThreshold: 1024 ** 3 };
+    const { monitorData } = buildNodeDetailsViewModel({
+      details: {
+        displayName: "agent",
+        offline: false,
+        temporarilyOffline: false,
+        monitorData: {
+          "hudson.node_monitors.ClockMonitor": { diff: -30 },
+          "hudson.node_monitors.DiskSpaceMonitor": disk,
+          "hudson.node_monitors.TemporarySpaceMonitor": { size: 51_753_000_000 },
+          "hudson.node_monitors.ResponseTimeMonitor": { average: 0, timestamp: 100 },
+          "hudson.node_monitors.SwapSpaceMonitor": { availableSwapSpace: 2048 }
+        }
+      },
+      errors: []
+    });
+    assert.equal(monitorData[0].raw, disk);
+    assert.deepEqual(
+      monitorData.map(({ summary, warning }) => [summary, warning]),
+      [
+        ["Low space · 512 MiB free", true],
+        ["-30 ms offset", undefined],
+        ["0 ms", undefined],
+        ["2 KiB free", undefined],
+        ["48.2 GiB free", undefined]
+      ]
+    );
+  });
+
+  it("keeps unknown data inspectable and doesn't infer units from plugin field names", () => {
+    const { monitorData } = buildNodeDetailsViewModel({
+      details: {
+        displayName: "agent",
+        offline: false,
+        temporarilyOffline: false,
+        monitorData: {
+          _class: "metadata",
+          "hudson.node_monitors.SwapSpaceMonitor": { availableSwapSpace: -1 },
+          "hudson.node_monitors.TemporarySpaceMonitor": { size: 12, threshold: 12 },
+          "plugin.ResponseTimeMonitor": { average: 42 },
+          samples: [1]
+        }
+      },
+      errors: []
+    });
+    assert.deepEqual(
+      monitorData.map(({ summary }) => summary),
+      ["Not available", "12 B free", "1 field", "1 item"]
+    );
+    assert.deepEqual(monitorData[2].raw, { average: 42 });
   });
 });

@@ -6,10 +6,11 @@ import { ScopedCache } from "../services/ScopedCache";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
-import type { TreeActivityOptions } from "./ActivityTypes";
+import type { ActivityDisplaySummary, TreeActivityOptions } from "./ActivityTypes";
 import { ActivityCollector } from "./activity/ActivityCollector";
 import type { BuildTooltipOptions } from "./BuildTooltips";
 import { EnvironmentSummaryStore, type EnvironmentSummaryTotals } from "./EnvironmentSummaryStore";
+import { applyPendingInputChange, BuildTreeItem } from "./items/TreeBuildItems";
 import type { JobTreeItem, PipelineTreeItem } from "./items/TreeJobItems";
 import { PlaceholderTreeItem, type PlaceholderTreeItemOptions } from "./items/TreePlaceholderItem";
 import { InstanceTreeItem, type InstanceTreeItemIssue } from "./items/TreeRootItems";
@@ -73,7 +74,8 @@ export class JenkinsTreeChildrenLoader {
     private buildListFetchOptions: BuildListFetchOptions,
     pendingInputCoordinator: PendingInputRefreshCoordinator,
     private readonly notify: (element?: WorkbenchTreeElement) => void,
-    notifyEnvironment: (environment: JenkinsEnvironmentRef) => void
+    notifyEnvironment: (environment: JenkinsEnvironmentRef) => void,
+    notifyActivity: (environment: JenkinsEnvironmentRef, summary: ActivityDisplaySummary) => void
   ) {
     this.cacheManager = new TreeChildrenCacheManager(
       this.childrenCache,
@@ -100,9 +102,8 @@ export class JenkinsTreeChildrenLoader {
       jobUrlState,
       buildChildrenKey,
       this.activityOptions,
-      () => this.buildListFetchOptions,
       placeholders,
-      notifyEnvironment
+      notifyActivity
     );
     this.environmentLoader = new TreeEnvironmentChildrenLoader(
       this.store,
@@ -235,7 +236,10 @@ export class JenkinsTreeChildrenLoader {
     issue: InstanceTreeItemIssue
   ): void {
     const key = buildTreeEnvironmentKey(environment.scope, environment.environmentId);
-    if (this.environmentIssues.get(key)?.kind === issue.kind) {
+    // Auth takes precedence until refresh. Two cached failures must never toggle
+    // the environment badge (and trigger another root refresh) on every read.
+    const current = this.environmentIssues.get(key);
+    if (current && (current.kind === "auth" || current.kind === issue.kind)) {
       return;
     }
     this.environmentIssues.set(key, issue);
@@ -304,13 +308,25 @@ export class JenkinsTreeChildrenLoader {
     this.activityLoader.refreshActivityData(environment);
   }
 
-  clearBuildsCache(environment: JenkinsEnvironmentRef): void {
-    this.cacheManager.clearChildrenCacheForKind(environment, "builds");
+  isActivityLoading(environment: JenkinsEnvironmentRef): boolean {
+    return this.activityLoader.isLoading(environment);
   }
 
-  clearPendingInputDependentCaches(environment: JenkinsEnvironmentRef): void {
-    this.clearBuildsCache(environment);
-    this.activityLoader.clearActivityData(environment);
+  updatePendingInputs(
+    environment: JenkinsEnvironmentRef,
+    changes: ReadonlyMap<string, boolean>
+  ): void {
+    // A cold load can finish and receive an approval before VS Code replaces its
+    // placeholder. Keep those copies current too, without firing unrendered rows.
+    const prefix = this.buildChildrenKey("builds", environment);
+    for (const rows of this.childrenCache.values<WorkbenchTreeElement[]>(prefix)) {
+      for (const row of rows) {
+        if (row instanceof BuildTreeItem) {
+          applyPendingInputChange(row, environment, changes);
+        }
+      }
+    }
+    this.activityLoader.updateInputs(environment, changes);
   }
 
   invalidateBuildArtifacts(

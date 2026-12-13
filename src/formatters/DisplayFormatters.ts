@@ -5,11 +5,16 @@ export function formatNumber(value: number): string {
   return value.toLocaleString();
 }
 
+let timestampFormatter: Intl.DateTimeFormat | undefined;
+
 export function formatOptionalLocaleTimestamp(timestamp?: number): string {
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) {
     return "";
   }
-  return new Date(timestamp).toLocaleString(undefined, LOCALE_TIMESTAMP_OPTIONS);
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return date.toString();
+  timestampFormatter ??= new Intl.DateTimeFormat(undefined, LOCALE_TIMESTAMP_OPTIONS);
+  return timestampFormatter.format(date);
 }
 
 export function formatLocaleTimestampWithRelative(

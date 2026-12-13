@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
-import type { JenkinsArtifact } from "../../jenkins/JenkinsClient";
+import type { JenkinsArtifact, JenkinsBuild } from "../../jenkins/JenkinsClient";
 import type { BuildListFetchOptions, JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { PendingInputRefreshCoordinator } from "../../services/PendingInputRefreshCoordinator";
+import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildTooltipOptions } from "../BuildTooltips";
 import { ArtifactTreeItem, BuildTreeItem } from "../items/TreeBuildItems";
 import type { JobTreeItem, PipelineTreeItem } from "../items/TreeJobItems";
@@ -34,9 +35,12 @@ export interface BuildPageRequest {
 
 export class TreeBuildChildrenLoader {
   // Keyed by builds-children key (per tree section). Refreshes keep these counts so an expanded
-  // list does not shrink while it is being read; only a window reload resets them. A cached
-  // build list was always fetched with the job's current count: every change clears it.
+  // list does not shrink while it is being read.
   private readonly requestedBuildCounts = new Map<string, number>();
+
+  // Only extend the actual cached rows, so any intervening invalidation or expiry
+  // automatically discards the prefix. Never hold old rows alive for a future click.
+  private readonly extending = new WeakSet<WorkbenchTreeElement[]>();
 
   /** `buildLimit` is both the first page of builds and the size of each further page. */
   constructor(
@@ -74,10 +78,20 @@ export class TreeBuildChildrenLoader {
     bypassCache = false
   ): Promise<WorkbenchTreeElement[]> {
     const key = this.buildBuildsChildrenKey(element.environment, element.jobUrl, element.jobScope);
+    const cached = this.cacheManager.getCachedChildren<WorkbenchTreeElement[]>(key);
+    const prefix = cached && this.extending.delete(cached) ? cached : undefined;
+    if (prefix) this.cacheManager.clearChildrenCache(key);
     const items = await this.cacheManager.getOrLoadChildren(
       key,
       element,
-      () => this.loadBuildsForJob(element, resolveTreeItemLabel(element), bypassCache),
+      (isCurrent) =>
+        this.loadBuildsForJob(
+          element,
+          resolveTreeItemLabel(element),
+          bypassCache,
+          prefix,
+          isCurrent
+        ),
       "Loading builds..."
     );
     // Section reloads (Activity refreshes, Pinned, folders) replace job items while the cached
@@ -108,7 +122,12 @@ export class TreeBuildChildrenLoader {
       : current + this.buildLimit;
     if (next <= current) return false;
     this.setRequestedBuildCount(key, Math.min(next, MAX_TREE_BUILDS));
-    this.cacheManager.clearChildrenCache(key);
+    const cached = this.cacheManager.getCachedChildren<WorkbenchTreeElement[]>(key);
+    if (cached?.length && cached.every((item) => item instanceof BuildTreeItem)) {
+      this.extending.add(cached);
+    } else {
+      this.cacheManager.clearChildrenCache(key);
+    }
     return true;
   }
 
@@ -220,28 +239,45 @@ export class TreeBuildChildrenLoader {
 
   private async loadBuildsForJob(
     job: JobTreeItem | PipelineTreeItem,
-    jobNameHint?: string,
-    bypassCache = false
+    jobNameHint: string | undefined,
+    bypassCache: boolean,
+    cachedPrefix: WorkbenchTreeElement[] | undefined,
+    isCurrent: () => boolean
   ): Promise<WorkbenchTreeElement[]> {
     const { environment, jobUrl, jobScope } = job;
     const count = this.getRequestedBuildCount(
       this.buildBuildsChildrenKey(environment, jobUrl, jobScope)
     );
     try {
-      const builds = await this.dataService.getBuildsForJob(
-        environment,
-        treeJobRequestUrl(environment, jobUrl),
-        count,
-        {
-          ...this.getBuildListFetchOptions(),
-          ...(bypassCache && { bypassCache }),
-          // Build items show descriptions in their tooltips; other build lists skip the large field.
-          includeDescription: true,
-          // Jenkins caps the exported `builds` list at 100; an explicit offset reads `allBuilds`.
-          ...(count > this.buildLimit ? { offset: 0 } : {})
-        }
-      );
-      if (builds.length === 0) {
+      const requestUrl = treeJobRequestUrl(environment, jobUrl);
+      const options = { ...this.getBuildListFetchOptions(), includeDescription: true };
+      let builds: JenkinsBuild[] | undefined;
+      let prefix = cachedPrefix;
+      const anchor = prefix?.at(-1);
+      if (prefix && anchor instanceof BuildTreeItem && prefix.length < count) {
+        // Check the boundary against live history. A new run or deletion can shift
+        // offset ranges, in which case rebuild once from a consistent prefix.
+        const offset = prefix.length - 1;
+        const page = await this.dataService.getBuildsForJob(
+          environment,
+          requestUrl,
+          count - offset,
+          { ...options, offset, bypassCache: true }
+        );
+        if (!isCurrent()) return [];
+        builds = buildsAfterAnchor(page, anchor);
+      }
+      if (!builds) {
+        builds = await this.dataService.getBuildsForJob(environment, requestUrl, count, {
+          ...options,
+          // Use allBuilds beyond the first page and never cache overlapping prefixes.
+          ...(count > this.buildLimit && { offset: 0, bypassCache: true }),
+          ...(bypassCache && { bypassCache })
+        });
+        prefix = undefined;
+      }
+      if (!isCurrent()) return [];
+      if (!prefix && builds.length === 0) {
         return [
           this.placeholders.createEmptyPlaceholder(
             "No builds found.",
@@ -249,12 +285,9 @@ export class TreeBuildChildrenLoader {
           )
         ];
       }
-      const runningBuildUrls: string[] = [];
-      for (const build of builds) {
-        if (build.building && build.url) {
-          runningBuildUrls.push(build.url);
-        }
-      }
+      const runningBuildUrls = builds
+        .filter((build) => build.building && build.url)
+        .map((build) => build.url);
       const summariesByUrl =
         runningBuildUrls.length > 0
           ? await this.pendingInputCoordinator.getSummaries(environment, runningBuildUrls, {
@@ -262,7 +295,7 @@ export class TreeBuildChildrenLoader {
             })
           : undefined;
 
-      return builds.map((build) => {
+      const rows = builds.map((build) => {
         const summary = summariesByUrl?.get(build.url);
         return new BuildTreeItem(
           environment,
@@ -273,6 +306,7 @@ export class TreeBuildChildrenLoader {
           summary?.awaitingInput ?? false
         );
       });
+      return prefix ? [...prefix, ...rows] : rows;
     } catch (error) {
       return [this.placeholders.createErrorPlaceholder("Unable to load builds.", error)];
     }
@@ -295,4 +329,17 @@ export class TreeBuildChildrenLoader {
     }
     return artifacts;
   }
+}
+
+function buildsAfterAnchor(
+  page: JenkinsBuild[],
+  anchor: BuildTreeItem
+): JenkinsBuild[] | undefined {
+  const [first, ...remaining] = page;
+  if (!first || first.url !== anchor.buildUrl || first.number !== anchor.buildNumber) {
+    return undefined;
+  }
+  const queueId = isBuildQueueId(first.queueId) ? first.queueId : undefined;
+  if (queueId !== anchor.queueId) return undefined;
+  return remaining.every((build) => build.number < anchor.buildNumber) ? remaining : undefined;
 }

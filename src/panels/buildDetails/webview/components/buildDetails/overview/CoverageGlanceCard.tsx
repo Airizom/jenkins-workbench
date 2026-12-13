@@ -15,12 +15,12 @@ import { formatQualityGateBadgeLabel } from "../testResults/qualityGateBadgeLabe
 
 type CoverageGlanceCardProps = {
   coverageState: BuildDetailsCoverageStateViewModel;
-  onShowTests?: () => void;
+  onShowCoverage?: () => void;
 };
 /** Rendered for finished builds only; coverage is fetched once a build completes. */
 export function CoverageGlanceCard({
   coverageState,
-  onShowTests
+  onShowCoverage
 }: CoverageGlanceCardProps): React.JSX.Element | null {
   if (coverageState.status === "disabled") {
     return null;
@@ -42,13 +42,15 @@ export function CoverageGlanceCard({
       </CardHeader>
       <CardContent className="pb-4">
         {renderCoverageContent(coverageState)}
-        {onShowTests ? (
+        {onShowCoverage &&
+        coverageState.status === "available" &&
+        (coverageState.qualityGates.length > 0 || coverageState.modifiedFiles.length > 0) ? (
           <Button
             variant="link"
             size="sm"
             className="mt-3 text-xs"
-            onClick={onShowTests}
-            title="Opens the Tests tab"
+            onClick={onShowCoverage}
+            title="Show coverage in the Tests tab"
           >
             View coverage details
           </Button>

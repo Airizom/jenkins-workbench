@@ -1,4 +1,4 @@
-import { type JSX, memo } from "react";
+import { type JSX, memo, type Ref } from "react";
 import {
   type CoverageStatusClass,
   coverageStatusClassToVisualTone,
@@ -28,8 +28,10 @@ function describeQualityGatesPassed(
 }
 
 export function CoverageSection({
+  ref,
   coverageState
 }: {
+  ref?: Ref<HTMLElement>;
   coverageState: BuildDetailsCoverageStateViewModel;
 }) {
   const {
@@ -47,7 +49,7 @@ export function CoverageSection({
   }
 
   return (
-    <section className="space-y-3">
+    <section ref={ref} tabIndex={-1} aria-label="Coverage" className="space-y-3">
       <MetricsSummarySection
         icon={COVERAGE_ICON}
         title="Coverage"

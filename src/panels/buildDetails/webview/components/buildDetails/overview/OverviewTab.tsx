@@ -1,4 +1,6 @@
 import type * as React from "react";
+import { Button } from "../../../../../shared/webview/components/ui/button";
+import { isAnalysisBuildResult } from "../../../../../shared/webview/lib/statusStyles";
 import type {
   ArtifactAction,
   BuildDetailsCoverageStateViewModel,
@@ -11,6 +13,7 @@ import type {
 import type { BuildDetailsTab } from "../../../hooks/useBuildDetailsTabs";
 import { BuildFailureInsightsSection } from "../BuildFailureInsightsSection";
 import { hasVisibleInsights } from "../buildFailureInsightsVisibility";
+import type { TestDestination } from "../testResults/testResultsTypes";
 import { CoverageGlanceCard } from "./CoverageGlanceCard";
 import { OverviewSummaryCard } from "./OverviewSummaryCard";
 import { RelatedBuildsSection, type RelatedBuildsSectionProps } from "./RelatedBuildsSection";
@@ -31,45 +34,102 @@ type OverviewTabProps = {
   insights: BuildFailureInsightsViewModel;
   diagnostics: BuildDiagnosticsViewModel;
   hasTests: boolean;
-  onNavigateTab: (tab: BuildDetailsTab) => void;
+  onNavigateTab: (tab: BuildDetailsTab, destination?: TestDestination) => void;
   onDownloadAllArtifacts: () => void;
   onArtifactAction: (action: ArtifactAction, artifact: BuildFailureArtifact) => void;
   onOpenDiagnosticSource: (targetId: string) => void;
   onShowDiagnosticProblems: () => void;
   onConfigureBuildDiagnostics: () => void;
 };
-export function OverviewTab({
-  relatedBuilds,
-  resultLabel,
+
+function resolveOverviewLayout({
   resultClass,
-  durationLabel,
-  timestampLabel,
-  hasPipelineStages,
-  pipelineStages,
-  consoleText,
+  hasTests,
   testsSummary,
   coverageState,
-  insights,
   diagnostics,
-  hasTests,
-  onNavigateTab,
-  onDownloadAllArtifacts,
-  onArtifactAction,
-  onOpenDiagnosticSource,
-  onShowDiagnosticProblems,
-  onConfigureBuildDiagnostics
-}: OverviewTabProps): React.JSX.Element {
+  insights
+}: OverviewTabProps) {
   const isRunning = resultClass === "running";
-  const showTestsCard = hasTests && testsSummary.hasAnyResults;
-  // Coverage is only fetched once a build completes, so a running build would
-  // only ever show a placeholder here.
-  const showCoverageCard = !isRunning && coverageState.status !== "disabled";
-  const showInsights = hasVisibleInsights(resultClass, insights, diagnostics, !showTestsCard);
+  const tests = hasTests && testsSummary.hasAnyResults ? testsSummary : undefined;
+  // Coverage is fetched only once a build completes.
+  const coverage = !isRunning && coverageState.status !== "disabled" ? coverageState : undefined;
+  const hasFailures = Boolean(tests && tests.failedCount > 0);
+  const prioritizeAnalysis =
+    isAnalysisBuildResult(resultClass) && (diagnostics.items.length > 0 || !hasFailures);
+  const showInsights = hasVisibleInsights(resultClass, insights, diagnostics, !tests);
+  const showSummary = !isRunning && !tests && !coverage && !showInsights;
+  return { isRunning, tests, coverage, hasFailures, prioritizeAnalysis, showInsights, showSummary };
+}
 
+function renderMetrics(
+  { tests, coverage, hasFailures, prioritizeAnalysis }: ReturnType<typeof resolveOverviewLayout>,
+  { hasTests, onNavigateTab }: OverviewTabProps
+): React.JSX.Element | null {
+  if (!tests && !coverage) return null;
+  const showTests = () => onNavigateTab("tests", hasFailures ? "failed" : "all");
+  const showCoverage = () => onNavigateTab("tests", "coverage");
+  return (
+    <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+      {tests && (
+        <TestPassDonutCard
+          summary={tests}
+          onShowTests={prioritizeAnalysis && hasFailures ? undefined : showTests}
+        />
+      )}
+      {coverage && (
+        <CoverageGlanceCard
+          coverageState={coverage}
+          onShowCoverage={hasTests ? showCoverage : undefined}
+        />
+      )}
+    </div>
+  );
+}
+
+function renderAnalysisAction(
+  { hasFailures, prioritizeAnalysis }: ReturnType<typeof resolveOverviewLayout>,
+  onNavigateTab: OverviewTabProps["onNavigateTab"]
+): React.JSX.Element | null {
+  if (!prioritizeAnalysis) return null;
+  return (
+    <Button
+      variant="link"
+      size="sm"
+      className="text-xs"
+      onClick={() => (hasFailures ? onNavigateTab("tests", "failed") : onNavigateTab("console"))}
+    >
+      {hasFailures ? "View failed tests" : "View console"}
+    </Button>
+  );
+}
+
+export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
+  const {
+    relatedBuilds,
+    resultLabel,
+    resultClass,
+    durationLabel,
+    timestampLabel,
+    hasPipelineStages,
+    pipelineStages,
+    consoleText,
+    testsSummary,
+    insights,
+    diagnostics,
+    hasTests,
+    onNavigateTab,
+    onDownloadAllArtifacts,
+    onArtifactAction,
+    onOpenDiagnosticSource,
+    onShowDiagnosticProblems,
+    onConfigureBuildDiagnostics
+  } = props;
+  const layout = resolveOverviewLayout(props);
+  const metrics = renderMetrics(layout, props);
   return (
     <div className="space-y-3">
-      {relatedBuilds ? <RelatedBuildsSection {...relatedBuilds} /> : null}
-      {isRunning ? (
+      {layout.isRunning ? (
         <RunningProgressCard
           pipelineStages={pipelineStages}
           consoleText={consoleText}
@@ -77,20 +137,15 @@ export function OverviewTab({
           onNavigateTab={onNavigateTab}
         />
       ) : null}
-      <OverviewMetrics
-        showTestsCard={showTestsCard}
-        showCoverageCard={showCoverageCard}
-        testsSummary={testsSummary}
-        coverageState={coverageState}
-        onShowTests={() => onNavigateTab("tests")}
-        hasTests={hasTests}
-      />
-      {showInsights ? (
+      {layout.prioritizeAnalysis ? null : metrics}
+      {layout.showInsights ? (
         <BuildFailureInsightsSection
+          afterAnalysis={layout.prioritizeAnalysis ? metrics : null}
+          analysisAction={renderAnalysisAction(layout, onNavigateTab)}
           resultClass={resultClass}
           insights={insights}
           diagnostics={diagnostics}
-          showTestsSummary={!showTestsCard}
+          showTestsSummary={!layout.tests}
           hasTestsTab={hasTests}
           testReportUnavailable={testsSummary.detailsUnavailable}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
@@ -100,7 +155,7 @@ export function OverviewTab({
           onConfigureBuildDiagnostics={onConfigureBuildDiagnostics}
         />
       ) : null}
-      {!isRunning && !showTestsCard && !showCoverageCard && !showInsights ? (
+      {layout.showSummary ? (
         <OverviewSummaryCard
           resultLabel={resultLabel}
           resultClass={resultClass}
@@ -110,34 +165,7 @@ export function OverviewTab({
           onNavigateTab={onNavigateTab}
         />
       ) : null}
+      {relatedBuilds ? <RelatedBuildsSection {...relatedBuilds} /> : null}
     </div>
   );
-}
-
-function OverviewMetrics({
-  showTestsCard,
-  showCoverageCard,
-  testsSummary,
-  coverageState,
-  onShowTests,
-  hasTests
-}: Pick<OverviewTabProps, "testsSummary" | "coverageState"> & {
-  showTestsCard: boolean;
-  showCoverageCard: boolean;
-  onShowTests: () => void;
-  hasTests: boolean;
-}) {
-  return showTestsCard || showCoverageCard ? (
-    <div className="grid gap-3 lg:grid-cols-2">
-      {showTestsCard ? (
-        <TestPassDonutCard summary={testsSummary} onShowTests={onShowTests} />
-      ) : null}
-      {showCoverageCard ? (
-        <CoverageGlanceCard
-          coverageState={coverageState}
-          onShowTests={hasTests ? onShowTests : undefined}
-        />
-      ) : null}
-    </div>
-  ) : null;
 }

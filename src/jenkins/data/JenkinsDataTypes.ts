@@ -179,6 +179,9 @@ export interface JobSearchOptions {
   mode?: "cached" | "refresh";
   cancellation?: CancellationInput;
   maxResults?: number;
+  /** Optional budget for folder requests, including retries. Root reads are separate. */
+  maxFolderRequests?: number;
+  onLimitReached?: () => void;
   batchSize?: number;
   concurrency?: number;
   backoffBaseMs?: number;

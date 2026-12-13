@@ -18,7 +18,7 @@ import {
 
 type TestPassDonutCardProps = {
   summary: BuildTestsSummaryViewModel;
-  onShowTests: () => void;
+  onShowTests?: () => void;
 };
 export function TestPassDonutCard({
   summary,
@@ -70,15 +70,17 @@ export function TestPassDonutCard({
             {summary.summaryLabel}
           </div>
         )}
-        <Button
-          variant="link"
-          size="sm"
-          className="mt-3 text-xs"
-          onClick={onShowTests}
-          title="Opens the Tests tab"
-        >
-          {hasFailures ? "View failed tests" : "View test results"}
-        </Button>
+        {onShowTests ? (
+          <Button
+            variant="link"
+            size="sm"
+            className="mt-3 text-xs"
+            onClick={onShowTests}
+            title="Opens the Tests tab"
+          >
+            {hasFailures ? "View failed tests" : "View test results"}
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

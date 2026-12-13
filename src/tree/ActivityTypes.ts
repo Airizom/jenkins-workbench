@@ -17,6 +17,7 @@ export interface ActivityDisplayGroupSummary {
 
 export interface ActivityDisplaySummary {
   displayedTotal: number;
+  scanLimited?: boolean;
   limit: number;
   isTruncated: boolean;
   groups: ActivityDisplayGroupSummary[];
@@ -45,6 +46,7 @@ export interface ActivityViewModel {
 
 export interface ActivityCollectionOptions {
   maxScanResults: number;
+  maxFolderRequests: number;
   jobSearchBatchSize: number;
   pendingInputCandidateLimit: number;
   pendingInputLookupConcurrency: number;

@@ -2,6 +2,8 @@ import type { BuildTestCaseViewModel } from "../../../../shared/BuildDetailsCont
 
 export type TestStatusFilter = "all" | "failed" | "skipped" | "passed";
 
+export type TestDestination = "all" | "failed" | "coverage";
+
 export type EmptyStateIcon = "loading" | "info" | "empty" | "search";
 
 export interface TestResultsView {

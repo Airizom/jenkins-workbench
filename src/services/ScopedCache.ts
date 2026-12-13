@@ -20,15 +20,8 @@ export class ScopedCache {
     return this.cache.get<T>(key);
   }
 
-  values<T>(): T[] {
-    const values: T[] = [];
-    for (const key of this.cache.keys()) {
-      const value = this.cache.get<T>(key);
-      if (value !== undefined) {
-        values.push(value);
-      }
-    }
-    return values;
+  values<T>(prefix?: string): T[] {
+    return this.cache.values<T>(prefix);
   }
 
   set<T>(key: string, value: T): void {

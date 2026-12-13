@@ -3,6 +3,7 @@ import type { JenkinsBuild } from "../../jenkins/JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { getTreeBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import { formatJobUrlLabel } from "../../jenkins/urls";
+import { sameController } from "../../services/buildFollow/BuildFollowRegistry";
 import type { FollowedBuild } from "../../services/buildFollow/BuildFollowTypes";
 import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
 import { type BuildTooltipOptions, buildBuildTooltip } from "../BuildTooltips";
@@ -27,7 +28,9 @@ export class BuildTreeItem extends vscode.TreeItem {
   public readonly followTarget?: FollowedBuild;
   public readonly observedBuilding?: boolean;
   public readonly isBuilding: boolean;
-  public readonly awaitingInput: boolean;
+  public awaitingInput: boolean;
+  readonly #build: JenkinsBuild;
+  readonly #tooltipOptions?: BuildTooltipOptions;
   public readonly keptForever: boolean;
   public readonly jobNameHint?: string;
 
@@ -41,6 +44,8 @@ export class BuildTreeItem extends vscode.TreeItem {
   ) {
     const label = `#${build.number}`;
     super(label, vscode.TreeItemCollapsibleState.Collapsed);
+    this.#build = build;
+    this.#tooltipOptions = tooltipOptions;
     this.buildUrl = build.url;
     this.buildNumber = build.number;
     this.result = build.result;
@@ -64,6 +69,26 @@ export class BuildTreeItem extends vscode.TreeItem {
     }
     this.id = BuildTreeItem.buildId(environment, build.url, jobScope);
     this.keptForever = build.keepLog === true;
+    this.updatePresentation();
+    this.command = {
+      command: "jenkinsWorkbench.showBuildDetails",
+      title: "View Build Details",
+      arguments: [this]
+    };
+  }
+
+  resolveTooltip(): vscode.MarkdownString {
+    return buildBuildTooltip(this.#build, this.#tooltipOptions);
+  }
+
+  updateAwaitingInput(awaitingInput: boolean): boolean {
+    if (!this.isBuilding || this.awaitingInput === awaitingInput) return false;
+    this.awaitingInput = awaitingInput;
+    this.updatePresentation();
+    return true;
+  }
+
+  private updatePresentation(): void {
     // Space-separated tokens; package.json menus match each with /(^|\s)token(\s|$)/.
     const contextTokens = [this.isBuilding ? "buildRunning" : "build"];
     if (this.awaitingInput) {
@@ -73,15 +98,23 @@ export class BuildTreeItem extends vscode.TreeItem {
       contextTokens.push("keptForever");
     }
     this.contextValue = contextTokens.join(" ");
-    this.description = formatBuildDescription(build, awaitingInput);
-    this.iconPath = buildIcon(build, awaitingInput);
-    this.tooltip = buildBuildTooltip(build, tooltipOptions);
-    this.command = {
-      command: "jenkinsWorkbench.showBuildDetails",
-      title: "View Build Details",
-      arguments: [this]
-    };
+    this.description = formatBuildDescription(this.#build, this.awaitingInput);
+    this.iconPath = buildIcon(this.#build, this.awaitingInput);
   }
+}
+
+export function applyPendingInputChange(
+  row: BuildTreeItem,
+  environment: JenkinsEnvironmentRef,
+  changes: ReadonlyMap<string, boolean>
+): boolean {
+  if (!row.isBuilding) return false;
+  const value = changes.get(row.buildUrl);
+  return (
+    value !== undefined &&
+    sameController(environment, row.environment) &&
+    row.updateAwaitingInput(value)
+  );
 }
 
 export class ArtifactTreeItem extends vscode.TreeItem {

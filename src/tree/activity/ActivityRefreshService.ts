@@ -38,7 +38,7 @@ export class ActivityRefreshService {
     const previous = this.refreshStateByEnvironment.get(key);
     this.refreshStateByEnvironment.set(key, {
       environment,
-      lastRefreshAt: previous?.lastRefreshAt ?? 0
+      lastRefreshAt: previous?.lastRefreshAt ?? Date.now()
     });
   }
 

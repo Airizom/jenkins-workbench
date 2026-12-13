@@ -72,7 +72,7 @@ describe("ExecutorTableRow cells", () => {
     );
 
     assert.match(html, /<span class="sr-only">Offline<\/span>/);
-    assert.match(html, />Idle</);
+    assert.doesNotMatch(html, />Idle</);
   });
 
   it("shows progress with a percent fallback label", () => {

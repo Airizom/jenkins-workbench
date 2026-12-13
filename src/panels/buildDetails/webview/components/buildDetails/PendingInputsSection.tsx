@@ -74,64 +74,38 @@ export function PendingInputsSection({
         const handleAction = (action: ProcessingAction) => handleInputAction(input.id, action);
 
         return (
-          <div
+          <fieldset
             key={input.id}
-            className="rounded border border-warning-border overflow-hidden"
+            className="min-w-0 rounded border border-warning-border overflow-hidden"
+            aria-label={input.message}
             aria-busy={Boolean(processingAction)}
           >
-            <div className="flex items-start justify-between gap-3 bg-warning-surface px-3 py-2.5">
+            <div className="bg-warning-surface px-3 py-2.5">
               <div className="flex min-w-0 items-start gap-2">
                 <AlertCircleIcon className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-sm font-medium wrap-break-word">{input.message}</div>
                   {input.submitterLabel ? (
                     <div className="flex items-center gap-1 text-caption text-muted-foreground">
-                      <UserIcon className="h-3 w-3" />
-                      <span className="truncate">{input.submitterLabel}</span>
+                      <UserIcon className="h-3 w-3 shrink-0" />
+                      <span className="wrap-anywhere">{input.submitterLabel}</span>
                     </div>
                   ) : null}
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {input.requiresBrowser ? (
-                  <Button
-                    variant="default"
-                    size="sm"
-                    // Opening a page has no completion reply, so it skips processingActions.
-                    onClick={() => onOpenInJenkins(input.id)}
-                    disabled={Boolean(processingAction)}
-                    title={BROWSER_APPROVE_TITLE}
-                  >
-                    <ExternalLinkIcon className="h-3.5 w-3.5" />
-                    {BROWSER_APPROVE_LABEL}
-                  </Button>
-                ) : (
-                  <PendingInputActionButton
-                    action="approve"
-                    processingAction={processingAction}
-                    promptsForValues={input.parameters.length > 0}
-                    onAction={handleAction}
-                  />
-                )}
-                <PendingInputActionButton
-                  action="reject"
-                  processingAction={processingAction}
-                  onAction={handleAction}
-                />
-              </div>
             </div>
 
             {input.parameters.length > 0 ? (
-              <div className="border-t border-warning-border bg-card px-3 py-2.5 text-caption">
+              <div className="border-t border-warning-border bg-card px-3 py-2.5 text-caption wrap-anywhere">
                 <p className="m-0 mb-2 text-muted-foreground">
                   {describePendingInputParametersNote(input)}
                 </p>
-                <dl className="m-0 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+                <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)] sm:gap-y-1.5">
                   {input.parameters.map((param) => (
                     <React.Fragment key={`${input.id}-${param.name}`}>
-                      <dt className="flex items-center gap-1.5">
-                        <span className="font-mono font-medium truncate">{param.name}</span>
-                        <Badge variant="secondary" size="sm">
+                      <dt className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-medium">{param.name}</span>
+                        <Badge variant="secondary" size="sm" className="whitespace-normal">
                           {param.kind}
                         </Badge>
                         {param.requiresBrowser ? (
@@ -140,7 +114,7 @@ export function PendingInputsSection({
                           </Badge>
                         ) : null}
                       </dt>
-                      <dd className="m-0 min-w-0 text-muted-foreground wrap-break-word">
+                      <dd className="m-0 min-w-0 text-muted-foreground max-sm:mb-1.5">
                         {describePendingInputParameter(param)}
                       </dd>
                     </React.Fragment>
@@ -148,7 +122,34 @@ export function PendingInputsSection({
                 </dl>
               </div>
             ) : null}
-          </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-warning-border px-3 py-2.5">
+              {input.requiresBrowser ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  // Opening a page has no completion reply, so it skips processingActions.
+                  onClick={() => onOpenInJenkins(input.id)}
+                  disabled={Boolean(processingAction)}
+                  title={BROWSER_APPROVE_TITLE}
+                >
+                  <ExternalLinkIcon className="h-3.5 w-3.5" />
+                  {BROWSER_APPROVE_LABEL}
+                </Button>
+              ) : (
+                <PendingInputActionButton
+                  action="approve"
+                  processingAction={processingAction}
+                  promptsForValues={input.parameters.length > 0}
+                  onAction={handleAction}
+                />
+              )}
+              <PendingInputActionButton
+                action="reject"
+                processingAction={processingAction}
+                onAction={handleAction}
+              />
+            </div>
+          </fieldset>
         );
       })}
     </div>

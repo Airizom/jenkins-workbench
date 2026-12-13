@@ -310,9 +310,10 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
     ) => {
       fixture.requestedJobUrl = _jobUrl;
       fixture.buildRequests.push({ limit, offset: options?.offset });
-      if (!options?.bypassCache && fixture.cachedBuilds)
-        return fixture.cachedBuilds.slice(0, limit);
-      return fixture.builds.slice(0, limit);
+      const offset = options?.offset ?? 0;
+      const source =
+        !options?.bypassCache && fixture.cachedBuilds ? fixture.cachedBuilds : fixture.builds;
+      return source.slice(offset, offset + limit);
     },
     getBuildArtifacts: async () => {
       const loadIndex = fixture.artifactLoads;
@@ -335,6 +336,7 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
   const activityOptions = {
     maxItemsPerGroup: 10,
     collection: {
+      maxFolderRequests: 100,
       maxScanResults: 10,
       jobSearchBatchSize: 10,
       pendingInputCandidateLimit: 10,
@@ -1001,7 +1003,7 @@ describe("JenkinsWorkbenchTreeDataProvider reveal resolution", () => {
     assert.equal(reveal.mock.calls[1][0], build);
     assert.deepEqual(fixture.buildRequests, [
       { limit: 20, offset: undefined },
-      { limit: 140, offset: 0 }
+      { limit: 121, offset: 19 }
     ]);
     assert.equal(fixture.artifactLoads, 0);
     assert.equal(fixture.cacheClearsForEnvironment, 0);
@@ -1052,7 +1054,7 @@ describe("JenkinsWorkbenchTreeDataProvider reveal resolution", () => {
     await request(1);
     assert.deepEqual(fixture.buildRequests, [
       { limit: 20, offset: undefined },
-      { limit: 500, offset: 0 }
+      { limit: 481, offset: 19 }
     ]);
     assert.equal(asItem(reveal.mock.calls[0][0]).jobUrl, jobUrl);
     assert.deepEqual(reveal.mock.calls[0][1], { select: true, focus: true, expand: true });
@@ -1320,7 +1322,7 @@ describe("JenkinsWorkbenchTreeDataProvider presentation", () => {
     const expanded = await fixture.provider.getChildren(refreshedJob);
     assert.equal(expanded.filter((item) => asItem(item).contextValue === "build").length, 40);
     assert.equal(asItem(expanded.at(-2)).description, "Showing 40");
-    assert.deepEqual(fixture.buildRequests, [{ limit: 40, offset: 0 }]);
+    assert.deepEqual(fixture.buildRequests, [{ limit: 21, offset: 19 }]);
 
     fixture.provider.fullEnvironmentRefresh({
       environmentId: fixture.environmentRef.environmentId,

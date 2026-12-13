@@ -2,6 +2,7 @@ import {
   buildNodeActionCapabilities,
   type NodeActionEligibilityInput
 } from "../../../src/jenkins/nodeActionCapabilities";
+import { buildMonitorEntries } from "../../../src/panels/nodeDetails/NodeMonitorViewModel";
 import type { NodeDetailsViewModel } from "../../../src/panels/nodeDetails/shared/NodeDetailsContracts";
 
 const now = Date.now();
@@ -92,19 +93,11 @@ const online: NodeDetailsViewModel = {
     anyQueueItems: [],
     selfLabelQueueItems: []
   },
-  monitorData: [
-    {
-      key: "hudson.node_monitors.DiskSpaceMonitor",
-      summary: "48.2 GB free",
-      raw: { size: 51_753_000_000 }
-    },
-    { key: "hudson.node_monitors.ResponseTimeMonitor", summary: "42 ms", raw: { average: 42 } },
-    {
-      key: "hudson.node_monitors.ArchitectureMonitor",
-      summary: "Linux (amd64)",
-      raw: "Linux (amd64)"
-    }
-  ],
+  monitorData: buildMonitorEntries({
+    "hudson.node_monitors.DiskSpaceMonitor": { size: 51_753_000_000 },
+    "hudson.node_monitors.ResponseTimeMonitor": { average: 42 },
+    "hudson.node_monitors.ArchitectureMonitor": "Linux (amd64)"
+  }),
   loadStatistics: [],
   rawJson: JSON.stringify(
     { displayName: "build-agent-01", numExecutors: 4, offline: false },
@@ -225,5 +218,21 @@ export const nodeDetailsScenarios: Record<string, NodeDetailsViewModel> = {
   temporary,
   idle,
   refreshFailed,
+  queueUnavailable: {
+    ...online,
+    queuedWork: null,
+    errors: ["Unable to load queued work: HTTP 403"]
+  },
+  lowDisk: {
+    ...online,
+    monitorData: buildMonitorEntries({
+      "hudson.node_monitors.DiskSpaceMonitor": {
+        size: 510_000_000,
+        warningThreshold: 1_000_000_000
+      },
+      "hudson.node_monitors.ResponseTimeMonitor": { average: 42 },
+      "hudson.node_monitors.ClockMonitor": { diff: 50 }
+    })
+  },
   error
 };

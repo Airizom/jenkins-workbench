@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import type {
   BuildDetailsCoverageStateViewModel,
@@ -15,7 +15,10 @@ import {
   TestResultsToolbar,
   useTestResultsView
 } from "./testResults";
+import type { TestDestination } from "./testResults/testResultsTypes";
 export function TestResultsSection({
+  isActive = true,
+  request,
   buildUrl,
   summary,
   results,
@@ -23,6 +26,8 @@ export function TestResultsSection({
   onReloadWithLogs,
   onOpenSource
 }: {
+  isActive?: boolean;
+  request?: { destination: TestDestination };
   buildUrl?: string;
   summary: BuildTestsSummaryViewModel;
   results: BuildTestResultsViewModel;
@@ -35,6 +40,28 @@ export function TestResultsSection({
     results,
     failedCount: summary.failedCount
   });
+  const resultsRef = React.useRef<HTMLElement>(null);
+  const coverageRef = React.useRef<HTMLElement>(null);
+  const lastRequest = React.useRef(request);
+  const { setStatusFilter, setQuery } = testResultsView;
+  React.useLayoutEffect(() => {
+    if (!isActive || !request || request === lastRequest.current) return;
+    lastRequest.current = request;
+    const { destination } = request;
+    if (destination !== "coverage") {
+      setStatusFilter(destination);
+      setQuery("");
+    }
+    // Wait for the tab to be visible and the filtered rows to be committed.
+    const frame = requestAnimationFrame(() => {
+      const target = destination === "coverage" ? coverageRef.current : resultsRef.current;
+      if (!target?.getClientRects().length) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isActive, request, setStatusFilter, setQuery]);
+
   const emptyState = renderTestResultsEmptyState(
     results,
     summary,
@@ -47,6 +74,7 @@ export function TestResultsSection({
       <TestResultsSummaryCard summary={summary} />
 
       <TestResultsToolbar
+        isActive={isActive}
         summary={summary}
         results={results}
         statusFilter={testResultsView.statusFilter}
@@ -63,19 +91,20 @@ export function TestResultsSection({
         </div>
       ) : null}
 
-      {emptyState ?? (
-        <TestResultsList
-          summary={summary}
-          filteredItems={testResultsView.filteredItems}
-          visibleItems={testResultsView.visibleItems}
-          autoExpandIds={testResultsView.autoExpandIds}
-          hasMore={testResultsView.hasMore}
-          onShowMore={testResultsView.showMore}
-          onOpenSource={onOpenSource}
-        />
-      )}
-
-      <CoverageSection coverageState={coverageState} />
+      <section ref={resultsRef} aria-label="Test cases" tabIndex={-1}>
+        {emptyState ?? (
+          <TestResultsList
+            summary={summary}
+            filteredItems={testResultsView.filteredItems}
+            visibleItems={testResultsView.visibleItems}
+            autoExpandIds={testResultsView.autoExpandIds}
+            hasMore={testResultsView.hasMore}
+            onShowMore={testResultsView.showMore}
+            onOpenSource={onOpenSource}
+          />
+        )}
+      </section>
+      <CoverageSection ref={coverageRef} coverageState={coverageState} />
     </section>
   );
 }

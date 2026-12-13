@@ -1517,6 +1517,13 @@
           "maximum": 10000,
           "description": "Maximum Jenkins jobs to scan while collecting Activity groups."
         },
+        "jenkinsWorkbench.activity.maxFolderRequests": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Maximum folder requests per Activity scan, including retries. Increase this for Jenkins environments with many folders or multibranch projects."
+        },
         "jenkinsWorkbench.activity.jobSearchBatchSize": {
           "type": "integer",
           "default": 50,

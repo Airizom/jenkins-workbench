@@ -1,7 +1,11 @@
 import * as vscode from "vscode";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 import { retryOnTreeChange } from "./TreeChangeRetry";
-import type { TreeExpansionPath, TreeExpansionResolver } from "./TreeDataProviderTypes";
+import type {
+  ExpansionChildIndex,
+  TreeExpansionPath,
+  TreeExpansionResolver
+} from "./TreeDataProviderTypes";
 
 type ResolvePathOutcome = {
   element?: WorkbenchTreeElement;
@@ -61,16 +65,29 @@ export class TreeExpansionState implements vscode.Disposable {
     const sortedPaths = [...paths].sort((left, right) => left.length - right.length);
     const operationVersion = ++this.nextOperationVersion;
     this.inFlightOperationVersions.add(operationVersion);
+    const index: ExpansionChildIndex = new Map();
+    const subscription = this.treeDataProvider.onDidChangeTreeData((element) => {
+      if (!element?.id) {
+        index.clear();
+        return;
+      }
+      // Traversal may have created a different instance of the rendered row.
+      for (const parent of index.keys()) {
+        if (parent?.id === element.id) index.delete(parent);
+      }
+    });
     try {
-      await this.restoreSortedPaths(sortedPaths, operationVersion);
+      await this.restoreSortedPaths(sortedPaths, operationVersion, index);
     } finally {
+      subscription.dispose();
       this.endOperation(operationVersion);
     }
   }
 
   private async restoreSortedPaths(
     sortedPaths: TreeExpansionPath[],
-    operationVersion: number
+    operationVersion: number,
+    index: ExpansionChildIndex
   ): Promise<void> {
     for (const path of sortedPaths) {
       const key = this.buildKey(path);
@@ -83,7 +100,7 @@ export class TreeExpansionState implements vscode.Disposable {
       }
       this.expandedPaths.set(key, path);
       this.expandedPathVersions.set(key, operationVersion);
-      const outcome = await this.resolvePathWithRetry(path);
+      const outcome = await this.resolvePathWithRetry(path, index);
       if (!outcome.element) {
         if (!outcome.wasPending) {
           this.clearRestoredPath(key, operationVersion);
@@ -293,9 +310,12 @@ export class TreeExpansionState implements vscode.Disposable {
     return target;
   }
 
-  private async resolvePathWithRetry(path: TreeExpansionPath): Promise<ResolvePathOutcome> {
+  private async resolvePathWithRetry(
+    path: TreeExpansionPath,
+    index: ExpansionChildIndex
+  ): Promise<ResolvePathOutcome> {
     const result = await retryOnTreeChange({
-      operation: () => this.treeDataProvider.resolveExpansionPath(path),
+      operation: () => this.treeDataProvider.resolveExpansionPath(path, index),
       onDidChangeTreeData: this.treeDataProvider.onDidChangeTreeData,
       shouldRetry: (attempt) => !attempt.element && attempt.pending,
       getPendingElement: (attempt) => attempt.pendingElement,

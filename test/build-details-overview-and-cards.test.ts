@@ -7,6 +7,7 @@ import {
   type BuildFailureInsightsViewModel,
   type BuildTestsSummaryViewModel,
   EMPTY_BUILD_DIAGNOSTICS,
+  EMPTY_BUILD_RELATIONSHIPS,
   type PipelineStageViewModel
 } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
 import { BuildFailureArtifactsCard } from "../src/panels/buildDetails/webview/components/buildDetails/buildFailure/BuildFailureArtifactsCard";
@@ -76,6 +77,41 @@ function renderOverview(overrides: Partial<Parameters<typeof OverviewTab>[0]> = 
 }
 
 describe("OverviewTab", () => {
+  it("leads with diagnostics, then metrics and changes, with discovery last", () => {
+    const html = renderOverview({
+      resultClass: "failure",
+      hasTests: true,
+      testsSummary: { ...NO_TESTS, hasAnyResults: true, totalCount: 1, failedCount: 1 },
+      diagnostics: {
+        ...EMPTY_BUILD_DIAGNOSTICS,
+        status: "available",
+        items: [{ severity: "error", message: "Syntax error" }]
+      },
+      insights: {
+        ...NO_INSIGHTS,
+        changelogItems: [{ message: "Fix login", author: "Jane", commitId: "abc" }]
+      },
+      relatedBuilds: {
+        relationships: EMPTY_BUILD_RELATIONSHIPS,
+        onExpandedChange: () => undefined,
+        onRefresh: () => undefined,
+        onOpenBuild: () => undefined
+      }
+    });
+    assert.match(html, /View failed tests.*Syntax error.*>Tests<.*Fix login.*Downstream builds/);
+    assert.equal(html.match(/View failed tests/g)?.length, 1);
+    assert.doesNotMatch(html, /No upstream builds recorded/);
+  });
+
+  it("puts failed tests ahead of a pending diagnostic scan", () => {
+    const html = renderOverview({
+      resultClass: "failure",
+      hasTests: true,
+      testsSummary: { ...NO_TESTS, hasAnyResults: true, totalCount: 1, failedCount: 1 }
+    });
+    assert.match(html, /View failed tests.*Diagnostics/);
+  });
+
   it("falls back to a build summary instead of rendering blank", () => {
     const html = renderOverview();
     assert.match(html, />Build summary</);

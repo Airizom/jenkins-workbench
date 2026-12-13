@@ -18,6 +18,16 @@ export function QueuePreviewCard({
   onOpenExternal,
   onShowQueue
 }: QueuePreviewCardProps): React.JSX.Element {
+  const icon = <ClockIcon className="h-4 w-4" />;
+  if (queuedWork === null) {
+    return (
+      <OverviewCard icon={icon} title="Queue">
+        <p className="text-xs text-warning-foreground">
+          Queue unavailable. Matching builds are unknown.
+        </p>
+      </OverviewCard>
+    );
+  }
   const total = countQueuedWorkItems(queuedWork);
   // Matching-label items are the most relevant to this node, so they lead.
   const items = [
@@ -27,11 +37,7 @@ export function QueuePreviewCard({
   ].slice(0, PREVIEW_LIMIT);
 
   return (
-    <OverviewCard
-      icon={<ClockIcon className="h-4 w-4" />}
-      title="Queue"
-      meta={total > 0 ? `${total} waiting` : undefined}
-    >
+    <OverviewCard icon={icon} title="Queue" meta={total > 0 ? `${total} waiting` : undefined}>
       {items.length > 0 ? (
         <div className="divide-y divide-border">
           {items.map((item) => (

@@ -74,21 +74,15 @@
     );
   }
 
-  /* Extra specificity so this wins over the shared .sticky-header rule
-   * regardless of layer source order. Docks under the tab bar (whose height
-   * useTabsBarHeightVariable publishes) and stacks below it. */
-  .sticky-header.sticky-header--below-hero {
-    top: calc(var(--sticky-hero-offset, 0px) + var(--build-details-tabs-bar-height, 0px));
-    z-index: 4;
+  /* Reserve space for keyboard focus and explicit reveals. */
+  html {
+    --tabs-bottom: calc(var(--sticky-hero-offset, 0px) + var(--build-details-tabs-bar-height, 0px));
+    scroll-padding-top: calc(var(--tabs-bottom) + var(--test-toolbar-height, 0px) + 0.5rem);
   }
 
-  /* Keeps a revealed log pane clear of the docked hero and tab bar. */
-  .pipeline-log-pane {
-    scroll-margin-top: calc(
-      var(--sticky-hero-offset, 0px) +
-      var(--build-details-tabs-bar-height, 0px) +
-      0.5rem
-    );
+  .sticky-header.sticky-header--below-hero {
+    top: var(--tabs-bottom);
+    z-index: 4;
   }
 
   .console-output {
@@ -129,9 +123,8 @@
     transition: stroke-dashoffset 600ms ease;
   }
 
-  /* Below the `sm` breakpoint the hero, tab bar, and toolbars would together
-   * cover most of the viewport, so only the tab bar stays docked. */
-  @media (width < 40rem) {
+  /* Keep just the tabs pinned in narrow editors and short horizontal splits. */
+  @media (width < 40rem), (height < 40rem) {
     .sticky-header.build-details-hero,
     .sticky-header.sticky-header--below-hero {
       position: relative;
@@ -142,8 +135,8 @@
       top: 0;
     }
 
-    .pipeline-log-pane {
-      scroll-margin-top: calc(var(--build-details-tabs-bar-height, 0px) + 0.5rem);
+    html {
+      scroll-padding-top: calc(var(--build-details-tabs-bar-height, 0px) + 0.5rem);
     }
   }
 }

@@ -151,7 +151,11 @@ export function NodeDetailsHero({
                 ) : null}
               </div>
               <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
-                {showName ? <MetaItem>{name}</MetaItem> : null}
+                {showName ? (
+                  <MetaItem>
+                    <span className="wrap-anywhere">{name}</span>
+                  </MetaItem>
+                ) : null}
                 {description ? (
                   <MetaItem separated={showName}>
                     <span className="min-w-0 truncate" title={description}>
@@ -199,11 +203,12 @@ export function NodeDetailsHero({
               <NodeDetailsActions
                 disabled={loading}
                 canManageNode={canManageNode}
+                onTakeOffline={nodeAction?.type === "takeNodeOffline" ? onNodeAction : undefined}
                 canDisconnectAgent={canDisconnectAgent}
                 onAction={onManagementAction}
               />
             ) : null}
-            {nodeAction ? (
+            {nodeAction && (nodeAction.type === "bringNodeOnline" || !onManagementAction) ? (
               <Button
                 variant={nodeAction.type === "bringNodeOnline" ? "default" : "outline"}
                 size="sm"

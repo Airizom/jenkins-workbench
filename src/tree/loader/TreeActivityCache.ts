@@ -4,6 +4,7 @@ import {
   type ActivityDisplaySummary,
   type ActivityGroupKind
 } from "../ActivityTypes";
+import type { ActivitySnapshot } from "../activity/ActivityCollector";
 import type { WorkbenchTreeElement } from "../items/WorkbenchTreeElement";
 import { deleteTreeEnvironmentKeys } from "../TreeEnvironmentKeys";
 import {
@@ -12,9 +13,19 @@ import {
   type TreeChildrenKeyBuilder
 } from "./TreeCacheKeys";
 import type { TreeChildrenCacheManager } from "./TreeChildrenCacheManager";
+import type { JobUrlState } from "./TreeJobUrlStateLoader";
+
+interface ActivityState {
+  snapshot: ActivitySnapshot;
+  jobUrls: JobUrlState;
+  controllerUrl: string;
+}
 
 export class TreeActivityCache {
-  private readonly summaries = new Map<string, ActivityDisplaySummary>();
+  private readonly summaries = new Map<
+    string,
+    { summary: ActivityDisplaySummary; state?: ActivityState }
+  >();
   private readonly childKeys = new Set<string>();
 
   constructor(
@@ -23,11 +34,23 @@ export class TreeActivityCache {
   ) {}
 
   getSummary(environment: JenkinsEnvironmentRef): ActivityDisplaySummary | undefined {
-    return this.summaries.get(buildScopedEnvironmentKey(environment));
+    return this.summaries.get(buildScopedEnvironmentKey(environment))?.summary;
   }
 
-  setSummary(environment: JenkinsEnvironmentRef, summary: ActivityDisplaySummary): void {
-    this.summaries.set(buildScopedEnvironmentKey(environment), summary);
+  setSummary(
+    environment: JenkinsEnvironmentRef,
+    summary: ActivityDisplaySummary,
+    state?: ActivityState
+  ): void {
+    this.summaries.set(buildScopedEnvironmentKey(environment), { summary, state });
+  }
+
+  getState(environment: JenkinsEnvironmentRef): ActivityState | undefined {
+    return this.summaries.get(buildScopedEnvironmentKey(environment))?.state;
+  }
+
+  setRootChildren(environment: JenkinsEnvironmentRef, children: WorkbenchTreeElement[]): void {
+    this.cacheManager.setChildren(this.buildActivityRootChildrenKey(environment), children);
   }
 
   getGroupChildren(

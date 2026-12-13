@@ -147,12 +147,14 @@ export class JenkinsJobIndex {
         const maxResults = options?.maxResults;
         if (cached.complete) {
           const entries = maxResults ? cached.entries.slice(0, maxResults) : cached.entries;
+          if (entries.length < cached.entries.length) options?.onLimitReached?.();
           if (entries.length > 0) {
             yield entries;
           }
           return;
         }
         if (maxResults && cached.entries.length >= maxResults) {
+          options?.onLimitReached?.();
           yield cached.entries.slice(0, maxResults);
           return;
         }
@@ -219,6 +221,20 @@ export class JenkinsJobIndex {
       workQueue = queue;
       let pendingJobs = 0;
       let limitReached = false;
+      let folderLimitReached = false;
+      const bounded = Number.isFinite(options?.maxFolderRequests);
+      let remainingFolders = bounded
+        ? Math.max(0, Math.floor(options?.maxFolderRequests ?? 0))
+        : Infinity;
+      const readFolder = async (url: string) => {
+        if (limitReached) return [];
+        if (remainingFolders <= 0) {
+          folderLimitReached = true;
+          return [];
+        }
+        remainingFolders--;
+        return client.getFolderJobs(url);
+      };
 
       const results: JobSearchEntry[] = [];
       let batch: JobSearchEntry[] = [];
@@ -273,11 +289,31 @@ export class JenkinsJobIndex {
         return limitReached;
       };
 
-      for (const job of rootInfos) {
-        if (strategy.shouldInclude(job) || strategy.shouldTraverse(job)) {
-          enqueue(job, [this.toPathSegment(job)]);
+      // For bounded Activity scans, consume available leaves before asking
+      // Jenkins for more folders. Other searches keep their original ordering.
+      const visit = async (jobs: JenkinsJobInfo[], parent: JobPathSegment[]) => {
+        for (const job of jobs) {
+          if (limitReached || disposed) break;
+          const traverse = strategy.shouldTraverse(job);
+          if (!traverse && !strategy.shouldInclude(job)) continue;
+          if (
+            bounded &&
+            traverse &&
+            !strategy.shouldInclude(job) &&
+            pendingJobs >= remainingFolders + concurrency
+          ) {
+            folderLimitReached = true;
+            continue;
+          }
+          const path = [...parent, this.toPathSegment(job)];
+          if (bounded && !traverse) {
+            if (await addEntry(job, path)) break;
+          } else {
+            enqueue(job, path);
+          }
         }
-      }
+      };
+      await visit(rootInfos, []);
 
       if (maxResults <= 0) {
         markLimitReached();
@@ -311,16 +347,12 @@ export class JenkinsJobIndex {
               continue;
             }
 
-            const children = await fetchWithRetry(() => client.getFolderJobs(job.url));
-            const childInfos = mapJenkinsJobs(client, children);
-            for (const child of childInfos) {
-              if (!strategy.shouldInclude(child) && !strategy.shouldTraverse(child)) {
-                continue;
-              }
-
-              const childPath = [...path, this.toPathSegment(child)];
-              enqueue(child, childPath);
+            if (remainingFolders <= 0) {
+              folderLimitReached = true;
+              continue;
             }
+            const children = await fetchWithRetry(() => readFolder(job.url));
+            await visit(mapJenkinsJobs(client, children), path);
           } finally {
             pendingJobs -= 1;
             if (pendingJobs <= 0) {
@@ -351,6 +383,12 @@ export class JenkinsJobIndex {
 
       await flushBatch();
       throwIfStopped();
+      if (limitReached || folderLimitReached) options?.onLimitReached?.();
+      // A budget-limited traversal must not replace the shared search index.
+      if (folderLimitReached || (bounded && limitReached)) {
+        output.close();
+        return;
+      }
       cache.set(
         cacheKey,
         {

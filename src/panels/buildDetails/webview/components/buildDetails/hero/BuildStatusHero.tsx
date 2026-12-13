@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { ActionMenu } from "../../../../../shared/webview/components/ActionMenu";
 import { BuildResultStatusIcon } from "../../../../../shared/webview/components/BuildResultStatusIcon";
 import { ResultBadge } from "../../../../../shared/webview/components/ResultBadge";
@@ -26,6 +26,7 @@ import type {
   BuildNavigationViewModel,
   BuildTestsSummaryViewModel
 } from "../../../../shared/BuildDetailsContracts";
+import { useStickyHeight } from "../../../hooks/useStickyHeight";
 import { BuildDetailsMetaFields } from "../BuildDetailsMetaFields";
 import { AwaitingInputBanner } from "./AwaitingInputBanner";
 import { type AwaitingInputSummary } from "./awaitingInputSummary";
@@ -33,32 +34,6 @@ import { buildActionMenuItems } from "./buildActionMenu";
 import { describeTestsPill } from "./testsPill";
 
 const AWAITING_INPUT_LABEL = "Waiting for input";
-
-const { useEffect, useRef } = React;
-
-// Secondary sticky toolbars dock below the hero via this custom property.
-function useStickyHeroOffset(): React.RefObject<HTMLElement | null> {
-  const heroRef = useRef<HTMLElement>(null);
-
-  useEffect(() => {
-    const hero = heroRef.current;
-    if (!hero) {
-      return;
-    }
-    const publishOffset = () => {
-      document.documentElement.style.setProperty("--sticky-hero-offset", `${hero.offsetHeight}px`);
-    };
-    publishOffset();
-    const observer = new ResizeObserver(publishOffset);
-    observer.observe(hero);
-    return () => {
-      observer.disconnect();
-      document.documentElement.style.removeProperty("--sticky-hero-offset");
-    };
-  }, []);
-
-  return heroRef;
-}
 
 // A build paused on an input step is not making progress, so it drops the
 // running pulse and takes the same warning tone as its "Waiting for input" badge.
@@ -414,7 +389,7 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
 export function BuildStatusHero(props: BuildStatusHeroProps): React.JSX.Element {
   const { loading, children, ...contentProps } = props;
   const { resultClass, isRunning, awaitingInput } = contentProps;
-  const heroRef = useStickyHeroOffset();
+  const heroRef = useStickyHeight<HTMLElement>("--sticky-hero-offset");
   const paused = awaitingInput !== undefined;
   const resultStyle = resolveBuildResultStyle(paused ? PAUSED_VISUAL_CLASS : resultClass);
   const showActivity = (isRunning && !paused) || loading;

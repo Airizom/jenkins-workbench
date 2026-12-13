@@ -1,3 +1,4 @@
+import { isFiniteNumber } from "../../../shared/numbers";
 import type { OpenExternalMessage } from "../../../shared/runtimeGuards";
 import {
   asRecord,
@@ -146,7 +147,12 @@ function isNodeExecutorViewModel(value: unknown): boolean {
 }
 
 function isNodeMonitorViewModel(value: unknown): boolean {
-  return isPlainRecord(value) && typeof value.key === "string" && typeof value.summary === "string";
+  return (
+    isPlainRecord(value) &&
+    typeof value.key === "string" &&
+    typeof value.summary === "string" &&
+    (value.warning === undefined || typeof value.warning === "boolean")
+  );
 }
 
 export function isNodeDetailsViewModel(value: unknown): value is NodeDetailsViewModel {
@@ -173,10 +179,7 @@ export function isNodeDetailsViewModel(value: unknown): value is NodeDetailsView
   if (!REQUIRED_BOOLEAN_FIELDS.every((field) => typeof value[field] === "boolean")) {
     return false;
   }
-  if (
-    value.offlineSinceMs !== undefined &&
-    (typeof value.offlineSinceMs !== "number" || !Number.isFinite(value.offlineSinceMs))
-  ) {
+  if (value.offlineSinceMs !== undefined && !isFiniteNumber(value.offlineSinceMs)) {
     return false;
   }
   if (typeof value.statusClass !== "string" || !NODE_STATUS_CLASSES.has(value.statusClass)) {
@@ -194,6 +197,7 @@ export function isNodeDetailsViewModel(value: unknown): value is NodeDetailsView
     return false;
   }
   const queuedWork = value.queuedWork;
+  if (queuedWork === null) return true;
   if (!isPlainRecord(queuedWork)) {
     return false;
   }

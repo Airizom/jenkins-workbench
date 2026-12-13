@@ -166,7 +166,7 @@ describe("node management UI", () => {
     const items = (element.props as { actions: Array<{ run: () => void }> }).actions;
     assert.deepEqual(actions, []);
     for (const item of items) item.run();
-    assert.deepEqual(actions, ["editNodeLabels", "disconnectNodeAgent", "copyNode", "deleteNode"]);
+    assert.deepEqual(actions, ["editNodeLabels", "copyNode", "disconnectNodeAgent", "deleteNode"]);
   });
 
   it("renders plain text, log controls, truncation, and retry without executing markup", () => {
@@ -280,4 +280,27 @@ describe("node panel action target lifetime", () => {
     assert.equal(refreshes, 0);
     assert.equal(current["managementPending"], false);
   });
+});
+
+it("separates availability and destructive actions from edits and copies", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(NodeDetailsActions, {
+      disabled: false,
+      canManageNode: true,
+      canDisconnectAgent: true,
+      onTakeOffline: () => {},
+      onAction: () => {}
+    })
+  );
+  assert.match(html, /Edit labels.*Copy node.*<hr.*Take offline.*Disconnect agent.*Delete node/);
+});
+
+it("keeps the log status stable during background polling", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(NodeAgentLogSection, {
+      state: { ...emptyNodeAgentLogState(), text: "hello", loading: true }
+    })
+  );
+  assert.match(html, /Following recent output/);
+  assert.doesNotMatch(html, /Loading…/);
 });

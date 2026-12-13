@@ -368,6 +368,13 @@ export function getTreeActivityOptions(config: vscode.WorkspaceConfiguration): T
       definitions.MAX_ACTIVITY_ITEMS_PER_GROUP
     ),
     collection: {
+      maxFolderRequests: getClampedIntegerConfigValue(
+        config,
+        definitions.CONFIG_KEYS.activityMaxFolderRequests,
+        definitions.DEFAULT_ACTIVITY_MAX_FOLDER_REQUESTS,
+        definitions.MIN_ACTIVITY_MAX_FOLDER_REQUESTS,
+        definitions.MAX_ACTIVITY_MAX_FOLDER_REQUESTS
+      ),
       maxScanResults: getClampedIntegerConfigValue(
         config,
         definitions.CONFIG_KEYS.activityMaxScanResults,

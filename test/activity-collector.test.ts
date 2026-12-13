@@ -24,6 +24,7 @@ const coordinatorStub = {} as unknown as PendingInputRefreshCoordinator;
 interface IterateOptionsSnapshot {
   mode?: string;
   maxResults?: number;
+  maxFolderRequests?: number;
   batchSize?: number;
 }
 
@@ -55,6 +56,7 @@ function createDataService(batches: JobSearchEntry[][]): {
       iterateOptions.push({
         mode: options.mode,
         maxResults: options.maxResults,
+        maxFolderRequests: options.maxFolderRequests,
         batchSize: options.batchSize
       });
       for (const [index, batch] of batches.entries()) {
@@ -98,6 +100,7 @@ function createCollectorOptions(
     activityOptions: {
       maxItemsPerGroup: 2,
       collection: {
+        maxFolderRequests: 100,
         maxScanResults: 100,
         jobSearchBatchSize: 10,
         pendingInputCandidateLimit: 4,
@@ -107,7 +110,6 @@ function createCollectorOptions(
       },
       ...activityOverrides
     },
-    buildListFetchOptions: { detailLevel: "summary" },
     bypassCache
   };
 }
@@ -162,8 +164,12 @@ describe("ActivityCollector.collect", () => {
     const second = createCollector(batches);
     await second.collector.collect(environment, createCollectorOptions({ bypassCache: true }));
 
-    assert.deepEqual(first.iterateOptions, [{ mode: undefined, maxResults: 100, batchSize: 10 }]);
-    assert.deepEqual(second.iterateOptions, [{ mode: "refresh", maxResults: 100, batchSize: 10 }]);
+    assert.deepEqual(first.iterateOptions, [
+      { mode: undefined, maxResults: 100, maxFolderRequests: 100, batchSize: 10 }
+    ]);
+    assert.deepEqual(second.iterateOptions, [
+      { mode: "refresh", maxResults: 100, maxFolderRequests: 100, batchSize: 10 }
+    ]);
   });
 
   it("collects one extra entry per group so truncation is detectable", async () => {
@@ -212,6 +218,7 @@ describe("ActivityCollector.collect", () => {
       createCollectorOptions({
         maxItemsPerGroup: 1,
         collection: {
+          maxFolderRequests: 100,
           maxScanResults: 100,
           jobSearchBatchSize: 10,
           pendingInputCandidateLimit: 2,
@@ -241,6 +248,7 @@ describe("ActivityCollector.collect", () => {
       environment,
       createCollectorOptions({
         collection: {
+          maxFolderRequests: 100,
           maxScanResults: 100,
           jobSearchBatchSize: 10,
           pendingInputCandidateLimit: 2,
@@ -258,7 +266,6 @@ describe("ActivityCollector.collect", () => {
       ["running-1", "running-2"]
     );
     assert.deepEqual(enricherCalls[0].options, {
-      buildListFetchOptions: { detailLevel: "summary" },
       buildLookupLimit: 7,
       lookupConcurrency: 3
     });
@@ -293,6 +300,7 @@ describe("ActivityCollector.collect", () => {
       createCollectorOptions({
         maxItemsPerGroup: 2,
         collection: {
+          maxFolderRequests: 100,
           maxScanResults: 100,
           jobSearchBatchSize: 10,
           pendingInputCandidateLimit: 2,
@@ -328,6 +336,7 @@ describe("ActivityCollector.collect", () => {
       createCollectorOptions({
         maxItemsPerGroup: 5,
         collection: {
+          maxFolderRequests: 100,
           maxScanResults: 100,
           jobSearchBatchSize: 20,
           pendingInputCandidateLimit: 10,
@@ -361,6 +370,7 @@ describe("ActivityCollector.collect", () => {
       createCollectorOptions({
         maxItemsPerGroup: 2,
         collection: {
+          maxFolderRequests: 100,
           maxScanResults: 100,
           jobSearchBatchSize: 10,
           pendingInputCandidateLimit: 7,

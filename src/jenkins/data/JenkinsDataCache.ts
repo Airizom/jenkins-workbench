@@ -62,6 +62,17 @@ export class JenkinsDataCache {
     return Array.from(this.cache.keys()).filter((key) => this.has(key));
   }
 
+  /** Inspect live entries without promoting every match in the LRU. */
+  values<T>(prefix = ""): T[] {
+    const values: T[] = [];
+    for (const key of this.cache.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const entry = this.getEntry<T>(key);
+      if (entry) values.push(entry.value);
+    }
+    return values;
+  }
+
   get<T>(key: string): T | undefined {
     const entry = this.getEntry<T>(key);
     if (entry) {

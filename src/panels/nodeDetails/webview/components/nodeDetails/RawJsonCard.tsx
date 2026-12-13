@@ -6,8 +6,8 @@ import {
   CollapsibleTrigger
 } from "../../../../shared/webview/components/ui/collapsible";
 import { DisclosureChevron } from "../../../../shared/webview/components/ui/disclosure-chevron";
-import { ScrollArea } from "../../../../shared/webview/components/ui/scroll-area";
 import { CopyIcon } from "../../../../shared/webview/icons";
+import { JsonViewer } from "./JsonViewer";
 import { OVERVIEW_CARD_CLASS, OVERVIEW_CARD_HEADER_CLASS } from "./OverviewCard";
 
 const { useState } = React;
@@ -56,9 +56,7 @@ export function RawJsonCard({
       </div>
       <CollapsibleContent>
         {rawJson ? (
-          <ScrollArea orientation="both" className="max-h-72">
-            <pre className="m-0 px-3 py-2 text-caption font-mono whitespace-pre">{rawJson}</pre>
-          </ScrollArea>
+          <JsonViewer label="Raw node JSON" text={rawJson} />
         ) : (
           <div className="px-3 py-3 text-xs text-muted-foreground">No JSON payload available.</div>
         )}

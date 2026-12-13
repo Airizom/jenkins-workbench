@@ -17,6 +17,7 @@ export interface NodeExecutorViewModel extends NodeCapacityExecutorViewModel {
 export interface NodeMonitorViewModel {
   key: string;
   summary: string;
+  warning?: boolean;
   raw: unknown;
 }
 
@@ -60,7 +61,8 @@ export interface NodeDetailsViewModel {
   manualLaunchLabel?: string;
   executors: NodeExecutorViewModel[];
   oneOffExecutors: NodeExecutorViewModel[];
-  queuedWork: NodeQueuedWorkViewModel;
+  /** null means no queue snapshot was available. Empty arrays mean a successful lookup. */
+  queuedWork: NodeQueuedWorkViewModel | null;
   monitorData: NodeMonitorViewModel[];
   loadStatistics: NodeMonitorViewModel[];
   rawJson: string;
