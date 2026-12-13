@@ -102,7 +102,7 @@ export function PipelineNodeLogPane({
     <aside
       ref={paneRef}
       aria-label={`${kindLabel} log: ${targetName}`}
-      className="pipeline-log-pane overflow-hidden rounded-lg border border-card-border bg-card shadow-sm"
+      className="pipeline-log-pane overflow-hidden rounded-lg border border-card-border bg-card"
     >
       <ConsoleLogViewer
         text={log.text}
@@ -129,7 +129,7 @@ export function PipelineNodeLogPane({
         renderHeader={({ hasOutput, lineCount, openSearchToolbar, searchToggleRef }) => (
           <div className="flex flex-col gap-2 border-b border-border px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <div className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-caption font-semibold text-muted-foreground">
                 {kindLabel} log
               </div>
               <h3

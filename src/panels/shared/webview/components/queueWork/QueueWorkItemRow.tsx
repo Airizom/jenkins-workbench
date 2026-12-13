@@ -55,9 +55,11 @@ export function QueueWorkItemRow({
             the name is short or long enough to push the badges down. */}
         <TruncatedText text={item.name} className="text-sm font-medium" />
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge variant={item.stuck ? "failure" : item.blocked ? "warning" : "muted"}>
-            {item.statusLabel}
-          </Badge>
+          {item.stuck || item.blocked ? (
+            <Badge variant={item.stuck ? "failure" : "warning"}>{item.statusLabel}</Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">{item.statusLabel}</span>
+          )}
           {labelBadge === undefined ? (
             <Badge variant="outline" className="whitespace-normal wrap-anywhere rounded-md">
               {item.queuedForLabels.length > 0 ? item.queuedForLabels.join(", ") : "Any node"}

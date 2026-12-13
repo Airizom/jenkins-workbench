@@ -10,7 +10,7 @@ This document defines the exact steps the agent should perform when you need to 
 
 ## Prerequisites
 
-- Tools: Node 24+, `git`, `vsce` (optional local packaging), `gh` (optional manual release), `jq` (optional).
+- Tools: Node 26+, `git`, `vsce` (optional local packaging), `gh` (optional manual release), `jq` (optional).
 - Auth: permission to push to `main` and tags; `gh auth login` if creating releases manually.
 - CI secrets:
   - `VSCE_PAT` (Marketplace Personal Access Token) stored in GitHub Actions secrets.
@@ -22,7 +22,7 @@ This document defines the exact steps the agent should perform when you need to 
 - Ensure the working tree is clean: `git status -sb` should show no local changes or untracked files you plan to ship.
 - Make sure `main` is current: `git switch main` then `git pull --ff-only`.
 - Refresh tags before calculating the next version: `git fetch --tags`.
-- Confirm Node 24+: `node -v`.
+- Confirm Node 26+: `node -v`. Run `nvm install` to match the release workflow's `.nvmrc` pin.
 
 ## Standard Procedure
 

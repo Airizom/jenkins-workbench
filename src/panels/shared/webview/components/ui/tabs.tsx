@@ -83,7 +83,7 @@ export const TabsContent = React.forwardRef<
     ref={ref}
     className={cn(
       "mt-4 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-      "data-[state=inactive]:hidden data-[state=active]:animate-fade-up",
+      "data-[state=inactive]:hidden",
       className
     )}
     {...props}

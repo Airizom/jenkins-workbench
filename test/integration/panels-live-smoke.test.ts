@@ -33,7 +33,7 @@ function assertPanelAssets(panel: vscode.WebviewPanel, name: string): void {
   );
   assert.doesNotMatch(
     panel.webview.html,
-    /This panel couldn.t load|files are missing or damaged/,
+    /Couldn&#39;t load|files are missing or damaged/,
     `${name} rendered an asset error`
   );
 }

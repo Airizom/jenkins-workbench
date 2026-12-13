@@ -29,7 +29,7 @@ export interface NodeDetailsViewModel {
    * successfully loaded details (with that load's `updatedAt`).
    */
   refreshFailed: boolean;
-  /** Jenkins environment the node belongs to, shown as the hero eyebrow. */
+  /** Jenkins environment the node belongs to, shown with the node metadata. */
   environmentLabel: string;
   displayName: string;
   name: string;

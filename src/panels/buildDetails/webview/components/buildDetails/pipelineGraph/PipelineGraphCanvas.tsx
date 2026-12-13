@@ -1,5 +1,4 @@
 import * as React from "react";
-import { getResultBadgeClass } from "../../../../../shared/webview/components/resultBadgeClass";
 import { Button } from "../../../../../shared/webview/components/ui/button";
 import { MinusIcon, PlusIcon } from "../../../../../shared/webview/icons";
 import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
@@ -25,9 +24,8 @@ const KEYBOARD_PAN_STEP = 40;
 // The foreignObject clips anything drawn outside the node, so the focus
 // outline sits inside the border; the selection ring (styles.css) hugs it.
 const STAGE_NODE_BUTTON_BASE_CLASS =
-  "flex h-full w-full flex-col overflow-hidden rounded-xl border bg-card text-left " +
-  "transition duration-150 motion-reduce:transition-none " +
-  "hover:-translate-y-0.5 hover:shadow-lg motion-reduce:hover:translate-y-0 " +
+  "flex h-full w-full flex-col overflow-hidden rounded-md border bg-card text-left " +
+  "hover:outline-1 hover:-outline-offset-2 hover:outline-foreground " +
   "focus-visible:outline-2 focus-visible:-outline-offset-5 focus-visible:outline-ring";
 
 const IS_MAC_PLATFORM = /Mac|iPhone|iPad/i.test(
@@ -77,7 +75,7 @@ export function PipelineGraphCanvas({
   );
 
   return (
-    <div className="overflow-hidden rounded-lg border border-card-border bg-card shadow-sm">
+    <div className="overflow-hidden rounded-lg border border-card-border bg-card">
       <PipelineGraphToolbar onZoom={zoomBy} onFit={fit} />
       <div
         ref={containerRef}
@@ -96,17 +94,6 @@ export function PipelineGraphCanvas({
       >
         <svg className="h-full w-full">
           <title>Pipeline stage graph</title>
-          <defs>
-            <pattern id="pipeline-grid" width="36" height="36" patternUnits="userSpaceOnUse">
-              <path
-                d="M 36 0 L 0 0 0 36"
-                fill="none"
-                stroke="color-mix(in srgb, var(--border) 60%, transparent)"
-                strokeWidth="1"
-              />
-            </pattern>
-          </defs>
-          <rect x="0" y="0" width="100%" height="100%" fill="url(#pipeline-grid)" opacity="0.35" />
           <g
             transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.scale})`}
             style={{ transformOrigin: "0 0" }}
@@ -137,14 +124,7 @@ function PipelineGraphToolbar({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-raised px-3 py-2">
-      <div>
-        <div className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-          Pipeline graph
-        </div>
-        <div className="text-xs text-muted-foreground">
-          Drag or use arrow keys to pan. Selection syncs the inspector.
-        </div>
-      </div>
+      <span className="text-xs text-muted-foreground">Drag or use the arrow keys to pan.</span>
       <div className="flex items-center gap-1">
         <span className="mr-1 hidden text-caption text-muted-foreground sm:inline">
           {ZOOM_HINT}
@@ -431,14 +411,14 @@ const PipelineGraphStageNode = memo(function PipelineGraphStageNode({
   onSelect: (stageKey: string) => void;
   onKeyboardFocus: (node: PipelineGraphLayoutNode) => void;
 }) {
-  const statusClass = getResultBadgeClass(node.stage.statusClass);
   const statusIcon = getStageIcon(node.stage.statusClass);
   const branchCount = node.stage.parallelBranches.length;
   const stepCount = node.stage.stepsAll.length;
-  const accentWidth = Math.round(28 + node.durationRatio * 72);
-  const { borderColor, graphBackground: background } = resolveBuildResultStyle(
-    node.stage.statusClass
-  );
+  const {
+    borderColor,
+    graphBackground: background,
+    text
+  } = resolveBuildResultStyle(node.stage.statusClass);
 
   return (
     <foreignObject
@@ -452,10 +432,7 @@ const PipelineGraphStageNode = memo(function PipelineGraphStageNode({
         <button
           type="button"
           aria-pressed={selected}
-          className={cn(
-            STAGE_NODE_BUTTON_BASE_CLASS,
-            selected ? "pipeline-graph-node--selected" : "shadow-sm"
-          )}
+          className={cn(STAGE_NODE_BUTTON_BASE_CLASS, selected && "pipeline-graph-node--selected")}
           style={{
             borderColor,
             background
@@ -467,39 +444,16 @@ const PipelineGraphStageNode = memo(function PipelineGraphStageNode({
             }
           }}
         >
-          {/* Neutral so it never reads as progress or as the running (blue) state. */}
-          <div
-            aria-hidden="true"
-            className="h-1 rounded-full bg-muted-foreground/35"
-            style={{ width: `${accentWidth}%` }}
-            title={`Duration relative to the longest stage${
-              node.stage.durationLabel ? ` (${node.stage.durationLabel})` : ""
-            }`}
-          />
-          <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 py-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div
-                  className="truncate text-xs font-semibold text-foreground"
-                  title={node.stage.name || undefined}
-                >
-                  {node.stage.name || "Stage"}
-                </div>
-                <div className="truncate text-caption text-muted-foreground">
-                  {node.stage.durationLabel || "Unknown"}
-                </div>
-              </div>
-              <div
-                aria-hidden="true"
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs ${statusClass}`}
-              >
-                {statusIcon}
-              </div>
+          <div className="flex w-full min-h-0 flex-1 flex-col gap-1 px-3 py-2.5">
+            <div className="truncate text-xs font-semibold" title={node.stage.name || undefined}>
+              {node.stage.name || "Stage"}
+            </div>
+            <div className="truncate text-caption text-muted-foreground">
+              {node.stage.durationLabel || "Unknown"}
             </div>
             <div className="mt-auto flex items-center justify-between gap-2 text-caption">
-              <span
-                className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${statusClass}`}
-              >
+              <span className={cn("inline-flex shrink-0 items-center gap-1 font-medium", text)}>
+                <span aria-hidden="true">{statusIcon}</span>
                 {node.stage.statusLabel || "Unknown"}
               </span>
               <span className="truncate text-muted-foreground">

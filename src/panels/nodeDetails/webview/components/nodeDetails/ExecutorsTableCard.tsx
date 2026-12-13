@@ -67,7 +67,7 @@ export function ExecutorsTableCard({
   const freeLabel = formatFreeExecutorLabel(isOffline);
 
   return (
-    <div className="overflow-hidden rounded-lg border border-card-border bg-card shadow-sm">
+    <div className="overflow-hidden rounded-lg border border-card-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-raised px-3 py-2">
         <div className="flex items-center gap-1.5">
           <CpuIcon className="h-3.5 w-3.5 text-muted-foreground" />

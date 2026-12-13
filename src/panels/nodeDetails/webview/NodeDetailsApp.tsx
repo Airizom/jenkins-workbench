@@ -8,7 +8,7 @@ import { Button } from "../../shared/webview/components/ui/button";
 import { Toaster } from "../../shared/webview/components/ui/toaster";
 import { TooltipProvider } from "../../shared/webview/components/ui/tooltip";
 import { useOpenExternalMessage } from "../../shared/webview/hooks/useOpenExternalMessage";
-import { ExternalLinkIcon, ServerIcon } from "../../shared/webview/icons";
+import { ExternalLinkIcon } from "../../shared/webview/icons";
 import { resolveNodeStatusStyle } from "../../shared/webview/lib/statusStyles";
 import {
   getVsCodeState,
@@ -227,8 +227,7 @@ function NodeDetailsUnavailable({
     <div className="min-h-screen bg-background text-foreground">
       <PanelLoadingBar loading={state.loading} />
       <PanelHeader
-        eyebrowIcon={<ServerIcon className="h-3.5 w-3.5" />}
-        eyebrow={state.environmentLabel}
+        environmentLabel={state.environmentLabel}
         title="Node details unavailable"
         actions={
           state.url ? (

@@ -12,7 +12,7 @@ export type BuildResultStyle = {
   graphBackground: string;
   borderColor: string;
 };
-export type NodeStatusStyle = { badge: string; icon: string; accent: string };
+export type NodeStatusStyle = { badge: string; accent: string };
 
 function normalizeBuildResultClass(resultClass?: string): BuildResultClassKey {
   switch (resultClass) {
@@ -35,8 +35,7 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
     accent: "bg-success",
     stageNode: "border-success-border bg-success-soft text-success",
     connectorColor: "var(--success)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--success-soft) 60%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--success-soft) 30%, var(--card))",
     borderColor: "var(--success-border)"
   },
   failure: {
@@ -46,8 +45,7 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
     accent: "bg-failure",
     stageNode: "border-failure-border bg-failure-soft text-failure",
     connectorColor: "var(--failure)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--failure-soft) 75%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--failure-soft) 30%, var(--card))",
     borderColor: "var(--failure-border)"
   },
   unstable: {
@@ -57,8 +55,7 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
     accent: "bg-warning",
     stageNode: "border-warning-border bg-warning-soft text-warning",
     connectorColor: "var(--warning)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--warning-soft) 65%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--warning-soft) 30%, var(--card))",
     borderColor: "var(--warning-border)"
   },
   aborted: {
@@ -68,21 +65,19 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
     accent: "bg-aborted",
     stageNode: "border-aborted-border bg-aborted-soft text-aborted",
     connectorColor: "var(--aborted)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--aborted-soft) 70%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--aborted-soft) 30%, var(--card))",
     borderColor: "var(--aborted-border)"
   },
   // In-progress work uses the info (progress blue) tone so it never reads as
-  // unstable, including when reduced motion removes the pulse.
+  // unstable.
   running: {
     badge: "border-info-border bg-info-soft text-info-foreground",
     text: "text-info-foreground",
     iconText: "text-info",
     accent: "bg-info",
-    stageNode: "border-info-border bg-info-soft text-info animate-pulse",
+    stageNode: "border-info-border bg-info-soft text-info",
     connectorColor: "var(--info)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--info-soft) 65%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--info-soft) 30%, var(--card))",
     borderColor: "var(--info-border)"
   },
   neutral: {
@@ -92,8 +87,7 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
     accent: "bg-border",
     stageNode: "border-border bg-muted text-muted-foreground",
     connectorColor: "var(--border)",
-    graphBackground:
-      "linear-gradient(180deg, color-mix(in srgb, var(--muted-soft) 60%, var(--card)), var(--card))",
+    graphBackground: "color-mix(in srgb, var(--muted-soft) 30%, var(--card))",
     borderColor: "var(--border)"
   }
 };
@@ -101,29 +95,24 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
 const NODE_STATUS_STYLES: Record<NodeStatusClass, NodeStatusStyle> = {
   online: {
     badge: "border-success-border text-success-foreground bg-success-soft",
-    icon: "text-success",
     accent: "bg-success"
   },
   // Online with no work in progress is healthy, so it stays neutral; amber is
   // reserved for nodes that were taken temporarily offline.
   idle: {
     badge: "border-border text-muted-foreground bg-muted",
-    icon: "text-muted-foreground",
     accent: "bg-border-strong"
   },
   temporary: {
     badge: "border-warning-border text-warning-foreground bg-warning-soft",
-    icon: "text-warning",
     accent: "bg-warning"
   },
   offline: {
     badge: "border-failure-border text-failure-foreground bg-failure-soft",
-    icon: "text-failure",
     accent: "bg-failure"
   },
   unknown: {
     badge: "border-border text-foreground bg-muted",
-    icon: "text-muted-foreground",
     accent: "bg-border"
   }
 };

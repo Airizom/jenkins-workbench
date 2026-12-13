@@ -64,14 +64,13 @@ function createFakePanel() {
 describe("panel load-error view", () => {
   it("renders missing assets as a user-facing alert with developer details", () => {
     const html = renderPanelRestoreErrorHtml("vscode-resource:", {
-      ...createMissingPanelAssetsMessages({ title: "Build Details", panelLabel: "Build details" }),
+      ...createMissingPanelAssetsMessages("Build Details"),
       nonce: "abc",
       styleUris: []
     });
 
     assert.match(html, /<main class="jenkins-workbench-panel-message" role="alert">/);
-    assert.match(html, /<p class="jw-eyebrow">Build Details<\/p>/);
-    assert.match(html, /<h1>This panel couldn&#39;t load<\/h1>/);
+    assert.match(html, /<h1>Couldn&#39;t load Build Details<\/h1>/);
     assert.match(html, /missing or damaged/);
     assert.match(html, /reinstall Jenkins Workbench/);
     assert.match(
@@ -107,7 +106,7 @@ describe("panel load-error view", () => {
 
   it("restores panel state with a single acquireVsCodeApi call", () => {
     const html = renderPanelRestoreErrorHtml("vscode-resource:", {
-      ...createMissingPanelAssetsMessages({ title: "Node Details", panelLabel: "Node details" }),
+      ...createMissingPanelAssetsMessages("Node Details"),
       nonce: "abc",
       styleUris: [],
       panelState: { nodeUrl: "https://jenkins.example/computer/a/" }
@@ -122,10 +121,7 @@ describe("panel load-error view", () => {
 
   it("reloads the window from the error page button and registers the handler once", () => {
     const fake = createFakePanel();
-    const options = createMissingPanelAssetsMessages({
-      title: "Node Capacity",
-      panelLabel: "Node capacity"
-    });
+    const options = createMissingPanelAssetsMessages("Node Capacity");
     const panel = fake.panel as unknown as Parameters<
       typeof assignWebviewPanelManifestErrorHtml
     >[0];
@@ -173,6 +169,8 @@ describe("server-rendered loading skeleton", () => {
 
       assert.match(html, /<div role="status" aria-live="polite" aria-label="Loading"/);
       assert.match(html, /<span class="sr-only">Loading…<\/span>/);
+      assert.equal(html.match(/animate-progress-indeterminate/g)?.length, 1);
+      assert.doesNotMatch(html, /animate-pulse/);
     }
   );
 });
@@ -181,19 +179,20 @@ describe("loading skeleton layouts", () => {
   const render = (variant: Parameters<typeof renderLoadingSkeletonHtml>[0]) =>
     renderLoadingSkeletonHtml(variant);
 
-  it("gives Node Capacity its own header, six summary cards, and pool cards", () => {
+  it("gives Node Capacity its own header, three counts, an executor bar, and pool cards", () => {
     const html = render("capacity");
     assert.notEqual(html, render("node"));
     assert.match(html, /class="panel-header"/);
-    assert.equal(html.match(/rounded-lg border border-border bg-card px-3 py-2\.5/g)?.length, 6);
+    assert.equal(html.match(/h-7 w-10/g)?.length, 3);
+    assert.match(html, /h-1\.5 w-full rounded-full/);
     assert.equal(html.match(/rounded-lg border border-border bg-card px-4 py-3/g)?.length, 3);
     assert.doesNotMatch(html, /border-b border-border">\s*<div class="flex w-full flex-nowrap/);
   });
 
-  it("matches the Node Details hero: not sticky, 40px icon, utilization row", () => {
+  it("matches the Node Details hero: non-sticky title and utilization row", () => {
     const html = render("node");
     assert.doesNotMatch(html, /sticky-header/);
-    assert.match(html, /h-10 w-10/);
+    assert.match(html, /h-5 w-44/);
     assert.match(html, /max-w-\[280px\]/);
     assert.match(html, /md:grid-cols-2/);
   });
@@ -201,7 +200,7 @@ describe("loading skeleton layouts", () => {
   it("matches the Build Details hero and stage strip", () => {
     const html = render("build");
     assert.match(html, /sticky-header/);
-    assert.match(html, /h-10 w-10 shrink-0 rounded-xl/);
+    assert.match(html, /h-5 w-56/);
     assert.equal(html.match(/h-6 flex-1 max-w-\[150px\]/g)?.length, 5);
   });
 });

@@ -133,10 +133,7 @@ export function NodeDetailsOverviewSection({
             <dl className="m-0 grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1.5 text-xs">
               {connectionRows.map((row) => (
                 <div key={row.label} className="contents">
-                  <dt className="flex items-center gap-1.5 text-muted-foreground">
-                    <span aria-hidden="true">{row.icon}</span>
-                    {row.label}
-                  </dt>
+                  <dt className="text-muted-foreground">{row.label}</dt>
                   <dd className="m-0 font-medium">{row.value}</dd>
                 </div>
               ))}

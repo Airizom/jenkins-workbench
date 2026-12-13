@@ -107,8 +107,6 @@
     color: var(--muted-foreground);
     font-size: var(--text-caption);
     font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
   }
 
   .bc-stack-table td > * {

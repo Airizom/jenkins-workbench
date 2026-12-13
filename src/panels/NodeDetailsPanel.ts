@@ -299,10 +299,7 @@ export class NodeDetailsPanel {
       entryName: "nodeDetails",
       nonce: this.nonce,
       panelState,
-      errorOptions: createMissingPanelAssetsMessages({
-        title: "Node Details",
-        panelLabel: "Node details"
-      }),
+      errorOptions: createMissingPanelAssetsMessages("Node Details"),
       renderLoadingHtml
     });
     if (!assets) {

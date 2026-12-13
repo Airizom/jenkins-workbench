@@ -1,6 +1,4 @@
-import type * as React from "react";
 import { formatRelativeTimestampMs } from "../../../../../formatters/RelativeTimeFormatters";
-import { LaunchIcon, TerminalIcon, UserIcon } from "../../../../shared/webview/icons";
 import type { NodeDetailsState } from "../../state/nodeDetailsState";
 
 const STALE_AFTER_MS = 5 * 60 * 1000;
@@ -8,7 +6,6 @@ const STALE_AFTER_MS = 5 * 60 * 1000;
 export interface OverviewRow {
   label: string;
   value: string;
-  icon: React.JSX.Element;
 }
 
 /**
@@ -31,21 +28,18 @@ export function formatOfflineSince(
 export function buildConnectionRows(
   state: Pick<NodeDetailsState, "jnlpAgentLabel" | "launchSupportedLabel" | "manualLaunchLabel">
 ): OverviewRow[] {
-  const rows: Array<{ label: string; value?: string; icon: React.JSX.Element }> = [
+  const rows: Array<{ label: string; value?: string }> = [
     {
       label: "Inbound (JNLP) agent",
-      value: state.jnlpAgentLabel,
-      icon: <TerminalIcon className="h-3.5 w-3.5" />
+      value: state.jnlpAgentLabel
     },
     {
       label: "Launch supported",
-      value: state.launchSupportedLabel,
-      icon: <LaunchIcon className="h-3.5 w-3.5" />
+      value: state.launchSupportedLabel
     },
     {
       label: "Manual launch",
-      value: state.manualLaunchLabel,
-      icon: <UserIcon className="h-3.5 w-3.5" />
+      value: state.manualLaunchLabel
     }
   ];
   return rows.filter((row): row is OverviewRow => row.value !== undefined);

@@ -39,7 +39,7 @@ export function BranchCard({
 
   return (
     <Collapsible open={expanded} onOpenChange={setExpanded} className="group/branch">
-      <div className="overflow-hidden rounded border border-mutedBorder bg-muted-soft transition-colors group-data-[state=open]/branch:border-border group-data-[state=open]/branch:bg-muted-strong">
+      <div className="border-l-2 border-border transition-colors group-data-[state=open]/branch:border-border-strong">
         <div className="flex items-center gap-1.5 px-2.5 py-2 hover:bg-accent-soft">
           <CollapsibleTrigger asChild>
             <button

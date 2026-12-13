@@ -91,7 +91,7 @@ describe("history webview contract", () => {
       expect(html).toContain(">Selected<");
       expect(html).not.toContain("This build");
       expect(html).toContain('aria-label="Open build #3 details"');
-      expect(html).toContain("Builds · newest first");
+      expect(html).toContain('aria-sort="descending"');
       expect(html).not.toContain("Chronological");
       expect(html).toContain('aria-expanded="false"');
       expect(html).toContain("Open in Jenkins");
@@ -188,7 +188,7 @@ describe("history webview states", () => {
   }
   it("renders placeholder states before history is loaded", () => {
     const model = failingModel();
-    expect(render(model, { buildRunning: true })).toContain("Failure history compares finished");
+    expect(render(model, { buildRunning: true })).toContain("Available after the build completes");
     expect(render({ ...model, status: "idle" })).toContain("Load history");
     expect(render({ ...model, status: "idle", jobUrl: "" })).toContain("Loading history…");
     expect(render({ ...model, status: "paused", pausedReason: "hidden" })).toContain(">Resume<");
@@ -419,7 +419,7 @@ describe("history test ordering and labels", () => {
       })
     );
     expect(html).toContain(
-      "No test report for build #4. That build is left out of failure rates and transitions; it is not counted as a pass."
+      "No test report for build #4. Failure rates and transitions exclude this build."
     );
     // A truncated report leaves test-level gaps, which stay on the row.
     const truncated: HistoryViewModel = {

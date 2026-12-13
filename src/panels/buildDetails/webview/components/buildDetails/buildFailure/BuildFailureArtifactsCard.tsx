@@ -61,7 +61,7 @@ function ArtifactsList({
 }) {
   const keys = createUniqueListKeys(items, (item) => item.relativePath ?? item.name);
   return (
-    <ul className="list-none m-0 p-0 flex flex-col gap-1">
+    <ul className="list-none m-0 p-0 divide-y divide-border">
       {items.map((item, index) => {
         const displayName = item.name ?? "Artifact";
         const relativePath = item.relativePath ?? displayName;
@@ -70,10 +70,7 @@ function ArtifactsList({
         const showPath = Boolean(relativePath) && relativePath !== displayName;
         const artifactLabel = showPath ? `${displayName} (${relativePath})` : displayName;
         return (
-          <li
-            className="flex items-center justify-between gap-1.5 rounded border border-mutedBorder bg-muted-soft px-2 py-1.5"
-            key={keys[index]}
-          >
+          <li className="flex items-center justify-between gap-1.5 py-1.5" key={keys[index]}>
             <div className="flex min-w-0 items-start gap-1.5">
               <FileIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="min-w-0">

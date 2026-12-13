@@ -73,7 +73,7 @@ function SelectedStageInspector(props: SelectedStageInspectorProps) {
         {hasParallelBranches ? (
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <div className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-caption font-semibold text-muted-foreground">
                 Parallel Branches
               </div>
               {hasBranchSteps ? (
@@ -96,9 +96,7 @@ function SelectedStageInspector(props: SelectedStageInspectorProps) {
         {hasDirectSteps ? (
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <div className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-                Steps
-              </div>
+              <div className="text-caption font-semibold text-muted-foreground">Steps</div>
               <StepsVisibilityToggle showAll={showAllSteps} onShowAllChange={setShowAllSteps} />
             </div>
             {steps.length > 0 ? (
@@ -131,9 +129,7 @@ function StageInspectorHeader({
     <CardHeader className="gap-3 border-b border-border pb-4">
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
-          <div className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-            Stage inspector
-          </div>
+          <div className="text-caption font-semibold text-muted-foreground">Stage inspector</div>
           <CardTitle className="text-base break-words">{stage.name || "Stage"}</CardTitle>
           <div className="text-xs text-muted-foreground">{stage.durationLabel || "Unknown"}</div>
         </div>

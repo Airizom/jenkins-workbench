@@ -29,12 +29,12 @@ export function MonitorCard({ icon, title, entries }: MonitorCardProps): React.J
           Jenkins reported no {title.toLowerCase()} for this node.
         </div>
       ) : (
-        <Accordion type="multiple" className="space-y-1">
+        <Accordion type="multiple" className="divide-y divide-border">
           {entries.map((entry) => (
             <AccordionItem
               key={entry.key}
               value={entry.key}
-              className="overflow-hidden rounded-md border border-border bg-surface-sunken transition-colors data-[state=open]:border-border-strong data-[state=open]:bg-surface-raised"
+              className="data-[state=open]:bg-surface-raised"
             >
               <AccordionTrigger className="w-full px-3 py-1.5 hover:bg-accent-soft">
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-2 wrap-anywhere">

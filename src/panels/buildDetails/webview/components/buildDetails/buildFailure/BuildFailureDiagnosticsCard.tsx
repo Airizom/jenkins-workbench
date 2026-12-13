@@ -53,7 +53,7 @@ export function BuildFailureDiagnosticsCard({
         </span>
       ) : null}
       {visibleItems.length > 0 ? (
-        <ul className="space-y-1.5" aria-label="Build diagnostics">
+        <ul className="divide-y divide-border" aria-label="Build diagnostics">
           {visibleItems.map((item, index) => (
             <DiagnosticInsightRow
               item={item}
@@ -156,14 +156,13 @@ function DiagnosticInsightRow({
       ) : null}
     </span>
   );
-  const className =
-    "flex w-full min-w-0 items-start gap-2 rounded border border-border bg-muted-soft px-2 py-1.5 text-left";
+  const className = "flex w-full min-w-0 items-start gap-2 py-1.5 text-left";
   return (
     <li className="min-w-0">
       {item.targetId ? (
         <button
           type="button"
-          className={`${className} hover:border-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring`}
+          className={`${className} hover:bg-accent-soft focus-ring`}
           aria-describedby={OPENS_IN_EDITOR_HINT_ID}
           onClick={() => onOpenSource(item.targetId as string)}
         >

@@ -1,6 +1,5 @@
 import { ResultBadge } from "../../../../shared/webview/components/ResultBadge";
 import { Button } from "../../../../shared/webview/components/ui/button";
-import { Card } from "../../../../shared/webview/components/ui/card";
 
 import type { BuildCompareBuildViewModel } from "../../../shared/BuildCompareContracts";
 
@@ -23,16 +22,14 @@ export function BuildCard({
   onOpenDetails: (side: "baseline" | "target") => void;
 }) {
   return (
-    <Card className="flex min-w-0 flex-col gap-2 px-4 py-3">
+    <div className="flex min-w-0 flex-col gap-2 border-border first:border-b first:pb-3 sm:first:border-r sm:first:border-b-0 sm:first:pr-4 sm:first:pb-0">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
-          <p className="text-caption font-medium uppercase tracking-wider text-muted-foreground">
-            {build.roleLabel}
-          </p>
           <p
             className="flex min-w-0 items-baseline gap-1.5 text-sm font-semibold"
             title={build.displayName}
           >
+            <span className="text-xs font-medium text-muted-foreground">{build.roleLabel}</span>
             {showJob && build.jobDisplayName ? (
               <span className="min-w-0 [overflow-wrap:anywhere]">{build.jobDisplayName}</span>
             ) : null}
@@ -62,6 +59,6 @@ export function BuildCard({
           Open details
         </Button>
       </div>
-    </Card>
+    </div>
   );
 }

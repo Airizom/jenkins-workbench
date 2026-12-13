@@ -1,6 +1,5 @@
 import type * as React from "react";
 import { ActionMenu } from "../../../../../shared/webview/components/ActionMenu";
-import { BuildResultStatusIcon } from "../../../../../shared/webview/components/BuildResultStatusIcon";
 import { ResultBadge } from "../../../../../shared/webview/components/ResultBadge";
 import { Badge } from "../../../../../shared/webview/components/ui/badge";
 import { Button } from "../../../../../shared/webview/components/ui/button";
@@ -16,8 +15,7 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   LinkIcon,
-  LockIcon,
-  PauseCircleIcon
+  LockIcon
 } from "../../../../../shared/webview/icons";
 import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
@@ -35,38 +33,6 @@ import { describeTestsPill } from "./testsPill";
 
 const AWAITING_INPUT_LABEL = "Waiting for input";
 
-// A build paused on an input step is not making progress, so it drops the
-// running pulse and takes the same warning tone as its "Waiting for input" badge.
-const PAUSED_VISUAL_CLASS = "unstable";
-
-function HeroStatusGlyph({
-  resultClass,
-  isRunning,
-  paused
-}: {
-  resultClass: string;
-  isRunning: boolean;
-  paused: boolean;
-}): React.JSX.Element {
-  const resultStyle = resolveBuildResultStyle(paused ? PAUSED_VISUAL_CLASS : resultClass);
-  const iconClassName = cn("h-6 w-6", resultStyle.iconText);
-  return (
-    <div
-      className={cn(
-        "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border shadow-xs",
-        resultStyle.badge,
-        isRunning && !paused && "hero-status-glyph--running"
-      )}
-    >
-      {paused ? (
-        <PauseCircleIcon className={iconClassName} />
-      ) : (
-        <BuildResultStatusIcon status={resultClass} className={iconClassName} />
-      )}
-    </div>
-  );
-}
-
 type HeroMetaProps = {
   durationLabel: string;
   timestampLabel: string;
@@ -78,9 +44,6 @@ function HeroIdentity({
   buildNumber,
   badgeLabel,
   badgeStatus,
-  resultClass,
-  isRunning,
-  paused,
   keptForever,
   meta
 }: {
@@ -88,9 +51,6 @@ function HeroIdentity({
   buildNumber?: number;
   badgeLabel: string;
   badgeStatus: string;
-  resultClass: string;
-  isRunning: boolean;
-  paused: boolean;
   keptForever: boolean;
   meta: HeroMetaProps;
 }): React.JSX.Element {
@@ -100,39 +60,36 @@ function HeroIdentity({
   const name =
     suffix && suffix[1] === numberLabel ? displayName.slice(0, suffix.index) : displayName;
   return (
-    <div className="flex min-w-0 flex-[1_1_26rem] items-center gap-3">
-      <HeroStatusGlyph resultClass={resultClass} isRunning={isRunning} paused={paused} />
-      <div className="flex-1 min-w-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h1
-            className="flex min-w-0 max-w-full items-baseline gap-x-1 text-base font-semibold leading-tight sm:text-lg"
-            id="detail-title"
-            title={displayName}
-          >
-            {name && <span className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{name}</span>}
-            {numberLabel && <span className="shrink-0 tabular-nums"> {numberLabel}</span>}
-          </h1>
-          <ResultBadge
-            id="detail-result"
-            label={badgeLabel}
-            status={badgeStatus}
-            className="shrink-0"
-          />
-          {keptForever ? (
-            <Badge variant="muted" size="sm" id="detail-kept-forever" className="shrink-0">
-              <LockIcon className="h-3 w-3" />
-              Kept forever
-            </Badge>
-          ) : null}
-        </div>
-        {/* No dot separators: when the row wraps one would dangle at a line end,
-         * and each item's icon already marks where it starts. */}
-        <BuildDetailsMetaFields
-          {...meta}
-          showSeparators={false}
-          className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-muted-foreground"
+    <div className="min-w-0 flex-[1_1_26rem]">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+        <h1
+          className="flex min-w-0 max-w-full items-baseline gap-x-1 text-base font-semibold leading-tight sm:text-lg"
+          id="detail-title"
+          title={displayName}
+        >
+          {name && <span className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{name}</span>}
+          {numberLabel && <span className="shrink-0 tabular-nums"> {numberLabel}</span>}
+        </h1>
+        <ResultBadge
+          id="detail-result"
+          label={badgeLabel}
+          status={badgeStatus}
+          className="shrink-0"
         />
+        {keptForever ? (
+          <Badge variant="muted" size="sm" id="detail-kept-forever" className="shrink-0">
+            <LockIcon className="h-3 w-3" />
+            Kept forever
+          </Badge>
+        ) : null}
       </div>
+      {/* No dot separators: when the row wraps one would dangle at a line end,
+       * and each item's icon already marks where it starts. */}
+      <BuildDetailsMetaFields
+        {...meta}
+        showSeparators={false}
+        className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-muted-foreground"
+      />
     </div>
   );
 }
@@ -216,12 +173,9 @@ function HeroActions({
         </Badge>
       ) : null}
       {stageCount > 0 ? (
-        <Badge
-          variant="outline"
-          className="hidden sm:inline-flex text-caption font-medium border-border bg-muted-strong text-foreground"
-        >
+        <span className="hidden sm:inline text-xs text-muted-foreground">
           {stageCount === 1 ? "1 stage" : `${stageCount} stages`}
-        </Badge>
+        </span>
       ) : null}
       {followAction && (
         <HeroIconAction
@@ -314,7 +268,7 @@ function resolveHeroBadge(
 type HeroContentProps = Omit<BuildStatusHeroProps, "loading" | "children">;
 
 function HeroContent(props: HeroContentProps): React.JSX.Element {
-  const { resultClass, isRunning, awaitingInput } = props;
+  const { resultClass, awaitingInput } = props;
   const badge = resolveHeroBadge(awaitingInput, props.resultLabel, resultClass);
   const meta: HeroMetaProps = {
     durationLabel: props.durationLabel,
@@ -350,9 +304,6 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           buildNumber={props.buildNumber}
           badgeLabel={badge.label}
           badgeStatus={badge.status}
-          resultClass={resultClass}
-          isRunning={isRunning}
-          paused={awaitingInput !== undefined}
           keptForever={props.keptForever}
           meta={meta}
         />
@@ -391,7 +342,7 @@ export function BuildStatusHero(props: BuildStatusHeroProps): React.JSX.Element 
   const { resultClass, isRunning, awaitingInput } = contentProps;
   const heroRef = useStickyHeight<HTMLElement>("--sticky-hero-offset");
   const paused = awaitingInput !== undefined;
-  const resultStyle = resolveBuildResultStyle(paused ? PAUSED_VISUAL_CLASS : resultClass);
+  const resultStyle = resolveBuildResultStyle(paused ? "unstable" : resultClass);
   const showActivity = (isRunning && !paused) || loading;
 
   return (
@@ -403,15 +354,8 @@ export function BuildStatusHero(props: BuildStatusHeroProps): React.JSX.Element 
           className="h-px rounded-none"
         />
       ) : null}
-      <div
-        style={{
-          background: resultStyle.graphBackground,
-          borderBottom: `1px solid ${resultStyle.borderColor}`
-        }}
-      >
-        <HeroContent {...contentProps} />
-        {children}
-      </div>
+      <HeroContent {...contentProps} />
+      {children}
       <div className={cn("h-0.5", resultStyle.accent)} />
     </header>
   );

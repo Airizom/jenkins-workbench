@@ -130,7 +130,7 @@ export class JobHistoryPanelLauncher implements vscode.Disposable {
         panel,
         this.extensionUri,
         "jobHistory",
-        createMissingPanelAssetsMessages({ title: "Job History", panelLabel: "Job History" })
+        createMissingPanelAssetsMessages("Job History")
       );
       return;
     }

@@ -44,8 +44,8 @@ export function PipelineGraphSection({
 
   if (!activeLayout) {
     return (
-      <div className="rounded-lg border border-card-border bg-card px-4 py-8 text-center text-sm text-muted-foreground shadow-sm">
-        Building graph layout from current stage data…
+      <div className="rounded-lg border border-card-border bg-card px-4 py-8 text-center text-sm text-muted-foreground">
+        Loading pipeline graph…
       </div>
     );
   }

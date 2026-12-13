@@ -2,9 +2,7 @@ import type * as React from "react";
 import { cn } from "../lib/utils";
 
 type PanelHeaderProps = {
-  /** Small context line above the title, e.g. the Jenkins environment. */
-  eyebrow?: React.ReactNode;
-  eyebrowIcon?: React.ReactNode;
+  environmentLabel?: string;
   title: React.ReactNode;
   /**
    * Native tooltip with the full title. Defaults to `title` when it is a
@@ -26,8 +24,7 @@ type PanelHeaderProps = {
 };
 
 export function PanelHeader({
-  eyebrow,
-  eyebrowIcon,
+  environmentLabel,
   title,
   titleTooltip,
   wrapTitle = false,
@@ -45,30 +42,25 @@ export function PanelHeader({
           maxWidthClassName
         )}
       >
-        <div className="min-w-0 flex-[1_1_14rem]">
-          {eyebrow ? (
-            <div className="flex items-center gap-1.5 text-caption font-medium uppercase tracking-wider text-muted-foreground">
-              {eyebrowIcon}
-              <span
-                className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]"
-                title={typeof eyebrow === "string" ? eyebrow : undefined}
-              >
-                {eyebrow}
-              </span>
-            </div>
-          ) : null}
-          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2">
-            <h1
-              className={cn(
-                "min-w-0 text-base font-semibold leading-tight sm:text-lg",
-                wrapTitle ? "[overflow-wrap:anywhere]" : "truncate"
-              )}
-              title={titleTooltip ?? (typeof title === "string" ? title : undefined)}
+        <div className="flex min-w-0 flex-[1_1_14rem] flex-wrap items-center gap-x-2 gap-y-1">
+          <h1
+            className={cn(
+              "min-w-0 text-base font-semibold leading-tight sm:text-lg",
+              wrapTitle ? "[overflow-wrap:anywhere]" : "truncate"
+            )}
+            title={titleTooltip ?? (typeof title === "string" ? title : undefined)}
+          >
+            {title}
+          </h1>
+          {titleAdornment}
+          {environmentLabel ? (
+            <span
+              className="min-w-0 line-clamp-2 wrap-anywhere text-xs text-muted-foreground"
+              title={environmentLabel}
             >
-              {title}
-            </h1>
-            {titleAdornment}
-          </div>
+              {environmentLabel}
+            </span>
+          ) : null}
         </div>
         {meta || actions ? (
           <div className="flex shrink-0 items-center gap-2">

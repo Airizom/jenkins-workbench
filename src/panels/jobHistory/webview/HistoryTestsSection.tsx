@@ -304,8 +304,8 @@ function UnavailableReportsNote({ model }: { model: HistoryViewModel }) {
   return (
     <p className="text-xs text-muted-foreground">
       {builds.length === 1
-        ? `No test report for build ${list}. That build is left out of failure rates and transitions; it is not counted as a pass.`
-        : `No test report for builds ${list}. Those builds are left out of failure rates and transitions; they are not counted as passes.`}
+        ? `No test report for build ${list}. Failure rates and transitions exclude this build.`
+        : `No test report for builds ${list}. Failure rates and transitions exclude these builds.`}
     </p>
   );
 }

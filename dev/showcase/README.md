@@ -13,7 +13,7 @@ Jenkins and the workspace both use the remote `https://git.acme.dev/acme/storefr
 
 ## Capture
 
-Requires Docker, Node 24, a downloaded VS Code under `.vscode-test/` (run `npm run test:integration` once), and the VSIX for the current version in the repository root.
+Requires Docker, Node 26+, a downloaded VS Code under `.vscode-test/` (run `npm run test:integration` once), and the VSIX for the current version in the repository root.
 
 ```bash
 # Build and seed Jenkins (about 6 minutes); --reset discards previous state

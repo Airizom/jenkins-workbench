@@ -35,7 +35,7 @@ export function TestResultsToolbar({
   return (
     <div
       ref={toolbarRef}
-      className="sticky-header sticky-header--below-hero rounded border border-border bg-background/95 p-3 backdrop-blur"
+      className="sticky-header sticky-header--below-hero border-b border-border bg-background py-3"
     >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">

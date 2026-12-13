@@ -40,7 +40,7 @@ export function NodeCapacityQueueList({
         icon={<ClockIcon className="h-3.5 w-3.5" />}
         count={items.length}
       />
-      <div className="space-y-2">
+      <div className="divide-y divide-border">
         {items.map((item) => (
           <QueueRow
             key={item.id}
@@ -113,7 +113,7 @@ export function PinnedNodeQueue({
     <section
       aria-labelledby={headingId}
       className={cn(
-        "rounded-lg border bg-card p-4 shadow-xs",
+        "rounded-lg border bg-card p-4",
         hasStuck ? "border-failure-border" : "border-border"
       )}
     >
@@ -146,7 +146,7 @@ export function PinnedNodeQueue({
           </p>
         </div>
       </div>
-      <div className="grid gap-2 lg:grid-cols-2">
+      <div className="grid divide-y divide-border lg:grid-cols-2 lg:gap-x-6 lg:divide-y-0">
         {items.map((item) => {
           const pinnedNode = resolvePinnedNode(item, pinnedNodes);
           return (
@@ -177,7 +177,7 @@ function QueueRow({
   onOpenExternal: OpenExternalHandler;
 }): React.JSX.Element {
   return (
-    <div className="rounded-md border border-border bg-surface-sunken p-3">
+    <div className="py-2">
       <QueueWorkItemRow
         item={item}
         onOpenExternal={onOpenExternal}

@@ -54,8 +54,6 @@ interface PanelErrorContent {
   title: string;
   message: string;
   hint: string;
-  /** Small label above the headline naming the panel, e.g. "Build Details". */
-  panelName?: string;
   /** Technical follow-up shown in a collapsed "Developer details" section. */
   developerDetails?: string;
   /**
@@ -97,14 +95,10 @@ export function createPanelRestoreMessages(options: {
   };
 }
 
-export function createMissingPanelAssetsMessages(options: {
-  title: string;
-  panelLabel: string;
-}): PanelManifestErrorOptions {
+export function createMissingPanelAssetsMessages(panelName: string): PanelManifestErrorOptions {
   return {
-    panelName: options.title,
-    title: "This panel couldn't load",
-    message: `${options.panelLabel} files are missing or damaged, so this panel can't be displayed.`,
+    title: `Couldn't load ${panelName}`,
+    message: "Some extension files are missing or damaged.",
     hint: "Reload the window to try again. If the problem continues, reinstall Jenkins Workbench from the Extensions view.",
     developerDetails:
       "The panel's entry was not found in out/webview/manifest.json. When running from source, run npm run compile and reload the window.",
@@ -216,10 +210,7 @@ export function renderPanelRestoreErrorHtml(
   cspSource: string,
   options: PanelRestoreErrorOptions
 ): string {
-  const { nonce, title, message, hint, panelName, developerDetails, showReloadAction } = options;
-  // Callers pass plain text, and `message` can embed server-controlled error
-  // details (for example HTTP status messages), so escape everything centrally.
-  const eyebrow = panelName ? `<p class="jw-eyebrow">${escapeHtml(panelName)}</p>` : "";
+  const { nonce, title, message, hint, developerDetails, showReloadAction } = options;
   // Hidden until the script confirms the webview API is available, so the
   // button never renders as a dead control.
   const reloadAction = showReloadAction
@@ -228,10 +219,10 @@ export function renderPanelRestoreErrorHtml(
   const details = developerDetails
     ? `<details><summary>Developer details</summary><p>${escapeHtml(developerDetails)}</p></details>`
     : "";
+  // Messages can include server-controlled error details. Escape all caller text here.
   return renderWebviewShell(
     `
       <main class="jenkins-workbench-panel-message" role="alert">
-        ${eyebrow}
         <h1>${escapeHtml(title)}</h1>
         <p>${escapeHtml(message)}</p>
         <p>${escapeHtml(hint)}</p>
@@ -253,11 +244,6 @@ export function renderPanelRestoreErrorHtml(
         }
         .jenkins-workbench-panel-message p {
           margin: 0 0 8px;
-        }
-        .jenkins-workbench-panel-message .jw-eyebrow {
-          color: var(--vscode-descriptionForeground);
-          font-size: 12px;
-          margin-bottom: 4px;
         }
         .jenkins-workbench-panel-message .jw-actions {
           margin: 16px 0;

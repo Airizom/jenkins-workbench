@@ -61,7 +61,6 @@ export function CoverageSection({
             />
           ) : undefined
         }
-        description="Coverage plugin summary for this completed build."
         metrics={
           <>
             <ToneMetricCard label="Project" value={projectCoverage} tone="neutral" />
@@ -137,7 +136,7 @@ function renderCoverageFooter(coverageState: BuildDetailsCoverageStateViewModel)
 
       {modifiedFiles.length > 0 ? (
         <div className="rounded border border-border bg-background">
-          <div className="border-b border-border px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground">
             Modified files
           </div>
           <div className="divide-y divide-border">

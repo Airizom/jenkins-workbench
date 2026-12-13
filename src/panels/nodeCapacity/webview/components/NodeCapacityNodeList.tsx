@@ -6,7 +6,6 @@ import type {
 import { EmptyState } from "../../../shared/webview/components/EmptyState";
 import { SectionHeading } from "../../../shared/webview/components/SectionHeading";
 import { ToneBadge } from "../../../shared/webview/components/ToneBadge";
-import { Badge } from "../../../shared/webview/components/ui/badge";
 import { Button } from "../../../shared/webview/components/ui/button";
 import { ClampedText } from "../../../shared/webview/components/ui/clamped-text";
 import {
@@ -79,18 +78,9 @@ export const NodeCapacityNodeList = React.memo(function NodeCapacityNodeList({
       <SectionHeading
         title="Nodes"
         icon={<ServerIcon className="h-3.5 w-3.5" />}
-        count={
-          totalCount < poolNodeCount ? (
-            // The heading is uppercase; keep "of" readable.
-            <span className="normal-case">
-              {totalCount} of {poolNodeCount}
-            </span>
-          ) : (
-            totalCount
-          )
-        }
+        count={totalCount < poolNodeCount ? `${totalCount} of ${poolNodeCount}` : totalCount}
       />
-      <div className={cn("gap-2", wide ? "grid lg:grid-cols-2" : "flex flex-col")}>
+      <div className={cn("grid gap-x-6 gap-y-2", wide && "lg:grid-cols-2")}>
         {nodes.map((node) => (
           <NodeRow
             key={node.nodeUrl ?? node.name}
@@ -147,8 +137,8 @@ function NodeRow({
   return (
     <div
       className={cn(
-        "min-w-0 rounded-md border border-border bg-surface-sunken p-3",
-        offlineTone && cn("border-l-2", NODE_OFFLINE_ACCENT_CLASSES[offlineTone])
+        "min-w-0 px-3 py-1 border-l-2",
+        offlineTone ? NODE_OFFLINE_ACCENT_CLASSES[offlineTone] : "border-transparent"
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -161,7 +151,7 @@ function NodeRow({
                 className={resolveNodeStatusStyle(offlineTone).badge}
               />
             ) : (
-              <Badge variant="muted">{node.statusLabel}</Badge>
+              <span className="text-xs text-muted-foreground">{node.statusLabel}</span>
             )}
           </div>
           <div className="mt-1 text-xs text-muted-foreground">{node.executorSummary}</div>

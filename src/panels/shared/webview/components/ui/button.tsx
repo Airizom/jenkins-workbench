@@ -8,8 +8,7 @@ import { cn } from "../../lib/utils";
 const buttonVariants = cva(
   cn(
     "inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium",
-    "transition-[background-color,border-color,color,box-shadow,transform] duration-150",
-    "active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0"
+    "transition-colors duration-150 motion-reduce:transition-none"
   ),
   {
     variants: {
@@ -17,13 +16,13 @@ const buttonVariants = cva(
         // Filled variants carry the theme's button borders, which high-contrast
         // themes use in place of a fill and modern themes use as a subtle edge.
         default:
-          "border border-primary-border bg-primary text-primary-foreground shadow-xs hover:bg-primary-hover hover:text-primary-hover-foreground",
+          "border border-primary-border bg-primary text-primary-foreground hover:bg-primary-hover hover:text-primary-hover-foreground",
         secondary:
           "border border-secondary-border bg-secondary text-secondary-foreground hover:bg-secondary-hover hover:text-secondary-hover-foreground",
         outline:
           "border border-input bg-transparent hover:border-border-strong hover:bg-accent-soft hover:text-accent-foreground",
         ghost: "hover:bg-accent-soft hover:text-accent-foreground",
-        link: "text-link underline-offset-4 hover:text-link-hover hover:underline p-0 h-auto active:translate-y-0",
+        link: "text-link underline-offset-4 hover:text-link-hover hover:underline p-0 h-auto",
         destructive:
           "bg-destructive text-destructive-foreground border border-destructive-border hover:opacity-90"
       },

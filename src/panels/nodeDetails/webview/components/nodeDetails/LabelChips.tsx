@@ -19,7 +19,7 @@ export function LabelChips({ labels }: LabelChipsProps): React.JSX.Element {
       <EmptyState
         icon={<TagIcon className="h-4 w-4" />}
         title="No shared labels assigned"
-        description="This node has no shared labels. Jobs can still target it by its node-specific label."
+        description="Jobs can still use the node-specific label."
         className="py-6"
       />
     );

@@ -16,7 +16,7 @@ export function TestResultsSummaryCard({ summary }: { summary: BuildTestsSummary
       title="Test results"
       badge={
         summary.hasAnyResults ? (
-          // A failure-toned "99.7% passed" contradicts itself; the failed tile
+          // A failure-toned "99.7% passed" contradicts itself; the failed count
           // already carries the alarm, so the rate stays neutral.
           <ToneBadge
             label={outcome.passRateLabel}
@@ -24,7 +24,7 @@ export function TestResultsSummaryCard({ summary }: { summary: BuildTestsSummary
           />
         ) : undefined
       }
-      description={summary.summaryLabel}
+      description={summary.hasAnyResults ? undefined : summary.summaryLabel}
       metrics={
         <>
           <ToneMetricCard label="Failed" value={summary.failedCount} tone="failed" showDot />

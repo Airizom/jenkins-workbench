@@ -80,7 +80,6 @@
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-success-soft: var(--success-soft);
-  --color-success-surface: var(--success-surface);
   --color-success-border: var(--success-border);
   --color-failure: var(--failure);
   --color-failure-foreground: var(--failure-foreground);
@@ -133,12 +132,9 @@
   --text-micro: max(10px, calc(var(--vscode-font-size, 13px) * 0.77));
   --text-caption: max(11px, calc(var(--vscode-font-size, 13px) * 0.85));
 
-  /* Kept as an alias of the mid elevation step so the many existing
-   * `shadow-widget` call sites pick up the refined scale. */
+  /* Floating menus and tooltips use the editor theme’s widget shadow. */
   --shadow-widget: 0 2px 6px -1px var(--shadow-tint), 0 1px 2px var(--shadow-tint-weak);
   --shadow-xs: 0 1px 1px var(--shadow-tint-weak);
-  --shadow-sm: 0 1px 2px var(--shadow-tint-weak);
-  --shadow-md: 0 2px 6px -1px var(--shadow-tint), 0 1px 2px var(--shadow-tint-weak);
   --shadow-lg: 0 10px 26px -6px var(--shadow-tint), 0 2px 6px -2px var(--shadow-tint-weak);
 
   --animate-in: enter 200ms ease-out both;
@@ -149,7 +145,6 @@
   --animate-collapsible-up: collapsible-up 200ms ease-out;
   --animate-progress-indeterminate: progress-indeterminate 1.5s ease-in-out infinite;
   --animate-fade-up: fade-up 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
 }
 
 /* VS Code's `workbench.reduceMotion` setting (which follows the OS by default)
@@ -329,16 +324,6 @@
   to {
     opacity: 1;
     transform: none;
-  }
-}
-
-@keyframes shimmer {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
   }
 }
 
@@ -544,7 +529,6 @@
       var(--vscode-jenkinsWorkbench-status-success, var(--vscode-testing-iconPassed, #4ec9b0))
     );
     --success-foreground: color-mix(in srgb, var(--success) 40%, var(--foreground));
-    --success-surface: color-mix(in srgb, var(--success) 5%, transparent);
     --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
     --success-border: color-mix(in srgb, var(--success) 50%, transparent);
     --warning: var(
@@ -573,7 +557,7 @@
     --aborted-soft: color-mix(in srgb, var(--aborted) 10%, transparent);
     --aborted-border: color-mix(in srgb, var(--aborted) 50%, transparent);
     /* In-progress work. Kept distinct from `--warning` so a running build never
-     * reads as unstable, including when reduced motion stops the pulse. */
+     * reads as unstable, even when motion is disabled. */
     --info: var(
       --vscode-jenkinsWorkbench-status\.running,
       var(
@@ -683,50 +667,27 @@
 }
 
 @layer components {
-  .sticky-header {
+  .sticky-header,
+  .panel-header {
     position: sticky;
     top: 0;
     z-index: 10;
     background-color: var(--header-bg);
   }
 
-  /* Standard chrome for panels whose header is a plain title bar rather than a
-   * status hero. Translucency plus blur keeps scrolled content legible
-   * underneath without hiding that the page has moved. */
   .panel-header {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    background-color: color-mix(in srgb, var(--header-bg) 82%, transparent);
     border-bottom: 1px solid var(--border);
-    backdrop-filter: blur(14px) saturate(160%);
   }
 
-  @supports not (backdrop-filter: blur(1px)) {
-    .panel-header {
-      background-color: var(--header-bg);
-    }
-  }
-
-  /* Hover lift for cards and rows that navigate or expand. Borders carry the
-   * affordance too, so the cue survives reduced motion. */
   .surface-interactive {
     transition:
       background-color 140ms ease,
-      border-color 140ms ease,
-      box-shadow 140ms ease,
-      transform 140ms ease;
+      border-color 140ms ease;
   }
 
   .surface-interactive:hover {
     border-color: var(--border-strong);
     background-color: var(--surface-raised);
-    box-shadow: var(--shadow-md);
-  }
-
-  .surface-interactive:active {
-    transform: translateY(1px);
-    box-shadow: var(--shadow-xs);
   }
 
   .focus-ring:focus-visible {
@@ -739,13 +700,6 @@
   .focus-ring-inset:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
-  }
-
-  /* High contrast: no translucency or blur behind the sticky header, and
-   * progress tracks get a contrast boundary (their fills are not bordered). */
-  :is(.vscode-high-contrast, .vscode-high-contrast-light) .panel-header {
-    background-color: var(--background);
-    backdrop-filter: none;
   }
 
   /* Windows forced colors drops background fills. `hc-outline` segments stay
@@ -785,10 +739,6 @@
 }
 
 @layer utilities {
-  .vscode-reduce-motion .surface-interactive:active {
-    transform: none;
-  }
-
   /* Indeterminate progress indicators rely on animation to show activity; keep
    * them visible as a static bar instead of a moving one. */
   .vscode-reduce-motion .animate-progress-indeterminate {

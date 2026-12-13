@@ -89,6 +89,7 @@ describe("TestPassDonutCard", () => {
     );
 
     assert.match(html, /class="[^"]*text-failure[^"]*">2 failed<\/span>/);
+    assert.doesNotMatch(html, />Failed</);
     assert.match(html, /of 926 · 99\.7% passed/);
     assert.doesNotMatch(html, /100%/);
     assert.doesNotMatch(html, /[^.]\b99% passed/);

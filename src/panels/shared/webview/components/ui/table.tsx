@@ -38,10 +38,7 @@ export type TableHeadProps = React.ThHTMLAttributes<HTMLTableCellElement>;
 export function TableHead({ className, ...props }: TableHeadProps) {
   return (
     <th
-      className={cn(
-        "px-3 py-2 text-left text-caption font-semibold uppercase tracking-wider text-muted-foreground",
-        className
-      )}
+      className={cn("px-3 py-2 text-left text-xs font-semibold text-muted-foreground", className)}
       {...props}
     />
   );

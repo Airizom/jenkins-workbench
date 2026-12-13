@@ -126,9 +126,7 @@ function StageDetails(props: StageDetailsProps) {
       <StageToolbar {...props} />
       {hasBranches ? (
         <div className="space-y-2">
-          <div className="text-caption font-medium uppercase tracking-wide text-muted-foreground">
-            Parallel branches
-          </div>
+          <div className="text-caption font-medium text-muted-foreground">Parallel branches</div>
           <div className="grid gap-2 sm:grid-cols-2">
             {stage.parallelBranches.map((branch) => (
               <BranchCard
@@ -144,7 +142,7 @@ function StageDetails(props: StageDetailsProps) {
 
       {hasDirectSteps ? (
         <div className="space-y-2">
-          <div className="text-caption font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="text-caption font-medium text-muted-foreground">
             {showAll ? "Steps" : "Failed steps"}
           </div>
           {steps.length > 0 ? (

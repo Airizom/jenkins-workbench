@@ -84,7 +84,6 @@ function DiagnosticsHeader({
 }) {
   return (
     <header className="diagnostics-header">
-      <p className="diagnostics-eyebrow">ENVIRONMENT DIAGNOSTICS</p>
       <h1>{model.environmentLabel}</h1>
       <DiagnosticsOutcome model={model} />
       <p className="diagnostics-url">{model.url}</p>
@@ -110,7 +109,7 @@ function DiagnosticsOutcome({ model }: { model: EnvironmentDiagnosticsViewModel 
   );
 }
 
-function DiagnosticsCheckCard({ check, disabled }: { check: DiagnosticCheck; disabled: boolean }) {
+function DiagnosticsCheck({ check, disabled }: { check: DiagnosticCheck; disabled: boolean }) {
   return (
     <section className="diagnostics-check">
       <div className="diagnostics-check-heading">
@@ -159,17 +158,16 @@ export function EnvironmentDiagnosticsApp() {
   const busy = model.state === "running" || model.recovering;
   const disabled = busy || model.state === "removed";
   return (
-    <main className="diagnostics-page" aria-busy={busy}>
+    <main aria-label="Environment diagnostics" className="diagnostics-page" aria-busy={busy}>
       <DiagnosticsHeader model={model} disabled={disabled} />
       <div className="diagnostics-checks">
         {model.report?.checks.map((check) => (
-          <DiagnosticsCheckCard key={check.id} check={check} disabled={disabled} />
+          <DiagnosticsCheck key={check.id} check={check} disabled={disabled} />
         ))}
       </div>
       <p className="diagnostics-footnote">
-        These read-only checks verify environment endpoints. Job and build permissions, build
-        actions, and Declarative validation may have additional requirements. Results describe this
-        test only.
+        These read-only checks cover the connection to Jenkins. Individual jobs, build actions, and
+        Declarative Pipeline validation may require additional permissions.
       </p>
     </main>
   );

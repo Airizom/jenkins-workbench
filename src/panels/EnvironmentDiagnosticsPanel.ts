@@ -105,10 +105,7 @@ class EnvironmentDiagnosticsSession {
       entryName: "environmentDiagnostics",
       nonce,
       renderLoadingHtml,
-      errorOptions: createMissingPanelAssetsMessages({
-        title: "Environment Diagnostics",
-        panelLabel: "Environment diagnostics"
-      })
+      errorOptions: createMissingPanelAssetsMessages("Environment Diagnostics")
     });
     if (assets) {
       this.assetsAvailable = true;

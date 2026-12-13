@@ -34,6 +34,7 @@ describe("resolveBuildResultStyle", () => {
     assert.ok(style.stageNode.startsWith(`border-${tone}-border bg-${tone}-soft text-${tone}`));
     assert.equal(style.connectorColor, `var(--${tone})`);
     assert.match(style.graphBackground, new RegExp(`var\\(--${tone}-soft\\)`));
+    assert.doesNotMatch(style.graphBackground, /gradient/);
     assert.equal(style.borderColor, `var(--${tone}-border)`);
   });
 
@@ -89,7 +90,7 @@ describe("shared status badges", () => {
     assert.equal(resolveBuildResultStyle("running").iconText, "text-info");
     assert.equal(resolveBuildResultStyle("running").connectorColor, "var(--info)");
     assert.match(resolveBuildResultStageNodeClass("running"), /border-info-border/);
-    assert.doesNotMatch(resolveBuildResultStageNodeClass("running"), /warning/);
+    assert.doesNotMatch(resolveBuildResultStageNodeClass("running"), /warning|animate-pulse/);
     assert.match(resolveResultBadgeClass("unstable"), /bg-warning-soft text-warning-foreground/);
   });
 
@@ -105,7 +106,6 @@ describe("shared status badges", () => {
   it("keeps idle nodes neutral and reserves amber for temporarily offline nodes", () => {
     assert.doesNotMatch(resolveNodeStatusBadgeClass("idle"), /warning/);
     assert.match(resolveNodeStatusBadgeClass("idle"), /text-muted-foreground/);
-    assert.equal(resolveNodeStatusStyle("idle").icon, "text-muted-foreground");
     assert.doesNotMatch(resolveNodeStatusStyle("idle").accent, /warning/);
     assert.match(resolveNodeStatusBadgeClass("temporary"), /border-warning-border/);
     assert.equal(resolveNodeStatusStyle("temporary").accent, "bg-warning");

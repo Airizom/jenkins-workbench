@@ -8,8 +8,7 @@ import {
   ClockIcon,
   ExternalLinkIcon,
   LaunchIcon,
-  RefreshIcon,
-  ServerIcon
+  RefreshIcon
 } from "../../../../shared/webview/icons";
 import { resolveNodeStatusStyle } from "../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../shared/webview/lib/utils";
@@ -111,66 +110,45 @@ export function NodeDetailsHero({
   const showName = name.trim().length > 0 && name !== displayName;
 
   return (
-    <header className="node-hero" data-status={statusClass}>
+    <header className="bg-header">
       <div className="mx-auto max-w-6xl px-4 pt-4 pb-3 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={cn(
-                "node-hero-icon flex h-10 w-10 shrink-0 items-center justify-center",
-                statusStyle.icon
-              )}
-            >
-              <ServerIcon className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <div
-                className="truncate text-caption font-medium uppercase tracking-wider text-muted-foreground"
-                title={environmentLabel}
+          <div className="min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h1
+                className="min-w-0 max-w-full truncate text-lg font-semibold leading-tight"
+                title={displayName}
               >
-                {environmentLabel}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <h1
-                  className="min-w-0 max-w-full truncate text-lg font-semibold leading-tight"
-                  title={displayName}
+                {displayName}
+              </h1>
+              <ToneBadge label={statusLabel} className={statusStyle.badge} />
+              {isStale ? (
+                <AccessibleTooltip
+                  focusable
+                  content="This snapshot has not refreshed recently. Refresh for current node state."
                 >
-                  {displayName}
-                </h1>
-                <ToneBadge label={statusLabel} className={statusStyle.badge} />
-                {isStale ? (
-                  <AccessibleTooltip
-                    focusable
-                    content="This snapshot has not refreshed recently. Refresh for current node state."
-                  >
-                    <Badge variant="warning" size="sm">
-                      <AlertTriangleIcon className="h-3 w-3" aria-hidden="true" />
-                      Stale
-                    </Badge>
-                  </AccessibleTooltip>
-                ) : null}
-              </div>
-              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
-                {showName ? (
-                  <MetaItem>
-                    <span className="wrap-anywhere">{name}</span>
-                  </MetaItem>
-                ) : null}
-                {description ? (
-                  <MetaItem separated={showName}>
-                    <span className="min-w-0 truncate" title={description}>
-                      {description}
-                    </span>
-                  </MetaItem>
-                ) : null}
-                <MetaItem separated={showName || Boolean(description)}>
-                  <span className="inline-flex items-center gap-1" title={updatedAtTitle}>
-                    <ClockIcon className="h-3 w-3" aria-hidden="true" />
-                    {updatedAtLabel}
-                    <span className="sr-only"> ({updatedAtTitle})</span>
-                  </span>
-                </MetaItem>
-              </div>
+                  <Badge variant="warning" size="sm">
+                    <AlertTriangleIcon className="h-3 w-3" aria-hidden="true" />
+                    Stale
+                  </Badge>
+                </AccessibleTooltip>
+              ) : null}
+            </div>
+            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+              <span className="truncate" title={environmentLabel}>
+                {environmentLabel}
+              </span>
+              {showName ? <span className="wrap-anywhere">{name}</span> : null}
+              {description ? (
+                <span className="min-w-0 truncate" title={description}>
+                  {description}
+                </span>
+              ) : null}
+              <span className="inline-flex items-center gap-1" title={updatedAtTitle}>
+                <ClockIcon className="h-3 w-3" aria-hidden="true" />
+                {updatedAtLabel}
+                <span className="sr-only"> ({updatedAtTitle})</span>
+              </span>
             </div>
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-1.5">
@@ -248,25 +226,6 @@ export function NodeDetailsHero({
   );
 }
 
-function MetaItem({
-  separated = false,
-  children
-}: {
-  separated?: boolean;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      {separated ? (
-        <span aria-hidden="true" className="opacity-30">
-          ·
-        </span>
-      ) : null}
-      {children}
-    </span>
-  );
-}
-
 function OfflineBanner({
   showOfflineBanner,
   statusClass,
@@ -293,10 +252,7 @@ function OfflineBanner({
   return (
     <div
       role="status"
-      className={cn(
-        "flex items-start gap-2 rounded-lg border px-3 py-2 shadow-xs",
-        bannerTone.container
-      )}
+      className={cn("flex items-start gap-2 rounded-lg border px-3 py-2", bannerTone.container)}
     >
       <AlertTriangleIcon
         className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", bannerTone.icon)}

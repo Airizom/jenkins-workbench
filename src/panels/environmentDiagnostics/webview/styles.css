@@ -1,16 +1,16 @@
 .diagnostics-page {
   max-width: 960px;
   margin: 0 auto;
-  padding: 28px 24px;
+  padding: 16px;
+  overflow-wrap: anywhere;
   color: var(--foreground);
   font-family: var(--vscode-font-family);
   line-height: 1.5;
 }
 .diagnostics-page h1 {
-  font-size: 24px;
+  font-size: 18px;
   font-weight: 600;
   margin: 4px 0;
-  overflow-wrap: anywhere;
 }
 .diagnostics-page h2 {
   font-size: 15px;
@@ -19,11 +19,6 @@
 }
 .diagnostics-page p {
   margin: 6px 0;
-}
-.diagnostics-eyebrow {
-  color: var(--muted-foreground);
-  font-size: 11px;
-  letter-spacing: 0.08em;
 }
 .diagnostics-url {
   overflow-wrap: anywhere;
@@ -86,14 +81,9 @@
   accent-color: var(--progress);
   margin-top: 12px;
 }
-.diagnostics-checks {
-  display: grid;
-  gap: 12px;
-}
 .diagnostics-check {
-  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
-  border-radius: 5px;
-  padding: 16px;
+  border-top: 1px solid var(--border);
+  padding: 14px 0;
 }
 .diagnostics-check-heading {
   display: flex;
@@ -104,22 +94,17 @@
 }
 .diagnostics-status {
   font-size: 12px;
-  border: 1px solid currentColor;
-  padding: 1px 8px;
-  border-radius: 12px;
+  font-weight: 600;
 }
 .diagnostics-status.passed {
   color: var(--success-foreground);
-  border-color: var(--success-border);
 }
 .diagnostics-status.failed {
   color: var(--failure-foreground);
-  border-color: var(--failure-border);
 }
 .diagnostics-status.warning,
 .diagnostics-status.unavailable {
   color: var(--warning-foreground);
-  border-color: var(--warning-border);
 }
 .diagnostics-status.skipped {
   color: var(--muted-foreground);
@@ -141,9 +126,4 @@
 }
 .diagnostics-page .diagnostics-footnote {
   margin-top: 20px;
-}
-@media (max-width: 480px) {
-  .diagnostics-page {
-    padding: 16px;
-  }
 }

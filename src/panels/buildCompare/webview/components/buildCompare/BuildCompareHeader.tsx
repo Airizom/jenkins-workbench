@@ -98,7 +98,6 @@ export function BuildCompareHeader({
     <PanelHeader
       className={className}
       maxWidthClassName="max-w-7xl"
-      eyebrow="Build Compare"
       // Long job paths wrap instead of being clipped on narrow panels.
       wrapTitle
       titleTooltip={`${baseline.displayName} vs ${target.displayName}`}

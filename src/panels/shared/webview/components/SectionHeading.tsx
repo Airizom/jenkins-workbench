@@ -20,13 +20,11 @@ export function SectionHeading({
 }: SectionHeadingProps): React.JSX.Element {
   return (
     <div className={cn("mb-2 flex items-center justify-between gap-2", className)}>
-      <Heading className="flex items-center gap-1.5 text-caption font-semibold uppercase tracking-wider text-muted-foreground">
+      <Heading className="flex items-center gap-1.5 text-sm font-semibold">
         {icon}
         <span>{title}</span>
         {count !== undefined ? (
-          <span className="rounded-full bg-muted-strong px-1.5 text-micro font-medium tabular-nums text-foreground">
-            {count}
-          </span>
+          <span className="text-xs font-normal tabular-nums text-muted-foreground">{count}</span>
         ) : null}
       </Heading>
       {actions}

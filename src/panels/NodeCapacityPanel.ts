@@ -258,10 +258,7 @@ export class NodeCapacityPanel {
         entryName: nodeCapacityWebviewEntryName,
         nonce: this.nonce,
         panelState,
-        errorOptions: createMissingPanelAssetsMessages({
-          title: "Node Capacity",
-          panelLabel: "Node capacity"
-        }),
+        errorOptions: createMissingPanelAssetsMessages("Node Capacity"),
         renderLoadingHtml
       });
       if (!assets) {

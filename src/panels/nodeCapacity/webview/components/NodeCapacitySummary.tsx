@@ -13,11 +13,9 @@ import { ExecutorCapacityBar } from "./ExecutorCapacityBar";
 type SummaryMetric = {
   label: string;
   value: number;
-  description: string;
+  description?: string;
   tone?: CapacityTone;
 };
-
-const TILE_CLASS = "rounded-lg border border-border bg-card px-3 py-2.5 shadow-xs";
 
 export function NodeCapacitySummary({
   summary
@@ -31,7 +29,7 @@ export function NodeCapacitySummary({
     {
       label: "Queued",
       value: summary.queuedCount,
-      description: "Waiting to start",
+
       tone: resolveQueuedTone(summary)
     },
     {
@@ -56,32 +54,33 @@ export function NodeCapacitySummary({
   };
 
   return (
-    <section aria-label="Capacity summary" className="grid gap-2 lg:grid-cols-2">
+    <section
+      aria-label="Capacity summary"
+      className="grid gap-4 border-b border-border pb-4 lg:grid-cols-2"
+    >
       <dl className="m-0 grid grid-cols-3 gap-2">
         {metrics.map((metric) => (
-          <div key={metric.label} className={cn("flex min-w-0 flex-col", TILE_CLASS)}>
-            <dt className="order-2 mt-0.5 text-caption font-medium uppercase tracking-wider text-muted-foreground">
-              {metric.label}
-            </dt>
+          <div key={metric.label} className="flex min-w-0 flex-col wrap-anywhere">
+            <dt className="text-xs font-medium">{metric.label}</dt>
             <dd
               className={cn(
-                "order-1 m-0 text-2xl font-semibold tabular-nums leading-tight",
+                "m-0 text-2xl font-semibold tabular-nums leading-tight",
                 metric.tone ? CAPACITY_TONE_TEXT_CLASSES[metric.tone] : "text-foreground"
               )}
             >
               {metric.value}
             </dd>
-            <dd className="order-3 m-0 mt-0.5 text-caption leading-snug text-muted-foreground">
-              {metric.description}
-            </dd>
+            {metric.description ? (
+              <dd className="m-0 mt-0.5 text-caption leading-snug text-muted-foreground">
+                {metric.description}
+              </dd>
+            ) : null}
           </div>
         ))}
       </dl>
-      <div className={cn("flex flex-col justify-center", TILE_CLASS)}>
+      <div className="flex flex-col justify-center">
         <div className="mb-2 flex items-baseline justify-between gap-2">
-          <h2 className="m-0 text-caption font-medium uppercase tracking-wider text-muted-foreground">
-            Executors
-          </h2>
+          <h2 className="m-0 text-xs font-medium">Executors</h2>
           <span className="text-caption tabular-nums text-muted-foreground">
             {summary.onlineNodes}/{summary.totalNodes} nodes online
           </span>

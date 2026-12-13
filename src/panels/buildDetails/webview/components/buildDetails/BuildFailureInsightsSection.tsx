@@ -33,7 +33,7 @@ function InsightsGroup({
   return (
     <section aria-labelledby={id} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <h2 id={id} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <h2 id={id} className="text-base font-semibold">
           {title}
         </h2>
         {action}

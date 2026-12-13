@@ -272,7 +272,10 @@ describe("TruncatedText", () => {
 describe("PanelHeader", () => {
   it("truncates by default and exposes the full title as a tooltip", () => {
     const html = renderToStaticMarkup(
-      createElement(PanelHeader, { title: "folder/very-long-job-name", eyebrow: "Production" })
+      createElement(PanelHeader, {
+        title: "folder/very-long-job-name",
+        environmentLabel: "Production"
+      })
     );
     assert.match(html, /<h1 class="[^"]*truncate[^"]*" title="folder\/very-long-job-name">/);
     assert.match(html, /<span[^>]*title="Production">Production<\/span>/);

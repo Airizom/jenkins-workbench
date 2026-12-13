@@ -60,7 +60,6 @@ export function StageStripSegmentButton({
             className={cn(
               "h-1.5 w-full rounded-full",
               resolveSegmentStyle(segment).accent,
-              segment.statusClass === "running" && !segment.paused && "stage-strip-bar--running",
               segment.statusClass === "neutral" && "stage-strip-bar--not-run"
             )}
           />

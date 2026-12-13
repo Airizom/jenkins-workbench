@@ -600,10 +600,7 @@ export class BuildDetailsPanel {
     }
     if (result.status === "missingAssets") {
       assignWebviewPanelManifestErrorHtml(this.panel, this.extensionUri, "buildDetails", {
-        ...createMissingPanelAssetsMessages({
-          title: "Build Details",
-          panelLabel: "Build Details"
-        }),
+        ...createMissingPanelAssetsMessages("Build Details"),
         panelState: panelState ?? this.serializedState
       });
       return;

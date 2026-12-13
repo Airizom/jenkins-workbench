@@ -23,14 +23,14 @@ export function StepsList({
   onSelectPipelineLog?: (target: PipelineLogTargetViewModel) => void;
 }) {
   return (
-    <ul className="list-none m-0 p-0 flex flex-col gap-1">
+    <ul className="list-none m-0 p-0 divide-y divide-border">
       {steps.map((step) => {
         const logTarget = step.logTarget;
         const stepName = step.name || "Step";
         return (
           <li
             className={cn(
-              "flex items-center justify-between gap-1.5 rounded border border-mutedBorder bg-background",
+              "flex items-center justify-between gap-1.5",
               compact ? "px-2 py-1" : "px-2.5 py-1.5"
             )}
             key={step.key}

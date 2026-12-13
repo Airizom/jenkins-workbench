@@ -241,10 +241,7 @@ export class BuildComparePanel {
       );
       if (result.status === "missingAssets" && pair === this.pair) {
         assignWebviewPanelManifestErrorHtml(this.panel, this.extensionUri, "buildCompare", {
-          ...createMissingPanelAssetsMessages({
-            title: BuildComparePanel.PANEL_TITLE,
-            panelLabel: "Build Compare"
-          }),
+          ...createMissingPanelAssetsMessages(BuildComparePanel.PANEL_TITLE),
           panelState
         });
       }

@@ -3,7 +3,7 @@ import { PanelHeader } from "../../../shared/webview/components/PanelHeader";
 import { Badge } from "../../../shared/webview/components/ui/badge";
 import { Button } from "../../../shared/webview/components/ui/button";
 import { AccessibleTooltip } from "../../../shared/webview/components/ui/tooltip";
-import { AlertTriangleIcon, RefreshIcon, ServerIcon } from "../../../shared/webview/icons";
+import { AlertTriangleIcon, RefreshIcon } from "../../../shared/webview/icons";
 import { cn } from "../../../shared/webview/lib/utils";
 
 function StaleSnapshotBadge(): React.JSX.Element {
@@ -54,8 +54,7 @@ export function NodeCapacityHeader({
 }): React.JSX.Element {
   return (
     <PanelHeader
-      eyebrow={environmentLabel}
-      eyebrowIcon={<ServerIcon className="h-3.5 w-3.5" />}
+      environmentLabel={environmentLabel}
       title="Node Capacity"
       titleAdornment={isStale && !loadFailed ? <StaleSnapshotBadge /> : null}
       meta={

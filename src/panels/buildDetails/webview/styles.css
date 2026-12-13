@@ -67,11 +67,7 @@
     flex: 1;
     min-height: 16px;
     border-radius: 999px;
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--stage-connector, var(--border)) 70%, transparent),
-      color-mix(in srgb, var(--stage-connector, var(--border)) 10%, transparent)
-    );
+    background: var(--stage-connector, var(--border));
   }
 
   /* Reserve space for keyboard focus and explicit reveals. */
@@ -111,14 +107,6 @@
     background-size: 16px 16px;
   }
 
-  .stage-strip-bar--running {
-    animation: stage-strip-pulse 1.6s ease-in-out infinite;
-  }
-
-  .hero-status-glyph--running {
-    animation: hero-status-pulse 2s ease-in-out infinite;
-  }
-
   .donut-segment {
     transition: stroke-dashoffset 600ms ease;
   }
@@ -141,13 +129,9 @@
   }
 }
 
-/* Unlayered so hover shadow utilities cannot hide it. Distinct from hover
- * (shadow only): an inset focus-colored ring inside the status border, plus
- * the high-contrast active border when the theme defines one. */
+/* Keep the selection ring inside the SVG bounds, including on hover. */
 .pipeline-graph-node--selected {
-  box-shadow:
-    inset 0 0 0 2px var(--vscode-focusBorder, var(--ring)),
-    var(--shadow-lg);
+  box-shadow: inset 0 0 0 2px var(--vscode-focusBorder, var(--ring));
   outline: 1px dashed var(--vscode-contrastActiveBorder, transparent);
   outline-offset: -4px;
 }
@@ -157,29 +141,8 @@
   outline-offset: -5px;
 }
 
-@keyframes stage-strip-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-@keyframes hero-status-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--info) 35%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--info) 12%, transparent);
-  }
-}
-
 @layer utilities {
-  /* Stages that did not run sit on a tinted hero, where the default border
-   * tint washes out in light themes. In this layer to outrank the `bg-*` fill. */
+  /* Keep pending stages visible against the header in light themes. */
   .stage-strip-bar--not-run {
     background-color: var(--border-strong);
   }

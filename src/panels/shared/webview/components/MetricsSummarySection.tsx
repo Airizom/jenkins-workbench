@@ -18,9 +18,7 @@ export function MetricsSummarySection({
     <div className="rounded border border-border bg-muted-soft p-3 space-y-3">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded border border-border bg-background">
-            {icon}
-          </div>
+          {icon}
           <div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-foreground">{title}</span>
@@ -31,7 +29,7 @@ export function MetricsSummarySection({
             ) : null}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{metrics}</div>
+        <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4">{metrics}</div>
       </div>
       {footer}
     </div>

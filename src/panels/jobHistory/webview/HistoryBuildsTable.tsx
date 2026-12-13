@@ -37,7 +37,7 @@ function metricsLine(model: HistoryViewModel): string {
 
 type HistoryBuildItem = HistoryViewModel["builds"][number];
 
-function reportBadge(report: HistoryBuildItem["report"]) {
+function reportStatus(report: HistoryBuildItem["report"]) {
   if (report.status === "available")
     return report.truncated ? (
       <Badge variant="warning" size="sm" title={PARTIAL_REASON}>
@@ -45,9 +45,7 @@ function reportBadge(report: HistoryBuildItem["report"]) {
         <span className="sr-only">. {PARTIAL_REASON}</span>
       </Badge>
     ) : (
-      <Badge variant="muted" size="sm">
-        Available
-      </Badge>
+      <span className="text-muted-foreground">Available</span>
     );
   const reason = report.message ?? "No test report for this build";
   return (
@@ -183,7 +181,7 @@ function HistoryBuildRow({
       <TableCell data-label="Duration">
         <DurationBar build={build} maxDuration={maxDuration} />
       </TableCell>
-      <TableCell data-label="Test report">{reportBadge(report)}</TableCell>
+      <TableCell data-label="Test report">{reportStatus(report)}</TableCell>
       {/* "Build details" stays last so it keeps one position whether or not Compare shows. */}
       <TableCell className="text-right">
         <CompareButton model={model} buildNumber={build.number} loading={loading} send={send} />
@@ -215,18 +213,18 @@ export function HistoryBuildsTable({
   return (
     <section aria-labelledby="history-builds-heading">
       <SectionHeading
-        title={<span id="history-builds-heading">Builds · newest first</span>}
+        title={<span id="history-builds-heading">Builds</span>}
         count={model.builds.length}
       />
       <p className="mb-1 text-xs text-muted-foreground">{metricsLine(model)}</p>
       <p id={SELECT_HELP_ID} className="mb-2 text-xs text-muted-foreground">
-        Select a build number to analyze its test failures; other rows then compare against it.
+        Select a build number to inspect its tests and compare other builds against it.
       </p>
       <div className="history-stack-table relative overflow-x-auto rounded-lg border border-border">
         <Table className="min-w-[48rem] text-xs">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead>Build</TableHead>
+              <TableHead aria-sort="descending">Build</TableHead>
               <TableHead>Result</TableHead>
               <TableHead>Started</TableHead>
               <TableHead>Duration</TableHead>

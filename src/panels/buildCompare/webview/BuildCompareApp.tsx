@@ -196,7 +196,7 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
           down the whole comparison; the inner header drops its own sticky chrome. */}
       <div ref={chromeRef} className="panel-header">
         <BuildCompareHeader
-          className="static border-b-0 bg-transparent backdrop-filter-none"
+          className="static border-b-0 bg-transparent"
           baseline={model.baseline}
           target={model.target}
           busy={actionsBusy}

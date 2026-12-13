@@ -42,7 +42,7 @@ export function TestPassDonutCard({
             {hasFailures ? null : (
               <TestPassDonut summary={summary} outcome={outcome} distribution={distribution} />
             )}
-            <div className="flex min-w-[240px] flex-1 flex-col gap-3">
+            <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-3">
               {hasFailures ? (
                 <p className="m-0 flex flex-wrap items-baseline gap-x-2">
                   <span className="text-lg font-semibold text-failure-foreground">
@@ -53,8 +53,7 @@ export function TestPassDonutCard({
                   </span>
                 </p>
               ) : null}
-              <div className="grid grid-cols-3 gap-2">
-                <ToneMetricCard label="Failed" value={summary.failedCount} tone="failed" showDot />
+              <div className="grid grid-cols-2 gap-2">
                 <ToneMetricCard
                   label="Skipped"
                   value={summary.skippedCount}

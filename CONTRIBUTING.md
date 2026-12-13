@@ -6,7 +6,9 @@ In your pull request, summarize the changes, link related issues, and list the c
 
 ## Development Setup
 
-Use Node.js 24 or later and VS Code. From the repository root, run the following commands.
+Use Node.js 26 or later and VS Code. If you use nvm, run `nvm install` from the repository root to select the version pinned in `.nvmrc` for CI and releases.
+
+Install dependencies and build the extension from the repository root.
 
 ```bash
 npm ci

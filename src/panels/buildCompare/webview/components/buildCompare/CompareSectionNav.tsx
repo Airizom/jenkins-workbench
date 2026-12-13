@@ -72,7 +72,7 @@ export function CompareSectionNav({
             type="button"
             onClick={() => handleJump(item.id)}
             className={cn(
-              "focus-ring surface-interactive inline-flex shrink-0 items-center gap-1 rounded-full border whitespace-nowrap",
+              "focus-ring surface-interactive inline-flex shrink-0 items-center gap-1 rounded-md border whitespace-nowrap",
               "px-2.5 py-1 text-xs font-medium hover:border-border-strong",
               tone.chip
             )}

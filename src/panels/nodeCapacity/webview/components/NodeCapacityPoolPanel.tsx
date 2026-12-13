@@ -98,7 +98,7 @@ export const NodeCapacityPoolPanel = React.memo(function NodeCapacityPoolPanel({
   return (
     <section
       className={cn(
-        "capacity-pool group/pool rounded-lg border bg-card shadow-sm",
+        "capacity-pool group/pool rounded-lg border bg-card",
         POOL_SEVERITY_BORDER_CLASSES[pool.severity]
       )}
       data-open={isOpen || undefined}
@@ -126,10 +126,16 @@ export const NodeCapacityPoolPanel = React.memo(function NodeCapacityPoolPanel({
                 </button>
                 {/* Announced through the button name above. */}
                 <span aria-hidden="true" className="inline-flex">
-                  <ToneBadge
-                    label={pool.statusLabel}
-                    className={resolveSeverityBadgeClass(pool.severity)}
-                  />
+                  {pool.severity === "normal" ? (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {pool.statusLabel}
+                    </span>
+                  ) : (
+                    <ToneBadge
+                      label={pool.statusLabel}
+                      className={resolveSeverityBadgeClass(pool.severity)}
+                    />
+                  )}
                 </span>
               </h2>
               <PoolQueueLine pool={pool} />

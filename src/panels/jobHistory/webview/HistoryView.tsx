@@ -154,7 +154,6 @@ function PausedState({ send }: { send: HistorySend }) {
   return (
     <EmptyState
       title="Paused while hidden"
-      description="History loading stopped when the panel was hidden."
       action={
         <Button size="sm" onClick={() => send("refresh")}>
           Resume
@@ -227,12 +226,7 @@ function HistoryResults({ model, embedded, ui, setUi, send }: HistoryBodyProps) 
 function HistoryBody(props: HistoryBodyProps) {
   const { model, buildRunning, send } = props;
   if (buildRunning || (model.status === "paused" && model.pausedReason === "building"))
-    return (
-      <EmptyState
-        title="Available after the build completes"
-        description="Failure history compares finished builds, so it loads once this build has a result."
-      />
-    );
+    return <EmptyState title="Available after the build completes" />;
   if (model.status === "idle") return <IdleState model={model} send={send} />;
   if (model.status === "paused") return <PausedState send={send} />;
   return <HistoryResults {...props} />;
@@ -315,7 +309,6 @@ export function HistoryView({
   return (
     <div className="flex min-h-screen flex-col">
       <PanelHeader
-        eyebrow="Job History"
         title={jobName}
         wrapTitle
         actions={

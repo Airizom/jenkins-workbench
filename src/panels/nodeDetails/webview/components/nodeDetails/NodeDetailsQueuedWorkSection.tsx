@@ -75,7 +75,7 @@ function QueueGroup({
   }
 
   return (
-    <section className="overflow-hidden rounded-lg border border-card-border bg-card shadow-sm">
+    <section className="overflow-hidden rounded-lg border border-card-border bg-card">
       <div className="flex items-start justify-between gap-3 border-b border-border bg-surface-raised px-4 py-3">
         <div className="flex items-start gap-2">
           <ClockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />

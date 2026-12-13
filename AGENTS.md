@@ -158,7 +158,7 @@ Reference checklist is in `README.md` (manual testing section + troubleshooting)
 
 Release procedure is documented and strict in `docs/release-process.md`:
 
-- Node 24+
+- Node 26+
 - version/tag alignment (`package.json.version` == `vX.Y.Z` tag without `v`)
 - local prepublish compile before tagging
 - push with tags and confirm clean/ahead-free status

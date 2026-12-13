@@ -184,7 +184,7 @@ function primaryButtons(html: string): string[] {
 }
 
 describe("NodeDetailsHero", () => {
-  it("shows the environment as an eyebrow", () => {
+  it("keeps the Jenkins environment visible with the node metadata", () => {
     assert.match(renderHero({ statusClass: "online" }), />jenkins\.example\.com</);
   });
 

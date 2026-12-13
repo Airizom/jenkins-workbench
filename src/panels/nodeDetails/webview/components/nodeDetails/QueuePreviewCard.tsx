@@ -37,7 +37,23 @@ export function QueuePreviewCard({
   ].slice(0, PREVIEW_LIMIT);
 
   return (
-    <OverviewCard icon={icon} title="Queue" meta={total > 0 ? `${total} waiting` : undefined}>
+    <OverviewCard
+      icon={icon}
+      title="Queue"
+      meta={
+        total > 0 ? (
+          <Button
+            variant="link"
+            size="sm"
+            className="text-xs"
+            onClick={onShowQueue}
+            aria-label="Open the Queue tab"
+          >
+            {total > PREVIEW_LIMIT ? `View all (${total})` : "View queue"}
+          </Button>
+        ) : undefined
+      }
+    >
       {items.length > 0 ? (
         <div className="divide-y divide-border">
           {items.map((item) => (
@@ -51,21 +67,10 @@ export function QueuePreviewCard({
           ))}
         </div>
       ) : (
-        <div className="rounded border border-border bg-muted-soft px-3 py-2 text-xs text-muted-foreground">
+        <div className="text-xs text-muted-foreground">
           No queued builds currently match this node.
         </div>
       )}
-      {total > 0 ? (
-        <Button
-          variant="link"
-          size="sm"
-          className="mt-2 text-xs"
-          onClick={onShowQueue}
-          aria-label="Open the Queue tab"
-        >
-          View all ({total})
-        </Button>
-      ) : null}
     </OverviewCard>
   );
 }

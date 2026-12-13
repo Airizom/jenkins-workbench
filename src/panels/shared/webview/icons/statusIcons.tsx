@@ -46,18 +46,9 @@ export function InfoIcon(props: IconProps) {
 }
 export function PlayCircleIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-8 w-8 text-warning animate-pulse" {...props}>
+    <IconBase defaultClassName="h-8 w-8 text-info" {...props}>
       <circle cx="12" cy="12" r="10" />
       <polygon points="10 8 16 12 10 16 10 8" />
-    </IconBase>
-  );
-}
-export function PauseCircleIcon(props: IconProps) {
-  return (
-    <IconBase defaultClassName="h-8 w-8 text-warning" {...props}>
-      <circle cx="12" cy="12" r="10" />
-      <line x1="10" y1="15" x2="10" y2="9" />
-      <line x1="14" y1="15" x2="14" y2="9" />
     </IconBase>
   );
 }

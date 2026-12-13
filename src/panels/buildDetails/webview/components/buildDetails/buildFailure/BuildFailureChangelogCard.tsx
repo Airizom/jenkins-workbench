@@ -37,7 +37,7 @@ function ChangelogList({ items }: { items: BuildFailureChangelogItem[] }) {
     (item) => item.commitId ?? `${item.author}\u0000${item.message}`
   );
   return (
-    <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
+    <ul className="list-none m-0 p-0 divide-y divide-border">
       {items.map((item, index) => (
         <ChangelogEntry item={item} key={keys[index]} />
       ))}
@@ -49,7 +49,7 @@ function ChangelogEntry({ item }: { item: BuildFailureChangelogItem }) {
   const [expanded, setExpanded] = useState(false);
   const canExpand = isLongChangelogMessage(item.message);
   return (
-    <li className="rounded border border-mutedBorder bg-muted-soft px-2.5 py-1.5">
+    <li className="py-1.5">
       <div
         className={cn(
           "text-xs text-foreground wrap-break-word whitespace-pre-line",

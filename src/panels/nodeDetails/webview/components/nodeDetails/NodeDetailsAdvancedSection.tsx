@@ -48,7 +48,7 @@ export function NodeDetailsAdvancedSection({
   } else if (loading || advancedRequested) {
     diagnosticsContent = (
       <div
-        className="space-y-2 rounded-lg border border-card-border bg-card p-4 shadow-sm"
+        className="space-y-2 rounded-lg border border-card-border bg-card p-4"
         aria-label="Loading diagnostics"
         role="status"
       >

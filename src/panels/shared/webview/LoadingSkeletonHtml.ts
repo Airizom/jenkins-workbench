@@ -6,17 +6,17 @@
  *
  * - `build`: Build Details (sticky status hero, stage strip, tabs, overview cards).
  * - `node`: Node Details (non-sticky hero, utilization row, tabs, two-column cards).
- * - `capacity`: Node Capacity (panel header, six summary cards, pool cards).
- * - `compare`: Build Compare (panel header, two build cards, chips, sections).
+ * - `capacity`: Node Capacity (panel header, queue counts, executor bar, pools).
+ * - `compare`: Build Compare (panel header, section navigation, build pair, sections).
  */
 export type LoadingSkeletonVariant = "build" | "node" | "capacity" | "compare";
 
-function pulse(className: string): string {
-  return `<div class="animate-pulse rounded bg-muted ${className}"></div>`;
+function block(className: string): string {
+  return `<div class="rounded bg-muted ${className}"></div>`;
 }
 
-function pulseBlocks(blocks: string[]): string {
-  return blocks.map((className) => pulse(className)).join("\n");
+function blocks(blocks: string[]): string {
+  return blocks.map((className) => block(className)).join("\n");
 }
 
 function repeat(count: number, render: (index: number) => string): string {
@@ -32,7 +32,7 @@ function tabs(widths: string[]): string {
   return `
       <div class="border-b border-border">
         <div class="flex w-full flex-nowrap items-center gap-1 py-1">
-          ${pulseBlocks(widths.map((width) => `h-6 ${width}`))}
+          ${blocks(widths.map((width) => `h-6 ${width}`))}
         </div>
       </div>`;
 }
@@ -41,9 +41,9 @@ function tabs(widths: string[]): string {
 function card(body: string, titleWidth = "w-20"): string {
   return `
           <div class="overflow-hidden rounded-lg border border-card-border bg-card">
-            <div class="flex items-center gap-2 border-b border-border bg-surface-raised px-3 py-2">
-              ${pulse("h-4 w-4 rounded-sm")}
-              ${pulse(`h-3 ${titleWidth}`)}
+            <div class="flex items-center gap-2 px-3 pt-3">
+              ${block("h-4 w-4 rounded-sm")}
+              ${block(`h-3 ${titleWidth}`)}
             </div>
             <div class="p-3 space-y-2">
               ${body}
@@ -58,8 +58,7 @@ function panelHeader(actions: string): string {
       ${PROGRESS_BAR}
       <div class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
         <div class="min-w-0 flex-1 space-y-1.5">
-          ${pulse("h-2.5 w-28")}
-          ${pulse("h-5 w-44 max-w-[60vw]")}
+          ${block("h-5 w-44 max-w-[60vw]")}
         </div>
         <div class="flex shrink-0 items-center gap-2">
           ${actions}
@@ -86,9 +85,9 @@ function pageShell(header: string, content: string, mainClassName = "py-3"): str
 
 function metricTile(): string {
   return `
-              <div class="rounded border border-mutedBorder bg-muted-soft px-3 py-2">
-                ${pulse("h-2.5 w-16 mb-2")}
-                ${pulse("h-3 w-20")}
+              <div class="min-w-0 py-1">
+                ${block("h-2.5 w-16 max-w-full mb-2")}
+                ${block("h-3 w-20 max-w-full")}
               </div>`;
 }
 
@@ -99,26 +98,25 @@ const BUILD_LOADING_SKELETON = pageShell(
       <div class="mx-auto max-w-6xl px-4 py-3">
         <div class="flex items-center justify-between gap-3">
           <div class="flex flex-1 items-center gap-3 min-w-0">
-            ${pulse("h-10 w-10 shrink-0 rounded-xl")}
             <div class="flex-1 min-w-0 space-y-1.5">
               <div class="flex items-center gap-2.5">
-                ${pulse("h-5 w-56 max-w-[48vw]")}
-                ${pulse("h-4 w-16 rounded-full")}
+                ${block("h-5 w-56 max-w-[48vw]")}
+                ${block("h-4 w-16 rounded-full")}
               </div>
               <div class="hidden sm:flex items-center gap-2">
-                ${pulseBlocks(["h-3 w-20", "h-3 w-24", "h-3 w-20"])}
+                ${blocks(["h-3 w-20", "h-3 w-24", "h-3 w-20"])}
               </div>
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            ${pulse("hidden sm:block h-5 w-20 rounded-full")}
-            ${pulse("h-7 w-28")}
+            ${block("hidden sm:block h-5 w-20 rounded-full")}
+            ${block("h-7 w-28")}
           </div>
         </div>
       </div>
       <div class="mx-auto w-full max-w-6xl px-4 pb-2">
         <div class="flex items-stretch gap-1">
-          ${repeat(5, () => pulse("h-6 flex-1 max-w-[150px]"))}
+          ${repeat(5, () => block("h-6 flex-1 max-w-[150px]"))}
         </div>
       </div>
       <div class="h-px bg-border"></div>
@@ -133,8 +131,8 @@ const BUILD_LOADING_SKELETON = pageShell(
           "w-24"
         )}
         <div class="grid gap-3 md:grid-cols-2">
-          ${card(pulseBlocks(["h-3 w-4/5", "h-3 w-3/5", "h-3 w-2/3"]), "w-28")}
-          ${card(pulseBlocks(["h-3 w-3/4", "h-3 w-1/2", "h-3 w-2/3"]), "w-24")}
+          ${card(blocks(["h-3 w-4/5", "h-3 w-3/5", "h-3 w-2/3"]), "w-28")}
+          ${card(blocks(["h-3 w-3/4", "h-3 w-1/2", "h-3 w-2/3"]), "w-24")}
         </div>
       </div>`
 );
@@ -146,23 +144,21 @@ const NODE_LOADING_SKELETON = pageShell(
       <div class="mx-auto max-w-6xl px-4 pt-4 pb-3 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
-            ${pulse("h-10 w-10 shrink-0")}
             <div class="min-w-0 space-y-1.5">
-              ${pulse("h-2.5 w-28")}
               <div class="flex items-center gap-2">
-                ${pulse("h-5 w-44 max-w-[44vw]")}
-                ${pulse("h-4 w-14 rounded-full")}
+                ${block("h-5 w-44 max-w-[44vw]")}
+                ${block("h-4 w-14 rounded-full")}
               </div>
-              ${pulse("h-3 w-32")}
+              ${block("h-3 w-56 max-w-[60vw]")}
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            ${pulseBlocks(["h-7 w-20", "h-7 w-28", "h-7 w-24"])}
+            ${blocks(["h-7 w-20", "h-7 w-28", "h-7 w-24"])}
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          ${pulseBlocks(["h-4 w-14", "h-4 w-14"])}
-          ${pulse("h-2 w-full max-w-[280px] min-w-[140px] flex-1 rounded-full")}
+          ${blocks(["h-4 w-14", "h-4 w-14"])}
+          ${block("h-2 w-full max-w-[280px] min-w-[140px] flex-1 rounded-full")}
         </div>
       </div>
     </header>`,
@@ -175,8 +171,8 @@ const NODE_LOADING_SKELETON = pageShell(
                 ${repeat(
                   2,
                   () => `<div class="flex items-center gap-2.5">
-                  ${pulse("h-7 w-7")}
-                  <div class="space-y-1">${pulseBlocks(["h-2.5 w-14", "h-3 w-20"])}</div>
+                  ${block("h-7 w-7")}
+                  <div class="space-y-1">${blocks(["h-2.5 w-14", "h-3 w-20"])}</div>
                 </div>`
                 )}
               </div>`,
@@ -184,7 +180,7 @@ const NODE_LOADING_SKELETON = pageShell(
           )}
           ${card(
             `<div class="flex flex-wrap gap-1.5">
-                ${pulseBlocks(["h-5 w-14 rounded-full", "h-5 w-16 rounded-full", "h-5 w-12 rounded-full"])}
+                ${blocks(["h-5 w-14 rounded-full", "h-5 w-16 rounded-full", "h-5 w-12 rounded-full"])}
               </div>`,
             "w-14"
           )}
@@ -192,27 +188,31 @@ const NODE_LOADING_SKELETON = pageShell(
         <div class="space-y-3">
           ${card(
             `<div class="flex flex-wrap gap-1">
-                ${repeat(4, () => pulse("h-[18px] w-[18px]"))}
+                ${repeat(4, () => block("h-[18px] w-[18px]"))}
               </div>`,
             "w-18"
           )}
-          ${card(pulseBlocks(["h-3 w-3/4", "h-3 w-1/2"]), "w-16")}
+          ${card(blocks(["h-3 w-3/4", "h-3 w-1/2"]), "w-16")}
         </div>
       </div>`
 );
 
 const CAPACITY_LOADING_SKELETON = pageShell(
-  panelHeader(`${pulse("hidden sm:block h-3 w-28")}
-          ${pulse("h-7 w-20")}`),
+  panelHeader(`${block("hidden sm:block h-3 w-28")}
+          ${block("h-7 w-20")}`),
   `
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        ${repeat(
-          6,
-          () => `
-        <div class="rounded-lg border border-border bg-card px-3 py-2.5 space-y-1.5">
-          ${pulseBlocks(["h-7 w-10", "h-2.5 w-20", "h-2.5 w-28 max-w-full"])}
-        </div>`
-        )}
+      <div class="grid gap-4 border-b border-border pb-4 lg:grid-cols-2">
+        <div class="grid grid-cols-3 gap-2">
+          ${repeat(
+            3,
+            () => `<div class="space-y-1.5">
+            ${blocks(["h-3 w-16 max-w-full", "h-7 w-10", "h-2.5 w-28 max-w-full"])}
+          </div>`
+          )}
+        </div>
+        <div class="space-y-2">
+          ${blocks(["h-3 w-20", "h-1.5 w-full rounded-full", "h-3 w-40"])}
+        </div>
       </div>
 
       <div class="space-y-3">
@@ -222,15 +222,15 @@ const CAPACITY_LOADING_SKELETON = pageShell(
         <div class="rounded-lg border border-border bg-card px-4 py-3">
           <div class="grid gap-3 lg:grid-cols-6 lg:items-center">
             <div class="flex min-w-0 items-start gap-2 lg:col-span-2">
-              ${pulse("mt-0.5 h-4 w-4 shrink-0")}
+              ${block("mt-0.5 h-4 w-4 shrink-0")}
               <div class="min-w-0 flex-1 space-y-1.5">
                 <div class="flex items-center gap-2">
-                  ${pulseBlocks(["h-4 w-24", "h-4 w-16 rounded-full"])}
+                  ${blocks(["h-4 w-24", "h-4 w-16 rounded-full"])}
                 </div>
-                ${pulseBlocks(["h-3 w-48 max-w-full", "h-1.5 w-full max-w-64 rounded-full"])}
+                ${blocks(["h-3 w-48 max-w-full", "h-1.5 w-full max-w-64 rounded-full"])}
               </div>
             </div>
-            ${repeat(4, () => pulse("hidden lg:block h-12 rounded-md"))}
+            ${repeat(4, () => block("hidden lg:block h-12 rounded-md"))}
           </div>
         </div>`
         )}
@@ -239,23 +239,23 @@ const CAPACITY_LOADING_SKELETON = pageShell(
 );
 
 const COMPARE_LOADING_SKELETON = pageShell(
-  panelHeader(pulse("h-7 w-20")),
+  panelHeader(block("h-7 w-20")),
   `
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="flex flex-wrap items-center gap-2">
+        ${blocks(["h-6 w-24", "h-6 w-20", "h-6 w-28", "h-6 w-20"])}
+      </div>
+
+      <div class="grid gap-4 sm:grid-cols-2">
         ${repeat(
           2,
           () => `
-        <div class="rounded-lg border border-card-border bg-card p-3 space-y-2">
-          <div class="flex items-center gap-2">
-            ${pulseBlocks(["h-5 w-5 rounded-full", "h-4 w-32", "h-4 w-14 rounded-full"])}
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            ${blocks(["h-4 w-32", "h-4 w-14 rounded-full"])}
           </div>
-          ${pulseBlocks(["h-3 w-40", "h-3 w-28"])}
+          ${block("h-3 w-48 max-w-full")}
         </div>`
         )}
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        ${pulseBlocks(["h-6 w-24 rounded-full", "h-6 w-20 rounded-full", "h-6 w-28 rounded-full", "h-6 w-20 rounded-full"])}
       </div>
 
       <div class="space-y-3">
@@ -264,9 +264,9 @@ const COMPARE_LOADING_SKELETON = pageShell(
           () => `
         <div class="rounded-lg border border-card-border bg-card p-3 space-y-2">
           <div class="flex items-center gap-2">
-            ${pulseBlocks(["h-4 w-4 rounded-sm", "h-4 w-36"])}
+            ${blocks(["h-4 w-4 rounded-sm", "h-4 w-36"])}
           </div>
-          ${pulseBlocks(["h-3 w-3/4 ml-6", "h-3 w-1/2 ml-6"])}
+          ${blocks(["h-3 w-3/4 ml-6", "h-3 w-1/2 ml-6"])}
         </div>`
         )}
       </div>`,

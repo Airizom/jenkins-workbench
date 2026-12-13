@@ -22,7 +22,7 @@ export function CompareTable({
   // Below the sm breakpoint `bc-stack-table` stacks each row into a card whose
   // cells show their column name from `data-label` (see styles.css).
   return (
-    <div className="bc-stack-table overflow-x-auto rounded-md border border-border">
+    <div className="bc-stack-table overflow-x-auto">
       <table className="w-full border-collapse text-xs">
         <caption className="sr-only">{caption}</caption>
         <thead className="bg-surface-sunken">
@@ -32,7 +32,7 @@ export function CompareTable({
                 key={column.label}
                 scope="col"
                 className={cn(
-                  "px-3 py-1.5 text-left text-caption font-medium uppercase tracking-wide text-muted-foreground",
+                  "px-3 py-1.5 text-left text-xs font-semibold text-muted-foreground",
                   column.className
                 )}
               >
