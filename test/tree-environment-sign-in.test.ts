@@ -41,11 +41,11 @@ describe("InstanceTreeItem sign-in and shared state", () => {
 
   it("marks shared environments and pending sign-in in the description", () => {
     expect(new InstanceTreeItem(shared).description).toBe(
-      "ci.example:8443/jenkins • Workspace • Shared"
+      "Shared • ci.example:8443/jenkins • Workspace"
     );
     expect(
       new InstanceTreeItem(shared, undefined, { signInRequirement: "confirm-origin" }).description
-    ).toBe("ci.example:8443/jenkins • Sign in required • Workspace • Shared");
+    ).toBe("Sign in required • Shared • ci.example:8443/jenkins • Workspace");
     expect(
       new InstanceTreeItem(stored, undefined, { signInRequirement: "credentials" }).description
     ).toBe("Sign in required • Workspace");
@@ -82,6 +82,7 @@ function createLoader(
     {} as JenkinsDataService,
     pinStore,
     summaries,
+    { getJobFilterMode: () => "all" },
     () => ({ excludedNames: [] }) as never,
     () => undefined,
     {
@@ -122,7 +123,13 @@ describe("TreeEnvironmentChildrenLoader sign-in rows", () => {
     expect(pinLookups).toEqual([]);
 
     const storedChildren = await loader.getInstanceChildren(storedItem);
-    expect(storedChildren.length).toBeGreaterThan(1);
+    expect(storedChildren.map((item) => item.label)).toEqual([
+      "Activity",
+      "Jobs",
+      "Views",
+      "Build Queue",
+      "Nodes"
+    ]);
     expect(pinLookups).toEqual(["env-1"]);
   });
 

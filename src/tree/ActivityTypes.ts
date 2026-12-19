@@ -28,6 +28,7 @@ export interface ActivityJobViewModel {
   name: string;
   url: string;
   color?: string;
+  buildable?: boolean;
   kind: JenkinsJobKind;
   pathContext?: string;
 }

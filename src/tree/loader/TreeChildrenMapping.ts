@@ -258,6 +258,7 @@ function createJobTreeItem(
         jobUrl: job.url,
         jobScope,
         color: job.color,
+        buildable: job.buildable,
         isWatched,
         isPinned
       });

@@ -108,6 +108,7 @@ describe("root section items", () => {
       total: 12,
       jobs: 5,
       pipelines: 4,
+      failing: 1,
       folders: 3,
       running: 2,
       disabled: 0
@@ -123,6 +124,45 @@ describe("root section items", () => {
     assert.equal(queue.label, "Build Queue");
     assert.equal(queue.description, "Empty");
     assert.equal(pinned.description, "1 job");
+    for (const row of [jobs, nodes, queue, pinned]) {
+      assert.equal(row.accessibilityInformation?.label, `${row.label}, ${row.description}`);
+    }
+  });
+
+  it("names filters before loading, then counts direct matches and retains overall totals", () => {
+    const totals = {
+      total: 8,
+      jobs: 3,
+      pipelines: 3,
+      folders: 2,
+      running: 0,
+      failing: 1,
+      disabled: 1
+    };
+    const filtered = new JobsFolderTreeItem(environment, totals, "failing");
+    assert.equal(new JobsFolderTreeItem(environment, undefined, "running").description, "Running");
+    assert.equal(filtered.description, "Failing • 1 match");
+    assert.match(String(filtered.tooltip), /Total: 8/);
+    assert.equal(
+      new JobsFolderTreeItem(environment, totals, "running").description,
+      "Running • 0 matches"
+    );
+  });
+
+  it("keeps the highest priority group and partial scan warning in a busy summary", () => {
+    const row = new ActivityFolderTreeItem(environment, {
+      displayedTotal: 4,
+      limit: 2,
+      isTruncated: true,
+      scanLimited: true,
+      groups: [
+        { kind: "awaitingInput", displayedCount: 1, isTruncated: false },
+        { kind: "failing", displayedCount: 2, isTruncated: true },
+        { kind: "running", displayedCount: 1, isTruncated: false }
+      ]
+    });
+    assert.equal(row.description, "Partial scan • 1 awaiting input • 4+ total");
+    assert.match(String(row.tooltip), /Failing: 2\+/);
   });
 
   it("marks truncated activity counts with a plus", () => {
@@ -141,6 +181,9 @@ describe("root section items", () => {
     assert.equal(activity.description, "10+ failing • 2 running");
     assert.equal(failing.label, "Failing");
     assert.equal(failing.description, "10+");
+    assert.equal(failing.accessibilityInformation?.label, "Failing, 10+");
+    activity.updateSummary(undefined);
+    assert.equal(activity.accessibilityInformation?.label, "Activity");
   });
 });
 
@@ -193,12 +236,12 @@ describe("InstanceTreeItem", () => {
     );
   });
 
-  it("keeps the host first when a named environment has an issue", () => {
+  it("puts the problem before the host when a named environment has an issue", () => {
     const item = new InstanceTreeItem(
       { ...stored, name: "Production" },
       { kind: "auth", message: "Unauthorized" }
     );
-    assert.equal(item.description, "jenkins.example • Sign-in failed • Workspace");
+    assert.equal(item.description, "Sign-in failed • jenkins.example • Workspace");
   });
 
   it("treats a whitespace-only name as unnamed", () => {
@@ -276,7 +319,7 @@ describe("BuildTreeItem context", () => {
       result: "SUCCESS"
     });
     assert.equal(item.label, "#7");
-    assert.match(String(item.description), /^release-1\.2 • Success/);
+    assert.match(String(item.description), /^Success • release-1\.2/);
   });
 });
 

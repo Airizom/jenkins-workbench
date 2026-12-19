@@ -11,6 +11,7 @@ import type {
   EnvironmentSignInRequirement,
   JenkinsEnvironment
 } from "../../storage/JenkinsEnvironmentStore";
+import type { JobFilterMode } from "../../storage/JenkinsViewStateStore";
 import type { ActivityDisplaySummary, ActivityGroupKind } from "../ActivityTypes";
 import { formatActivityGroupLabel } from "../ActivityTypes";
 import {
@@ -39,6 +40,7 @@ const FOLDER_ICON = new vscode.ThemeIcon("folder");
 const LIST_UNORDERED_ICON = new vscode.ThemeIcon("list-unordered");
 const PINNED_ICON = new vscode.ThemeIcon("pinned");
 const PULSE_ICON = new vscode.ThemeIcon("pulse");
+const SIGN_IN_ICON = new vscode.ThemeIcon("sign-in");
 const SERVER_ENVIRONMENT_ICON = new vscode.ThemeIcon("server-environment");
 const SERVER_ENVIRONMENT_ISSUE_ICON = new vscode.ThemeIcon(
   "warning",
@@ -59,6 +61,7 @@ export class ViewsFolderTreeItem extends vscode.TreeItem {
     this.contextValue = "views";
     this.iconPath = FOLDER_ICON;
     this.tooltip = "Browse curated Jenkins views";
+    this.accessibilityInformation = sectionAccessibility("Views");
   }
 }
 
@@ -117,20 +120,21 @@ export class InstanceTreeItem extends vscode.TreeItem implements JenkinsEnvironm
     this.id = InstanceTreeItem.buildId(this);
     this.contextValue = resolveEnvironmentContextValue(this.declared, this.signInRequirement);
     const needsSignIn = this.signInRequirement !== "none";
-    const identity = [
+    this.description = [
+      issue ? formatEnvironmentIssueLabel(issue.kind) : undefined,
+      needsSignIn ? SIGN_IN_REQUIRED_LABEL : undefined,
+      this.declared ? SHARED_LABEL : undefined,
+      this.name ? formatEnvironmentLabel(environment.url) : undefined,
       formatScopeLabel(environment.scope),
-      environment.username,
-      this.declared ? SHARED_LABEL : undefined
-    ].filter(Boolean);
-    const status = [
-      ...(issue ? [formatEnvironmentIssueLabel(issue.kind)] : []),
-      ...(needsSignIn ? [SIGN_IN_REQUIRED_LABEL] : [])
-    ];
-    const parts = [...status, ...identity];
-    this.description = (
-      this.name ? [formatEnvironmentLabel(environment.url), ...parts] : parts
-    ).join(" • ");
-    this.iconPath = issue ? SERVER_ENVIRONMENT_ISSUE_ICON : SERVER_ENVIRONMENT_ICON;
+      environment.username
+    ]
+      .filter(Boolean)
+      .join(" • ");
+    this.iconPath = issue
+      ? SERVER_ENVIRONMENT_ISSUE_ICON
+      : needsSignIn
+        ? SIGN_IN_ICON
+        : SERVER_ENVIRONMENT_ICON;
     this.tooltip = buildEnvironmentTooltip(environment, issue, {
       declared: this.declared,
       needsSignIn
@@ -145,16 +149,27 @@ export class JobsFolderTreeItem extends vscode.TreeItem {
 
   constructor(
     public readonly environment: JenkinsEnvironmentRef,
-    summary?: JobsFolderSummary
+    summary?: JobsFolderSummary,
+    mode: JobFilterMode = "all"
   ) {
     super("Jobs", vscode.TreeItemCollapsibleState.Collapsed);
     this.id = JobsFolderTreeItem.buildId(environment);
     this.contextValue = "jobs";
     this.iconPath = FOLDER_ICON;
-    this.description = summary ? formatJobsSummaryDescription(summary) : undefined;
-    this.tooltip = summary
+    const totals = summary
       ? formatJobsSummaryTooltip(summary)
       : "Browse jobs, pipelines, and folders";
+    if (mode === "all") {
+      this.description = summary ? formatJobsSummaryDescription(summary) : undefined;
+      this.tooltip = totals;
+    } else {
+      const filter = mode === "failing" ? "Failing" : "Running";
+      this.description = summary
+        ? `${filter} • ${formatCountLabel(summary[mode], "match", "matches")}`
+        : filter;
+      this.tooltip = `Filter: ${filter} jobs. Counts apply to this level only. Expand folders to check their jobs.\n\n${totals}`;
+    }
+    this.accessibilityInformation = sectionAccessibility("Jobs", this.description);
   }
 }
 
@@ -176,6 +191,7 @@ export class ActivityFolderTreeItem extends vscode.TreeItem {
 
   updateSummary(summary?: ActivityDisplaySummary): void {
     this.description = summary ? formatActivitySummaryDescription(summary) : undefined;
+    this.accessibilityInformation = sectionAccessibility("Activity", this.description);
     this.tooltip = summary
       ? formatActivitySummaryTooltip(summary)
       : "Current Jenkins activity and jobs needing attention";
@@ -199,6 +215,7 @@ export class ActivityGroupTreeItem extends vscode.TreeItem {
     this.contextValue = "activityGroup";
     this.iconPath = resolveActivityGroupIcon(group);
     this.description = formatBoundedCount(displayedCount, isTruncated);
+    this.accessibilityInformation = sectionAccessibility(groupLabel, this.description);
     this.tooltip = formatActivityGroupTooltip(groupLabel, displayedCount, isTruncated);
   }
 }
@@ -217,6 +234,7 @@ export class NodesFolderTreeItem extends vscode.TreeItem {
     this.contextValue = "nodes";
     this.iconPath = SERVER_ICON;
     this.description = summary ? formatNodesSummaryDescription(summary) : undefined;
+    this.accessibilityInformation = sectionAccessibility("Nodes", this.description);
     this.tooltip = summary
       ? `Online: ${summary.online}\nOffline: ${summary.offline}`
       : "View build agents and their status";
@@ -241,6 +259,7 @@ export class BuildQueueFolderTreeItem extends vscode.TreeItem {
         ? `${summary.total} waiting`
         : "Empty"
       : undefined;
+    this.accessibilityInformation = sectionAccessibility("Build Queue", this.description);
     this.tooltip = summary
       ? `${formatCountLabel(summary.total, "item")} waiting to be built`
       : "Items waiting to be built";
@@ -262,6 +281,7 @@ export class PinnedJobsFolderTreeItem extends vscode.TreeItem {
     this.iconPath = PINNED_ICON;
     this.description = typeof count === "number" ? formatCountLabel(count, "job") : undefined;
     this.tooltip = "Quick access to pinned jobs and pipelines";
+    this.accessibilityInformation = sectionAccessibility("Pinned", this.description);
   }
 }
 
@@ -271,6 +291,13 @@ export class PinnedSectionTreeItem extends vscode.TreeItem {
     this.contextValue = "pinnedSection";
     this.iconPath = PINNED_ICON;
   }
+}
+
+function sectionAccessibility(
+  label: string,
+  description?: string
+): vscode.AccessibilityInformation {
+  return { label: description ? `${label}, ${description}` : label };
 }
 
 function buildEnvironmentTooltip(
@@ -323,6 +350,7 @@ function formatJobsSummaryTooltip(summary: JobsFolderSummary): string {
     `Pipelines: ${summary.pipelines}`,
     `Folders: ${summary.folders}`
   ];
+  if (summary.failing > 0) parts.push(`Failing: ${summary.failing}`);
   if (summary.running > 0) {
     parts.push(`Running: ${summary.running}`);
   }
@@ -349,7 +377,12 @@ function formatActivitySummaryDescription(summary: ActivityDisplaySummary): stri
       );
     }
   }
-  if (summary.scanLimited) parts.push("Partial scan");
+  // Keep the most urgent group visible, with a full breakdown on hover.
+  if (parts.length > 2) {
+    const total = formatBoundedCount(summary.displayedTotal, summary.isTruncated);
+    parts.splice(1, parts.length - 1, `${total} total`);
+  }
+  if (summary.scanLimited) parts.unshift("Partial scan");
   return parts.length > 0 ? parts.join(" • ") : "No activity";
 }
 

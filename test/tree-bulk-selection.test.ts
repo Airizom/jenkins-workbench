@@ -194,7 +194,13 @@ describe("bulk action menus", () => {
       assert.ok(!entries[0].group.startsWith("inline"), id);
       assert.match(entries[0].when, /jenkinsWorkbench\.bulkSelection\.multiple/);
     }
-    for (const action of ["abortBuild", "cancelQueueItem", "pinJob", "unpinJob"]) {
+    const inlinePins = menus["view/item/context"].filter(
+      (entry: { command?: string; group: string }) =>
+        entry.group.startsWith("inline") && /pinJob/i.test(entry.command ?? "")
+    );
+    assert.equal(inlinePins.length, 1);
+    assert.match(inlinePins[0].when, /stalePinnedItem/);
+    for (const action of ["abortBuild", "cancelQueueItem", "unpinJob"]) {
       const id = `jenkinsWorkbench.${action}.single`;
       assert.ok(
         menus["view/item/context"].some(

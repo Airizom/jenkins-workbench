@@ -138,7 +138,10 @@ export class TreeJobCollectionChildrenLoader {
   // The job filter wins because it hides more; clearing the branch filter alone would still
   // leave the folder empty.
   private createNoMatchesPlaceholder(parentFolder?: JenkinsFolderTreeItem): WorkbenchTreeElement {
-    if (this.treeFilter.isJobFilterActive() || parentFolder?.folderKind !== "multibranch") {
+    if (
+      this.treeFilter.getJobFilterMode() !== "all" ||
+      parentFolder?.folderKind !== "multibranch"
+    ) {
       return this.placeholders.createEmptyPlaceholder(
         "No jobs match the current filter.",
         "Click to show all jobs.",

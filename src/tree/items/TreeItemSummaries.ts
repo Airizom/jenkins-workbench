@@ -5,6 +5,7 @@ export interface JobsFolderSummary {
   folders: number;
   disabled: number;
   running: number;
+  failing: number;
 }
 
 export interface NodesFolderSummary {

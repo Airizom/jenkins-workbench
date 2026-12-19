@@ -44,7 +44,9 @@ vi.doMock("../src/ui/buildParameterPrompts/RebuildParameterEditor", () => ({
   promptRebuildParameterChanges
 }));
 
-const { triggerBuildForTarget } = await import("../src/commands/build/BuildTriggerHandlers");
+const { triggerBuild, triggerBuildForTarget } = await import(
+  "../src/commands/build/BuildTriggerHandlers"
+);
 const {
   rebuildBuild,
   rebuildBuildWithChanges,
@@ -164,6 +166,28 @@ describe("triggerBuildForTarget", () => {
       triggerBuildWithParameters: vi.fn(async () => result)
     };
   }
+
+  it.each([
+    [true, "it is disabled"],
+    [false, "Jenkins marked it as unavailable for builds"]
+  ] as const)(
+    "rejects unavailable tree targets before fetching parameters or preparing follow-up (%s)",
+    async (isDisabled, reason) => {
+      const followUp = createFollowUp();
+      const data = createDataService({});
+      await triggerBuild(data as never, {} as never, followUp.service, createRefreshHost(), {
+        ...target,
+        isDisabled,
+        canTrigger: false
+      } as never);
+      expect(showWarningMessage).toHaveBeenCalledWith(
+        `Cannot trigger folder/demo because ${reason}.`
+      );
+      expect(data.getJobParameters).not.toHaveBeenCalled();
+      expect(followUp.prepare).not.toHaveBeenCalled();
+      expect(data.triggerBuild).not.toHaveBeenCalled();
+    }
+  );
 
   it("announces the wait and follows the queue origin when following is on", async () => {
     const followUp = createFollowUp();

@@ -34,6 +34,11 @@ export class QueueItemTreeItem extends vscode.TreeItem {
     this.contextValue = "queueItem";
     this.description = formatQueueItemDescription(item.position, item.inQueueSince);
     this.tooltip = this.buildTooltip(item);
+    this.accessibilityInformation = {
+      label: [item.name, this.description, trimToUndefined(item.reason), `Queue ID ${item.id}`]
+        .filter(Boolean)
+        .join(", ")
+    };
     this.iconPath = CLOCK_ICON;
   }
 

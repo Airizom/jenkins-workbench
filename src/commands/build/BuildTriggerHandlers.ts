@@ -69,6 +69,16 @@ export async function triggerBuild(
     return;
   }
 
+  if (selected.isDisabled || selected.canTrigger === false) {
+    const reason = selected.isDisabled
+      ? "it is disabled"
+      : "Jenkins marked it as unavailable for builds";
+    void vscode.window.showWarningMessage(
+      `Cannot trigger ${getTreeItemLabel(selected)} because ${reason}.`
+    );
+    return;
+  }
+
   await triggerBuildForTarget(dataService, presetStore, buildFollowUp, refreshHost, {
     environment: selected.environment,
     jobUrl: selected.jobUrl,

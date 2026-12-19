@@ -71,6 +71,7 @@ export class TreePinnedChildrenLoader {
         jobUrl: canonicalJobUrl,
         jobScope: ROOT_TREE_JOB_SCOPE,
         color: current.color,
+        buildable: current.buildable,
         isWatched,
         isPinned
       });

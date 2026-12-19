@@ -64,7 +64,7 @@ Search starts with up to 2,000 jobs per environment. Choose **Load More Jobs…*
 
 Each job shows its 20 most recent builds. Select **Load 20 more builds** to extend the list up to 500. Workbench remembers how many builds to show until the window reloads. For older runs, use [Open Build by Number...](#open-and-share-builds).
 
-Use the view header to filter jobs by status or right-click a multibranch folder to filter its branches. Section counts and the running-jobs badge summarize activity. A banner warns when Workbench cannot check watched jobs.
+Use the view header to filter jobs by status. **Jobs** shows the active filter and the number of matching jobs at that level. Expand folders to see matches inside them. Choose **Show All Jobs** on the Jobs row to clear the status filter. Right-click a multibranch folder to filter its branches. A banner warns when Workbench cannot check watched jobs.
 
 ### Current Branch Workflow
 
@@ -76,13 +76,15 @@ Use **Jenkins: Current Branch Actions** to open the job, trigger a build, inspec
 
 Use **New Item** at the environment root or in a regular folder to create a Freestyle job, Pipeline, Folder, or Multibranch Pipeline. For a multibranch project, select a Git remote or enter its URL and optionally specify a credentials ID and Jenkinsfile path. Workbench starts the first scan and offers to link the repository.
 
-Right-click a job to copy, rename, disable, enable, or delete it. **Update Job Config** opens a draft and diff of `config.xml` for review, XML diagnostics, and confirmation. See [Job Actions](#job-actions).
+Right-click a job and choose **Manage Job** to view or update its configuration, copy, rename, disable, enable, or delete it. Choose **Pin Job** from the main context menu to keep it in **Pinned**. **Update Job Config** opens a draft and diff of `config.xml` for review, XML diagnostics, and confirmation. See [Job Actions](#job-actions).
 
 ### Node Administration
 
 Use a node's context menu or **Actions…** in Node Details to inspect agent logs, edit labels, manage availability, launch or disconnect agents, and copy or delete permanent agents. Choose **Create Node...** from the Nodes group or Command Palette to create a permanent inbound agent. See [Nodes](#nodes) for permissions and limitations.
 
 ### Build Management
+
+Right-click a build for **Copy Link**, **Replay and Rebuild**, and **Manage Build**.
 
 Choose **Trigger Build** on a job. Parameterized jobs support strings, booleans, choices, passwords, credentials, runs, files, text, and multiple selections. Save recurring values as [parameter presets](#parameter-presets-and-secrets).
 
@@ -163,7 +165,7 @@ Large suites use a bounded active sample of 50,000 observations, divided across 
 
 Run **Jenkins: Replay with Local Jenkinsfile** from the Command Palette. Workbench uses the active workspace Jenkinsfile or offers matching files. Choose a Pipeline and a source build. **Latest Completed Build** appears first, even when a Jenkinsfile is active. The job picker suggests the file’s linked current-branch job when available. Launching from the Jenkinsfile editor menu with a file URI still uses the selected Pipeline’s latest completed build.
 
-To use a specific build, choose **Replay with Local Jenkinsfile** from its tree context menu or from **Actions…** in Build Details. The command uses the active workspace Jenkinsfile or offers matching files from your workspace. File detection follows `jenkinsWorkbench.jenkinsfileValidation.filePatterns`.
+To use a specific build, choose **Replay and Rebuild → Replay with Local Jenkinsfile** from its tree context menu or from **Actions…** in Build Details. The command uses the active workspace Jenkinsfile or offers matching files from your workspace. File detection follows `jenkinsWorkbench.jenkinsfileValidation.filePatterns`.
 
 The command submits the current editor text, including unsaved changes, without saving, committing, opening a draft, or requiring a successful lint. Only the main script is replaced: Jenkins retains the source build’s parameters and loaded Groovy scripts, and other workspace files are not uploaded. A completed source build is required for editor invocation, and Jenkins must permit editable replay. After submission, the editor stays open and Jenkins state refreshes as the replay starts.
 

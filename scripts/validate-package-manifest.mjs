@@ -51,6 +51,7 @@ const supportedContributionPoints = new Set([
   "configuration",
   "keybindings",
   "menus",
+  "submenus",
   "taskDefinitions",
   "views",
   "viewsContainers",

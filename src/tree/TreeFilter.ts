@@ -14,8 +14,8 @@ interface TreeFilterOptions {
 export class JenkinsTreeFilter {
   constructor(private readonly viewStateStore: JenkinsViewStateStore) {}
 
-  isJobFilterActive(): boolean {
-    return this.viewStateStore.getJobFilterMode() !== "all";
+  getJobFilterMode() {
+    return this.viewStateStore.getJobFilterMode();
   }
 
   getBranchFilter(environmentId: string, folderUrl: string): string | undefined {
@@ -27,7 +27,7 @@ export class JenkinsTreeFilter {
     jobs: JenkinsJobInfo[],
     options?: TreeFilterOptions
   ): JenkinsJobInfo[] {
-    const jobFilterMode = this.viewStateStore.getJobFilterMode();
+    const jobFilterMode = this.getJobFilterMode();
     const branchFilter =
       options?.parentFolderKind === "multibranch" && options.parentFolderUrl
         ? this.getBranchFilter(environment.environmentId, options.parentFolderUrl)

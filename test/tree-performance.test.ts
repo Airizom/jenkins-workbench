@@ -70,7 +70,10 @@ async function fixture() {
     } as unknown as JenkinsDataService,
     { getWatchedJobUrls: async () => new Set() } as unknown as JenkinsWatchStore,
     { listPinnedJobsForEnvironment: pins } as unknown as JenkinsPinStore,
-    { filterJobs: (_env: unknown, items: unknown[]) => items } as unknown as JenkinsTreeFilter,
+    {
+      getJobFilterMode: () => "all",
+      filterJobs: (_env: unknown, items: unknown[]) => items
+    } as unknown as JenkinsTreeFilter,
     {},
     {},
     { excludedNames: [] },

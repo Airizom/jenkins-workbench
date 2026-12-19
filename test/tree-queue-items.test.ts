@@ -47,5 +47,6 @@ describe("QueueItemTreeItem", () => {
     assert.equal(first.id, "queue-item:workspace:env-1:101");
     assert.equal(second.id, "queue-item:workspace:env-1:102");
     assert.notEqual(first.id, second.id);
+    assert.equal(first.accessibilityInformation?.label, "demo, #1 in queue, Queue ID 101");
   });
 });

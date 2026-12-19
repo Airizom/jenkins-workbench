@@ -71,7 +71,7 @@ describe("formatBuildDescription", () => {
     assert.equal(description, "Awaiting input • 1m");
   });
 
-  it("prefixes a custom display name on completed builds", () => {
+  it("puts status before a custom display name on completed builds", () => {
     vi.useFakeTimers({ now });
     const description = formatBuildDescription(
       build({
@@ -81,14 +81,14 @@ describe("formatBuildDescription", () => {
         duration: 60_000
       })
     );
-    assert.equal(description, "release 1.2 • Success • 1m • 2h ago");
+    assert.equal(description, "Success • release 1.2 • 1m • 2h ago");
   });
 
-  it("prefixes a custom display name on running and paused builds", () => {
+  it("puts status before a custom display name on running and paused builds", () => {
     vi.useFakeTimers({ now });
     const running = build({ displayName: "deploy", building: true, timestamp: now - 60_000 });
-    assert.equal(formatBuildDescription(running), "deploy • Running • 1m");
-    assert.equal(formatBuildDescription(running, true), "deploy • Awaiting input • 1m");
+    assert.equal(formatBuildDescription(running), "Running • deploy • 1m");
+    assert.equal(formatBuildDescription(running, true), "Awaiting input • deploy • 1m");
   });
 
   it("omits the default #N display name and blank names", () => {

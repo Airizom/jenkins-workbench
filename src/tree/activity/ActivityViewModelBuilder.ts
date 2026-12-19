@@ -67,6 +67,7 @@ function mapActivityJob(entry: JobSearchEntry, group: ActivityGroupKind): Activi
     name: decodeJenkinsJobName(entry.name),
     url: entry.url,
     color: entry.color,
+    buildable: entry.buildable,
     kind: entry.kind,
     pathContext: formatActivityPathContext(entry)
   };

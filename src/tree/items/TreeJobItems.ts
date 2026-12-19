@@ -3,7 +3,8 @@ import { isJobColorDisabled } from "../../formatters/JobColorFormatters";
 import type { JenkinsJobKind } from "../../jenkins/JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { trimToUndefined } from "../../shared/stringValues";
-import type { ActivityGroupKind } from "../ActivityTypes";
+import { type ActivityGroupKind, formatActivityGroupLabel } from "../ActivityTypes";
+import { classifyActivityGroup } from "../activity/ActivityClassifier";
 import {
   formatMultibranchFolderDescription,
   formatMultibranchFolderTooltip
@@ -102,6 +103,7 @@ type JobTreeItemCommonOptions = {
   jobUrl: string;
   jobScope?: TreeJobScope;
   color?: string;
+  buildable?: boolean;
   isWatched?: boolean;
   isPinned?: boolean;
 };
@@ -120,97 +122,51 @@ export class JobTreeItem extends vscode.TreeItem {
   public readonly isWatched: boolean;
   public readonly isPinned: boolean;
   public readonly isDisabled: boolean;
+  public readonly canTrigger: boolean;
+  private readonly qualifiedLabel?: string;
   public readonly jobScope: TreeJobScope;
 
   constructor(options: JobTreeItemOptions) {
     super(options.label, vscode.TreeItemCollapsibleState.Collapsed);
-    const jobScope = options.jobScope ?? ROOT_TREE_JOB_SCOPE;
+    const { scope, path, groupStatus } = resolveJobPresentation(options);
     const color = options.color;
-    const isWatched = options.isWatched ?? false;
-    const resolvedIsPinned = options.isPinned ?? options.variant === "quickAccess";
-    if (options.variant === "quickAccess") {
-      this.jobScope = withTreeJobPresentation(jobScope, "pinned");
-    } else if (options.variant === "activity") {
-      this.jobScope = withTreeJobPresentation(jobScope, `activity:${options.group}`);
-    } else {
-      this.jobScope = jobScope;
-    }
-    const contextBase = options.presentation === "pipeline" ? "pipelineItem" : "jobItem";
+    this.jobScope = scope;
     this.presentation = options.presentation;
     this.environment = options.environment;
     this.jobUrl = options.jobUrl;
-    this.isWatched = isWatched;
-    this.isPinned = resolvedIsPinned;
+    this.isWatched = options.isWatched ?? false;
+    this.isPinned = options.isPinned ?? options.variant === "quickAccess";
     this.isDisabled = isJobColorDisabled(color);
+    this.canTrigger = !this.isDisabled && options.buildable !== false;
     this.id = buildEnvironmentTreeItemId(
       options.presentation,
       options.environment,
       this.jobScope,
       options.jobUrl
     );
-    this.contextValue = buildJobContextValue(
-      contextBase,
-      isWatched,
-      resolvedIsPinned,
-      this.isDisabled
-    );
+    this.contextValue = buildJobContextValue(this);
     this.iconPath = jobIcon(options.presentation, color);
-    if (options.variant === "quickAccess") {
-      this.description = buildJobDescriptionWithPathContext(
-        formatPinnedJobPathContext(options.jobUrl, options.environment.url),
-        color,
-        isWatched,
-        false
-      );
-      this.tooltip = formatPinnedJobTooltip(
-        options.label,
-        options.jobUrl,
-        this.description,
-        options.environment.url
-      );
-    } else if (options.variant === "activity") {
-      this.description = buildJobDescriptionWithPathContext(
-        options.pathContext,
-        color,
-        isWatched,
-        resolvedIsPinned
-      );
-      this.tooltip = formatActivityJobTooltip(
-        options.label,
-        options.jobUrl,
-        options.pathContext,
-        this.description
-      );
-    } else {
-      this.description = formatJobDescription({
-        status: formatJobColor(color),
-        isWatched,
-        isPinned: resolvedIsPinned,
-        isDisabled: this.isDisabled
-      });
-    }
+    const status = groupStatus ? undefined : formatJobColor(color);
+    const parent = path?.split(" / ").at(-1);
+    if (parent) this.qualifiedLabel = `${parent} / ${options.label}`;
+    this.description = formatJobDescription({
+      status,
+      isWatched: this.isWatched,
+      isPinned: this.isPinned && options.variant !== "quickAccess",
+      isDisabled: this.isDisabled
+    });
+
+    const fullName = path ? `${path} / ${options.label}` : options.label;
+    this.tooltip = buildJobTooltip(options, fullName, groupStatus, this.description);
     this.accessibilityInformation = {
-      label: buildJobAccessibilityLabel(options.label, formatJobColor(color), this.description)
+      label: buildJobAccessibilityLabel(fullName, groupStatus ?? status, this.description)
     };
   }
-}
 
-// Healthy jobs omit their status from the visible description, so screen readers need it
-// spelled out alongside whatever the description does show.
-function buildJobAccessibilityLabel(
-  label: string,
-  status: string | undefined,
-  description: string | boolean | undefined
-): string {
-  const parts = [label];
-  const descriptionText = typeof description === "string" ? description : undefined;
-  if (status && !descriptionText?.includes(status)) {
-    parts.push(status);
+  // Preserve the leaf name on the command target (rename, copy, pin, watch).
+  toTreeItem(): vscode.TreeItem {
+    return this.qualifiedLabel ? { ...this, label: this.qualifiedLabel } : this;
   }
-  if (descriptionText) {
-    parts.push(descriptionText);
-  }
-  return parts.join(", ");
 }
 
 export type PipelineTreeItem = JobTreeItem;
@@ -239,51 +195,70 @@ export class StalePinnedJobTreeItem extends vscode.TreeItem {
   }
 }
 
-function buildJobDescriptionWithPathContext(
-  pathContext: string | undefined,
-  color: string | undefined,
-  isWatched: boolean,
-  isPinned: boolean
-): string | undefined {
-  const statusDescription = formatJobDescription({
-    status: formatJobColor(color),
-    isWatched,
-    isPinned
-  });
-  if (pathContext && statusDescription) {
-    return `${pathContext} • ${statusDescription}`;
+function resolveJobPresentation(options: JobTreeItemOptions): {
+  scope: TreeJobScope;
+  path?: string;
+  groupStatus?: string;
+} {
+  const scope = options.jobScope ?? ROOT_TREE_JOB_SCOPE;
+  switch (options.variant) {
+    case "quickAccess":
+      return {
+        scope: withTreeJobPresentation(scope, "pinned"),
+        path: formatPinnedJobPathContext(options.jobUrl, options.environment.url)
+      };
+    case "activity": {
+      const { group, color } = options;
+      const inGroup = group === "awaitingInput" || classifyActivityGroup({ color }) === group;
+      return {
+        scope: withTreeJobPresentation(scope, `activity:${group}`),
+        path: options.pathContext,
+        groupStatus: inGroup ? formatActivityGroupLabel(group) : undefined
+      };
+    }
+    case "default":
+      return { scope };
   }
-  return pathContext || statusDescription;
 }
 
-function formatActivityJobTooltip(
-  label: string,
-  jobUrl: string,
-  pathContext?: string,
-  details?: string
+function buildJobTooltip(
+  options: JobTreeItemOptions,
+  fullName: string,
+  groupStatus: string | undefined,
+  description: string | undefined
 ): string | undefined {
-  let tooltip = label;
-  if (pathContext) {
-    tooltip += `\n${pathContext}`;
+  if (options.variant === "quickAccess") {
+    return formatPinnedJobTooltip(
+      options.label,
+      options.jobUrl,
+      description,
+      options.environment.url
+    );
   }
-  if (details && details !== pathContext) {
-    tooltip += `\n${details}`;
+  if (options.variant === "activity") {
+    return [fullName, groupStatus, description, options.jobUrl].filter(Boolean).join("\n");
   }
-  return `${tooltip}\n${jobUrl}`;
+  return undefined;
 }
 
-function buildJobContextValue(
-  base: "jobItem" | "pipelineItem",
-  isWatched: boolean,
-  isPinned: boolean,
-  isDisabled: boolean
+// Include quiet and group statuses even when the visual row omits them.
+function buildJobAccessibilityLabel(
+  fullName: string,
+  status: string | undefined,
+  description: string | undefined
 ): string {
-  let contextValue = base;
-  if (isPinned) {
+  const extraStatus = status && !description?.includes(status) ? status : undefined;
+  return [fullName, extraStatus, description].filter(Boolean).join(", ");
+}
+
+function buildJobContextValue(job: JobTreeItem): string {
+  let contextValue = job.presentation === "pipeline" ? "pipelineItem" : "jobItem";
+  if (job.isPinned) {
     contextValue += " pinned";
   }
-  if (isWatched) {
+  if (job.isWatched) {
     contextValue += " watched";
   }
-  return `${contextValue} ${isDisabled ? "disabled" : "enabled"}`;
+  contextValue += job.isDisabled ? " disabled" : " enabled";
+  return job.canTrigger ? `${contextValue} buildable` : contextValue;
 }

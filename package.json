@@ -270,7 +270,7 @@
         "command": "jenkinsWorkbench.filterJobsAll",
         "title": "Show All Jobs",
         "category": "Jenkins",
-        "icon": "$(list-flat)"
+        "icon": "$(clear-all)"
       },
       {
         "command": "jenkinsWorkbench.filterJobsFailing",
@@ -1632,6 +1632,24 @@
         }
       }
     },
+    "submenus": [
+      {
+        "id": "jenkinsWorkbench.manageJob",
+        "label": "Manage Job"
+      },
+      {
+        "id": "jenkinsWorkbench.copyLink",
+        "label": "Copy Link"
+      },
+      {
+        "id": "jenkinsWorkbench.replayRebuild",
+        "label": "Replay and Rebuild"
+      },
+      {
+        "id": "jenkinsWorkbench.manageBuild",
+        "label": "Manage Build"
+      }
+    ],
     "menus": {
       "view/title": [
         {
@@ -1753,7 +1771,7 @@
         },
         {
           "command": "jenkinsWorkbench.triggerBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)buildable(\\s|$)/",
           "group": "inline@0"
         },
         {
@@ -1812,16 +1830,6 @@
           "group": "1_actions@2"
         },
         {
-          "command": "jenkinsWorkbench.pinJob.single",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && !(viewItem =~ /(^|\\s)pinned(\\s|$)/)",
-          "group": "inline@2"
-        },
-        {
-          "command": "jenkinsWorkbench.unpinJob.single",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)pinned(\\s|$)/",
-          "group": "inline@2"
-        },
-        {
           "command": "jenkinsWorkbench.unpinJob.single",
           "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)stalePinnedItem(\\s|$)/",
           "group": "inline@2"
@@ -1840,41 +1848,6 @@
           "command": "jenkinsWorkbench.openBuildByNumber",
           "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
           "group": "1_actions@6"
-        },
-        {
-          "command": "jenkinsWorkbench.viewJobConfig",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
-          "group": "1_actions@1"
-        },
-        {
-          "command": "jenkinsWorkbench.updateJobConfig",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
-          "group": "1_actions@2"
-        },
-        {
-          "command": "jenkinsWorkbench.enableJob",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)disabled(\\s|$)/",
-          "group": "3_destructive@0"
-        },
-        {
-          "command": "jenkinsWorkbench.disableJob",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)enabled(\\s|$)/",
-          "group": "3_destructive@0"
-        },
-        {
-          "command": "jenkinsWorkbench.renameJob",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
-          "group": "3_destructive@1"
-        },
-        {
-          "command": "jenkinsWorkbench.copyJob",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
-          "group": "3_destructive@2"
-        },
-        {
-          "command": "jenkinsWorkbench.deleteJob",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
-          "group": "3_destructive@3"
         },
         {
           "command": "jenkinsWorkbench.watchJob",
@@ -1972,61 +1945,6 @@
           "group": "1_actions@2"
         },
         {
-          "command": "jenkinsWorkbench.copyJenkinsLink",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning|jobItem|pipelineItem)(\\s|$)/",
-          "group": "1_share@0"
-        },
-        {
-          "command": "jenkinsWorkbench.copyWorkbenchLink",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning|jobItem|pipelineItem)(\\s|$)/",
-          "group": "1_share@1"
-        },
-        {
-          "command": "jenkinsWorkbench.replayBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_rebuild@0"
-        },
-        {
-          "command": "jenkinsWorkbench.replayWithLocalJenkinsfile",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_rebuild@1"
-        },
-        {
-          "command": "jenkinsWorkbench.quickReplayBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_rebuild@2"
-        },
-        {
-          "command": "jenkinsWorkbench.rebuildBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_rebuild@3"
-        },
-        {
-          "command": "jenkinsWorkbench.rebuildBuildWithChanges",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_rebuild@4"
-        },
-        {
-          "command": "jenkinsWorkbench.keepBuildForever",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/ && !(viewItem =~ /(^|\\s)keptForever(\\s|$)/)",
-          "group": "2_manage@0"
-        },
-        {
-          "command": "jenkinsWorkbench.stopKeepingBuild",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/ && viewItem =~ /(^|\\s)keptForever(\\s|$)/",
-          "group": "2_manage@0"
-        },
-        {
-          "command": "jenkinsWorkbench.editBuildDisplayName",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_manage@1"
-        },
-        {
-          "command": "jenkinsWorkbench.editBuildDescription",
-          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
-          "group": "2_manage@2"
-        },
-        {
           "command": "jenkinsWorkbench.deleteBuild",
           "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)build(\\s|$)/",
           "group": "3_destructive@0"
@@ -2115,6 +2033,41 @@
           "command": "jenkinsWorkbench.deleteNode",
           "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)nodeOpenable(\\s|$)/ && viewItem =~ /(^|\\s)nodeAgent(\\s|$)/",
           "group": "2_manage@9"
+        },
+        {
+          "command": "jenkinsWorkbench.filterJobsAll",
+          "when": "view == jenkinsWorkbench.tree && viewItem == jobs && jenkinsWorkbench.filterMode != all",
+          "group": "inline@0"
+        },
+        {
+          "command": "jenkinsWorkbench.triggerBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)buildable(\\s|$)/ && !jenkinsWorkbench.bulkSelection.multiple",
+          "group": "navigation@0"
+        },
+        {
+          "command": "jenkinsWorkbench.openInJenkins",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_actions@3"
+        },
+        {
+          "submenu": "jenkinsWorkbench.copyLink",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning|jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_share@0"
+        },
+        {
+          "submenu": "jenkinsWorkbench.replayRebuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_build@0"
+        },
+        {
+          "submenu": "jenkinsWorkbench.manageBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_build@1"
+        },
+        {
+          "submenu": "jenkinsWorkbench.manageJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "2_manage@1"
         }
       ],
       "editor/title": [
@@ -2218,6 +2171,104 @@
         {
           "command": "jenkinsWorkbench.filterJobsActive",
           "when": "false"
+        }
+      ],
+      "jenkinsWorkbench.manageJob": [
+        {
+          "command": "jenkinsWorkbench.viewJobConfig",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "jenkinsWorkbench.updateJobConfig",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "jenkinsWorkbench.enableJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)disabled(\\s|$)/",
+          "group": "3_destructive@0"
+        },
+        {
+          "command": "jenkinsWorkbench.disableJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)enabled(\\s|$)/",
+          "group": "3_destructive@0"
+        },
+        {
+          "command": "jenkinsWorkbench.renameJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "3_destructive@1"
+        },
+        {
+          "command": "jenkinsWorkbench.copyJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "3_destructive@2"
+        },
+        {
+          "command": "jenkinsWorkbench.deleteJob",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/",
+          "group": "9_danger@0"
+        }
+      ],
+      "jenkinsWorkbench.copyLink": [
+        {
+          "command": "jenkinsWorkbench.copyJenkinsLink",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning|jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_share@0"
+        },
+        {
+          "command": "jenkinsWorkbench.copyWorkbenchLink",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning|jobItem|pipelineItem)(\\s|$)/",
+          "group": "1_share@1"
+        }
+      ],
+      "jenkinsWorkbench.replayRebuild": [
+        {
+          "command": "jenkinsWorkbench.replayBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_rebuild@0"
+        },
+        {
+          "command": "jenkinsWorkbench.replayWithLocalJenkinsfile",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_rebuild@1"
+        },
+        {
+          "command": "jenkinsWorkbench.quickReplayBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_rebuild@2"
+        },
+        {
+          "command": "jenkinsWorkbench.rebuildBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_rebuild@3"
+        },
+        {
+          "command": "jenkinsWorkbench.rebuildBuildWithChanges",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_rebuild@4"
+        }
+      ],
+      "jenkinsWorkbench.manageBuild": [
+        {
+          "command": "jenkinsWorkbench.keepBuildForever",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/ && !(viewItem =~ /(^|\\s)keptForever(\\s|$)/)",
+          "group": "2_manage@0"
+        },
+        {
+          "command": "jenkinsWorkbench.stopKeepingBuild",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/ && viewItem =~ /(^|\\s)keptForever(\\s|$)/",
+          "group": "2_manage@0"
+        },
+        {
+          "command": "jenkinsWorkbench.editBuildDisplayName",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "jenkinsWorkbench.editBuildDescription",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)(build|buildRunning)(\\s|$)/",
+          "group": "2_manage@2"
         }
       ]
     },

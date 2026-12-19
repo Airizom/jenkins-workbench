@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import { it } from "vitest";
 
 const packageJson = JSON.parse(readFileSync(`${process.cwd()}/package.json`, "utf8")) as {
-  contributes: { menus: Record<string, Array<{ command: string; when?: string }>> };
+  contributes: {
+    submenus: Array<{ id: string }>;
+    menus: Record<string, Array<{ command?: string; submenu?: string; when?: string }>>;
+  };
 };
 
 // BuildTreeItem appends optional tokens to its contextValue; a menu that targets builds must
@@ -35,4 +38,20 @@ it("build menu when-clauses tolerate the optional contextValue tokens", () => {
     }
   }
   assert.ok(checked > 0);
+});
+
+it("keeps grouped tree actions reachable and limits triggering to buildable rows", () => {
+  const { menus, submenus } = packageJson.contributes;
+  const rows = menus["view/item/context"];
+  const groups = new Set(submenus.map((menu) => menu.id));
+  for (const row of rows) {
+    if (!row.submenu) continue;
+    assert.ok(groups.has(row.submenu), row.submenu);
+    assert.ok(menus[row.submenu]?.length, row.submenu);
+  }
+  const triggers = rows.filter((row) => row.command === "jenkinsWorkbench.triggerBuild");
+  assert.ok(triggers.length);
+  for (const trigger of triggers) assert.match(trigger.when ?? "", /buildable/);
+  const clear = rows.find((row) => row.command === "jenkinsWorkbench.filterJobsAll");
+  assert.match(clear?.when ?? "", /viewItem == jobs && jenkinsWorkbench.filterMode != all/);
 });

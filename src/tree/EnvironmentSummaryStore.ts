@@ -1,4 +1,8 @@
-import { isJobColorDisabled, isRunningJobColor } from "../formatters/JobColorFormatters";
+import {
+  isFailingJobColor,
+  isJobColorDisabled,
+  isRunningJobColor
+} from "../formatters/JobColorFormatters";
 import type {
   JenkinsJobInfo,
   JenkinsNodeInfo,
@@ -104,6 +108,7 @@ export class EnvironmentSummaryStore {
 }
 
 function buildJobsSummary(jobs: JenkinsJobInfo[]): JobsFolderSummary {
+  let failing = 0;
   let freestyleJobs = 0;
   let pipelines = 0;
   let folders = 0;
@@ -128,6 +133,9 @@ function buildJobsSummary(jobs: JenkinsJobInfo[]): JobsFolderSummary {
     if (!isFolder && isRunningJobColor(job.color)) {
       running += 1;
     }
+    if (!isFolder && isFailingJobColor(job.color)) {
+      failing += 1;
+    }
     if (isJobColorDisabled(job.color)) {
       disabled += 1;
     }
@@ -139,6 +147,7 @@ function buildJobsSummary(jobs: JenkinsJobInfo[]): JobsFolderSummary {
     pipelines,
     folders,
     disabled,
+    failing,
     running
   };
 }

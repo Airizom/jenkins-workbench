@@ -110,6 +110,7 @@ export class JenkinsTreeChildrenLoader {
       dataService,
       pinStore,
       this.environmentSummaryStore,
+      treeFilter,
       () => this.viewCurationOptions,
       (environment) => this.activityLoader.getSummary(environment),
       placeholders

@@ -17,8 +17,7 @@ import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
 import type { TreeActivityOptions } from "./ActivityTypes";
 import type { BuildTooltipOptions } from "./BuildTooltips";
 import { BuildTreeItem } from "./items/TreeBuildItems";
-import type { JobTreeItem, PipelineTreeItem } from "./items/TreeJobItems";
-import { JenkinsFolderTreeItem } from "./items/TreeJobItems";
+import { JenkinsFolderTreeItem, JobTreeItem, type PipelineTreeItem } from "./items/TreeJobItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 import type { BuildPageRequest } from "./loader/TreeBuildChildrenLoader";
 import { decorateMultibranchScanItem } from "./MultibranchScanPresentation";
@@ -393,6 +392,7 @@ export class JenkinsWorkbenchTreeDataProvider
   }
 
   getTreeItem(element: WorkbenchTreeElement): vscode.TreeItem {
+    if (element instanceof JobTreeItem) return element.toTreeItem();
     if (element instanceof JenkinsFolderTreeItem && element.folderKind === "multibranch") {
       const state = this.scanState?.get({
         environment: element.environment,

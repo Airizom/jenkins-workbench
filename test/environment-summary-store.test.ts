@@ -24,6 +24,16 @@ const node = (offline: boolean) => ({ offline }) as unknown as JenkinsNodeInfo;
 const queueItem = {} as JenkinsQueueItemInfo;
 
 describe("EnvironmentSummaryStore", () => {
+  it("counts failing jobs independently of folders and running totals", () => {
+    const { store, notifications } = createStore();
+    store.updateFromJobs(environment, [job("folder", "red"), job("pipeline", "red_anime")]);
+    assert.equal(store.get(environment)?.jobs?.failing, 1);
+    store.updateFromJobs(environment, [job("folder", "red"), job("pipeline", "blue_anime")]);
+    assert.equal(store.get(environment)?.jobs?.failing, 0);
+    assert.equal(store.getTotals().running, 1);
+    assert.equal(notifications(), 2);
+  });
+
   it("notifies only when a summary value changes", () => {
     const { store, notifications } = createStore();
 

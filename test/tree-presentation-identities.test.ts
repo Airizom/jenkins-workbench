@@ -31,7 +31,7 @@ describe("alternate job presentation identities", () => {
         isWatched: true,
         isPinned: true,
         scope: ROOT_TREE_JOB_SCOPE,
-        contextFlags: "pinned watched enabled",
+        contextFlags: "pinned watched enabled buildable",
         description: "Running • Pinned • Watched",
         tooltip: undefined,
         iconColor: "jenkinsWorkbench.status.running"
@@ -41,7 +41,7 @@ describe("alternate job presentation identities", () => {
         color: "red",
         isWatched: true,
         scope: withTreeJobPresentation(ROOT_TREE_JOB_SCOPE, "pinned"),
-        contextFlags: "pinned watched enabled",
+        contextFlags: "pinned watched enabled buildable",
         description: "Failed • Watched",
         tooltip: "demo\nFailed • Watched",
         iconColor: "jenkinsWorkbench.status.failure"
@@ -55,8 +55,8 @@ describe("alternate job presentation identities", () => {
         isPinned: true,
         scope: withTreeJobPresentation(ROOT_TREE_JOB_SCOPE, "activity:running"),
         contextFlags: "pinned watched disabled",
-        description: "team / demo • Disabled • Pinned • Watched",
-        tooltip: `demo\nteam / demo\nteam / demo • Disabled • Pinned • Watched\n${jobUrl}`,
+        description: "Disabled • Pinned • Watched",
+        tooltip: `team / demo / demo\nDisabled • Pinned • Watched\n${jobUrl}`,
         iconColor: "disabledForeground"
       }
     ];
@@ -88,6 +88,47 @@ describe("alternate job presentation identities", () => {
         assert.equal(icon.color?.id, testCase.iconColor);
       }
     }
+  });
+
+  it("distinguishes enabled jobs that Jenkins cannot build from disabled jobs", () => {
+    const row = new JobTreeItem({
+      variant: "default",
+      presentation: "job",
+      label: "demo",
+      environment,
+      jobUrl,
+      color: "blue",
+      buildable: false
+    });
+    assert.equal(row.contextValue, "jobItem enabled");
+    assert.equal(row.canTrigger, false);
+    assert.equal(row.isDisabled, false);
+  });
+
+  it("qualifies the displayed row without changing the target or repeating group status", () => {
+    const options = {
+      presentation: "pipeline",
+      environment,
+      label: "main",
+      color: "red",
+      jobUrl: "https://jenkins.example/job/team/job/shop/job/main/"
+    } as const;
+    const row = new JobTreeItem({
+      ...options,
+      variant: "activity",
+      group: "failing",
+      pathContext: "team / shop"
+    });
+    const pin = new JobTreeItem({ ...options, variant: "quickAccess" });
+    for (const item of [row, pin]) {
+      assert.equal(item.label, "main");
+      assert.equal(item.toTreeItem().label, "shop / main");
+      assert.equal(item.toTreeItem().id, item.id);
+      assert.match(String(item.tooltip), /team \/ shop \/ main/);
+    }
+    assert.equal(row.description, undefined);
+    assert.equal(row.accessibilityInformation?.label, "team / shop / main, Failing");
+    assert.equal(pin.description, "Failed");
   });
 
   it("namespaces descendant ids and child caches by the parent presentation", () => {

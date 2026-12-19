@@ -330,7 +330,7 @@ function createProviderFixture(options: ProviderFixtureOptions = {}): ProviderFi
   };
   const treeFilter = {
     getBranchFilter: () => undefined,
-    isJobFilterActive: () => fixture.jobFilterActive,
+    getJobFilterMode: () => (fixture.jobFilterActive ? "failing" : "all"),
     filterJobs: (_environment: unknown, jobs: JobInfoStub[]) => fixture.filterJobs(jobs)
   };
   const activityOptions = {

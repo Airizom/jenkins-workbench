@@ -23,7 +23,7 @@ type NormalizedStatus = JobColorStatus;
 // Contributed in package.json `contributes.colors` so themes and
 // `workbench.colorCustomizations` recolor the tree and the panels together. The
 // webviews read the same colors as CSS variables (see `base.css` status tokens).
-export const STATUS_SUCCESS_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbench.status.success");
+const STATUS_SUCCESS_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbench.status.success");
 export const STATUS_FAILURE_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbench.status.failure");
 export const STATUS_WARNING_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbench.status.warning");
 export const STATUS_RUNNING_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbench.status.running");
@@ -64,16 +64,19 @@ export function formatBuildDescription(
   awaitingInput = false,
   comparison = false
 ): string {
-  // The label stays "#N" so sorting and identity read the same; a custom name leads the
-  // description instead.
-  const parts: string[] = [];
+  // Keep the status visible even when a long display name fills the sidebar.
+  const status = build.building
+    ? awaitingInput
+      ? "Awaiting input"
+      : "Running"
+    : comparison && build.result === "FAILURE"
+      ? "Failure"
+      : resolveBuildResultLabel(build.result, build.building);
+  const parts = [status];
   const customDisplayName = resolveCustomBuildDisplayName(build);
-  if (customDisplayName) {
-    parts.push(customDisplayName);
-  }
+  if (customDisplayName) parts.push(customDisplayName);
 
   if (build.building) {
-    parts.push(awaitingInput ? "Awaiting input" : "Running");
     const progress = formatRunningProgress(build);
     if (progress) {
       parts.push(progress);
@@ -81,11 +84,6 @@ export function formatBuildDescription(
     return parts.join(" • ");
   }
 
-  parts.push(
-    comparison && build.result === "FAILURE"
-      ? "Failure"
-      : resolveBuildResultLabel(build.result, build.building)
-  );
   const durationLabel = formatDurationLabel(build.duration);
   if (durationLabel) {
     parts.push(durationLabel);

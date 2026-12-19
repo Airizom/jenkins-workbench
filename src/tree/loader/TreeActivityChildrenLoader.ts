@@ -229,6 +229,7 @@ export class TreeActivityChildrenLoader {
         jobUrl: entry.url,
         jobScope: ROOT_TREE_JOB_SCOPE,
         color: entry.color,
+        buildable: entry.buildable,
         isWatched,
         isPinned,
         group: entry.group,

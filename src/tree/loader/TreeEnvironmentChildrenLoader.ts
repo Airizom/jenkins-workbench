@@ -26,6 +26,7 @@ import {
 } from "../items/TreeRootItems";
 import type { WorkbenchTreeElement } from "../items/WorkbenchTreeElement";
 import { buildTreeEnvironmentKey } from "../TreeEnvironmentKeys";
+import type { JenkinsTreeFilter } from "../TreeFilter";
 import { curateTreeViews, type TreeViewCurationOptions } from "../TreeViewCuration";
 import { mapQueueItemsToTreeItems } from "./TreeChildrenMapping";
 import type { TreePlaceholderFactory } from "./TreePlaceholderFactory";
@@ -41,6 +42,7 @@ export class TreeEnvironmentChildrenLoader {
     private readonly dataService: JenkinsDataService,
     private readonly pinStore: JenkinsPinStore,
     private readonly environmentSummaryStore: EnvironmentSummaryStore,
+    private readonly treeFilter: Pick<JenkinsTreeFilter, "getJobFilterMode">,
     private readonly getViewCurationOptions: () => TreeViewCurationOptions,
     private readonly getActivitySummary: (
       environment: JenkinsEnvironmentRef
@@ -92,8 +94,8 @@ export class TreeEnvironmentChildrenLoader {
     }
     items.push(
       new ActivityFolderTreeItem(element, this.getActivitySummary(element)),
+      new JobsFolderTreeItem(element, summary?.jobs, this.treeFilter.getJobFilterMode()),
       new ViewsFolderTreeItem(element),
-      new JobsFolderTreeItem(element, summary?.jobs),
       new BuildQueueFolderTreeItem(element, summary?.queue),
       new NodesFolderTreeItem(element, summary?.nodes)
     );
