@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.74.0] - 2026-12-18
+
+### Added
+
+- feat(tree): show the active status filter and the number of matching jobs at the current level. Choose **Show All Jobs** on the **Jobs** row to clear the filter.
+
+### Changed
+
+- feat(tree): group context menu actions under **Manage Job**, **Copy Link**, **Replay and Rebuild**, and **Manage Build**.
+- feat(tree): show parent folders in **Pinned** and **Activity**, put status and warnings first in tree rows, and expand screen reader labels.
+
+### Fixed
+
+- fix(builds): hide **Trigger Build** and reject trigger requests for disabled or unavailable jobs.
+
 ## [1.73.1] - 2026-12-13
 
 ### Changed
