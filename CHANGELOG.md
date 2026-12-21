@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.75.0] - 2026-12-20
+
+### Added
+
+- feat(build-details): show the number of failed stages in the build header. The count excludes stages the completed console log confirms Jenkins skipped after an earlier failure.
+- feat(build-details): open failed tests from the build header, or see all tests when none failed.
+
+### Changed
+
+- feat(build-details): keep stage names visible in long pipelines and let tall headers scroll out of view.
+
 ## [1.74.0] - 2026-12-18
 
 ### Added
