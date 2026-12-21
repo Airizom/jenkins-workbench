@@ -74,7 +74,8 @@ export function revealItem(
  */
 export function useHorizontalOverflow<T extends HTMLElement>(
   ref: React.RefObject<T | null>,
-  activeSelector?: string
+  activeSelector?: string,
+  activeAttribute = "data-state"
 ): void {
   React.useEffect(() => {
     const element = ref.current;
@@ -126,7 +127,9 @@ export function useHorizontalOverflow<T extends HTMLElement>(
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["data-state"]
+      // Tooltips also toggle data-state. Only observe the selection marker
+      // used by this strip so hovering never undoes a manual scroll.
+      attributeFilter: [activeAttribute]
     });
 
     return () => {
@@ -134,5 +137,5 @@ export function useHorizontalOverflow<T extends HTMLElement>(
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [ref, activeSelector]);
+  }, [ref, activeSelector, activeAttribute]);
 }

@@ -15,9 +15,10 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   LinkIcon,
-  LockIcon
+  LockIcon,
+  TestTubeIcon
 } from "../../../../../shared/webview/icons";
-import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
+import { focusRingOutsetClassName } from "../../../../../shared/webview/lib/focus";
 import { cn } from "../../../../../shared/webview/lib/utils";
 import type { BuildAction } from "../../../../shared/BuildActionContracts";
 import type {
@@ -143,40 +144,67 @@ function HeroIconAction({
   );
 }
 
-function HeroActions({
+type HeroSummaryProps = {
+  testsSummary: BuildTestsSummaryViewModel;
+  onShowTests: () => void;
+  stageCount: number;
+  failedStageCount: number;
+};
+
+function HeroSummary({
   testsSummary,
+  onShowTests,
   stageCount,
+  failedStageCount
+}: HeroSummaryProps): React.JSX.Element | null {
+  const pill = describeTestsPill(testsSummary);
+  if (!pill && !stageCount) return null;
+  return (
+    <div className={cn("items-center gap-3 text-xs", pill ? "flex" : "hidden sm:flex")}>
+      {pill ? (
+        <button
+          type="button"
+          onClick={onShowTests}
+          aria-label={`${pill.label}. ${testsSummary.failedCount ? "Show failed tests" : "Show all tests"}`}
+          className={cn(
+            "inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-caption font-medium hover:underline",
+            focusRingOutsetClassName,
+            pill.className
+          )}
+        >
+          <TestTubeIcon className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">{pill.label}</span>
+          <span className="sm:hidden">{pill.compactLabel}</span>
+        </button>
+      ) : null}
+      {stageCount > 0 ? (
+        <span className="hidden whitespace-nowrap text-muted-foreground sm:inline">
+          {stageCount === 1 ? "1 stage" : `${stageCount} stages`}
+          {failedStageCount > 0 ? (
+            <span className="text-failure-foreground"> · {failedStageCount} failed</span>
+          ) : null}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function HeroActions({
   buildUrl,
   onOpenBuild,
   onCopyLink,
   followAction,
   menu
 }: {
-  testsSummary: BuildTestsSummaryViewModel;
-  stageCount: number;
   buildUrl?: string;
   onOpenBuild: () => void;
   onCopyLink: () => void;
   followAction?: BuildStatusHeroProps["followAction"];
   menu: HeroMenuProps;
 }): React.JSX.Element {
-  const testsPill = describeTestsPill(testsSummary);
   const followLabel = followAction?.following ? "Stop Following" : "Follow This Build";
   return (
     <div className="flex max-w-full flex-wrap items-center gap-2">
-      {testsPill ? (
-        <Badge
-          variant="outline"
-          className={cn("hidden sm:inline-flex text-caption font-medium", testsPill.className)}
-        >
-          {testsPill.label}
-        </Badge>
-      ) : null}
-      {stageCount > 0 ? (
-        <span className="hidden sm:inline text-xs text-muted-foreground">
-          {stageCount === 1 ? "1 stage" : `${stageCount} stages`}
-        </span>
-      ) : null}
       {followAction && (
         <HeroIconAction
           label={followLabel}
@@ -227,34 +255,33 @@ function HeroActions({
   );
 }
 
-type BuildStatusHeroProps = HeroMenuProps & {
-  keptForever: boolean;
-  followAction?: { following: boolean; onClick: () => void };
-  navigation?: BuildNavigationViewModel;
-  onNavigateBuild?: (direction: "back" | "forward") => void;
-  displayName: string;
-  buildNumber?: number;
-  /** Plain text; rendered as text, never as HTML. */
-  description?: string;
-  resultLabel: string;
-  resultClass: string;
-  durationLabel: string;
-  timestampLabel: string;
-  culpritsLabel: string;
-  loading: boolean;
-  isRunning: boolean;
-  buildUrl?: string;
-  testsSummary: BuildTestsSummaryViewModel;
-  stageCount: number;
-  /** Set while a running build is paused on one or more input steps. */
-  awaitingInput?: AwaitingInputSummary;
-  /** Omitted when the Inputs tab is already showing. */
-  onReviewInputs?: () => void;
-  onOpenBuild: () => void;
-  /** Opens the Jenkins/Workbench/Markdown link picker in the extension host. */
-  onCopyLink: () => void;
-  children?: React.ReactNode;
-};
+type BuildStatusHeroProps = HeroMenuProps &
+  HeroSummaryProps & {
+    keptForever: boolean;
+    followAction?: { following: boolean; onClick: () => void };
+    navigation?: BuildNavigationViewModel;
+    onNavigateBuild?: (direction: "back" | "forward") => void;
+    displayName: string;
+    buildNumber?: number;
+    /** Plain text; rendered as text, never as HTML. */
+    description?: string;
+    resultLabel: string;
+    resultClass: string;
+    durationLabel: string;
+    timestampLabel: string;
+    culpritsLabel: string;
+    loading: boolean;
+    isRunning: boolean;
+    buildUrl?: string;
+    /** Set while a running build is paused on one or more input steps. */
+    awaitingInput?: AwaitingInputSummary;
+    /** Omitted when the Inputs tab is already showing. */
+    onReviewInputs?: () => void;
+    onOpenBuild: () => void;
+    /** Opens the Jenkins/Workbench/Markdown link picker in the extension host. */
+    onCopyLink: () => void;
+    children?: React.ReactNode;
+  };
 function resolveHeroBadge(
   awaitingInput: AwaitingInputSummary | undefined,
   resultLabel: string,
@@ -307,20 +334,26 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
           keptForever={props.keptForever}
           meta={meta}
         />
-        <HeroActions
-          testsSummary={props.testsSummary}
-          stageCount={props.stageCount}
-          buildUrl={props.buildUrl}
-          onOpenBuild={props.onOpenBuild}
-          onCopyLink={props.onCopyLink}
-          followAction={props.followAction}
-          menu={{
-            actionTargetToken: props.actionTargetToken,
-            actions: props.actions,
-            actionBusy: props.actionBusy,
-            onBuildAction: props.onBuildAction
-          }}
-        />
+        <div className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-2 sm:gap-x-6">
+          <HeroSummary
+            testsSummary={props.testsSummary}
+            onShowTests={props.onShowTests}
+            stageCount={props.stageCount}
+            failedStageCount={props.failedStageCount}
+          />
+          <HeroActions
+            buildUrl={props.buildUrl}
+            onOpenBuild={props.onOpenBuild}
+            onCopyLink={props.onCopyLink}
+            followAction={props.followAction}
+            menu={{
+              actionTargetToken: props.actionTargetToken,
+              actions: props.actions,
+              actionBusy: props.actionBusy,
+              onBuildAction: props.onBuildAction
+            }}
+          />
+        </div>
       </div>
       {props.description ? (
         <ClampedText
@@ -339,14 +372,13 @@ function HeroContent(props: HeroContentProps): React.JSX.Element {
 
 export function BuildStatusHero(props: BuildStatusHeroProps): React.JSX.Element {
   const { loading, children, ...contentProps } = props;
-  const { resultClass, isRunning, awaitingInput } = contentProps;
-  const heroRef = useStickyHeight<HTMLElement>("--sticky-hero-offset");
+  const { isRunning, awaitingInput } = contentProps;
+  const heroRef = useStickyHeight<HTMLElement>("--sticky-hero-offset", true, 0.4);
   const paused = awaitingInput !== undefined;
-  const resultStyle = resolveBuildResultStyle(paused ? "unstable" : resultClass);
   const showActivity = (isRunning && !paused) || loading;
 
   return (
-    <header ref={heroRef} className="sticky-header build-details-hero">
+    <header ref={heroRef} className="sticky-header build-details-hero border-b border-border">
       {showActivity ? (
         <Progress
           indeterminate
@@ -356,7 +388,6 @@ export function BuildStatusHero(props: BuildStatusHeroProps): React.JSX.Element 
       ) : null}
       <HeroContent {...contentProps} />
       {children}
-      <div className={cn("h-0.5", resultStyle.accent)} />
     </header>
   );
 }

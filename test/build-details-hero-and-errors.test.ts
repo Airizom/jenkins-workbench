@@ -51,7 +51,9 @@ function renderHero(overrides: Partial<Parameters<typeof BuildStatusHero>[0]> = 
         loading: false,
         isRunning: true,
         testsSummary: EMPTY_TESTS,
+        onShowTests: () => undefined,
         stageCount: 0,
+        failedStageCount: 0,
         onOpenBuild: () => undefined,
         onCopyLink: () => undefined,
         keptForever: false,
@@ -288,6 +290,20 @@ describe("BuildStatusHero accessibility and meta", () => {
     );
     assert.match(withCulprits, /id="detail-culprits"[^>]*>.*Jane Doe/);
     assert.equal(withCulprits.match(/>·</g)?.length, 2);
+  });
+
+  it("separates test shortcuts from stage failure counts", () => {
+    const summary = { ...EMPTY_TESTS, totalCount: 101, hasAnyResults: true };
+    const html = renderHero({
+      testsSummary: { ...summary, failedCount: 2, passedCount: 99 },
+      stageCount: 8,
+      failedStageCount: 3
+    });
+    findButton(html, "2 failed of 101 tests. Show failed tests");
+    assert.match(html, /8 stages<span[^>]*> · 3 failed/);
+    const clean = renderHero({ testsSummary: { ...summary, passedCount: 101 } });
+    findButton(clean, "101 passed. Show all tests");
+    assert.doesNotMatch(renderHero(), /Show all tests|Show failed tests/);
   });
 
   it("reports skipped tests without implying failures in the tests pill", () => {

@@ -111,6 +111,11 @@
     transition: stroke-dashoffset 600ms ease;
   }
 
+  .sticky-header.build-details-hero[data-undocked] {
+    position: relative;
+    top: auto;
+  }
+
   /* Keep just the tabs pinned in narrow editors and short horizontal splits. */
   @media (width < 40rem), (height < 40rem) {
     .sticky-header.build-details-hero,

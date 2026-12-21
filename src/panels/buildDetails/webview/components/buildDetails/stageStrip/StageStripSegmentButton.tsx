@@ -5,6 +5,7 @@ import {
   TooltipTrigger
 } from "../../../../../shared/webview/components/ui/tooltip";
 import { PauseIcon } from "../../../../../shared/webview/icons";
+import { focusRingInsetClassName } from "../../../../../shared/webview/lib/focus";
 import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
 import { getStageIcon } from "../pipelineStages/PipelineStageIcons";
@@ -12,10 +13,9 @@ import type { StageStripSegment } from "./stageStripModel";
 import {
   describeSegmentAria,
   describeSegmentDetail,
-  describeSegmentTitle
+  describeSegmentTitle,
+  stageStripLabel
 } from "./stageStripModel";
-
-const DENSE_GLYPH_STATUSES = new Set(["failure", "unstable", "aborted"]);
 
 // Paused segments share the warning tone of the hero's "Waiting for input" badge.
 function resolveSegmentStyle(segment: StageStripSegment) {
@@ -28,14 +28,12 @@ function resolveSegmentIcon(segment: StageStripSegment): React.ReactNode {
 
 type StageStripSegmentButtonProps = {
   segment: StageStripSegment;
-  dense: boolean;
   /** Scrolled into view when the strip overflows. */
   attention?: boolean;
   onSelect: (segment: StageStripSegment) => void;
 };
 export function StageStripSegmentButton({
   segment,
-  dense,
   attention = false,
   onSelect
 }: StageStripSegmentButtonProps): React.JSX.Element {
@@ -48,14 +46,12 @@ export function StageStripSegmentButton({
           aria-label={describeSegmentAria(segment)}
           data-strip-attention={attention ? "" : undefined}
           className={cn(
-            "flex min-w-0 flex-col justify-end gap-1 rounded-sm px-1 py-1",
-            "hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            // Labelled segments keep a readable minimum width; the strip
-            // scrolls horizontally instead of truncating names to a glyph.
-            dense ? "w-5 flex-none" : "min-w-24 flex-1 shrink-0"
+            // Share spare width, then scroll rather than dropping all names.
+            "flex min-w-24 flex-1 flex-col justify-end gap-1 rounded-sm p-1 hover:bg-accent-soft",
+            focusRingInsetClassName
           )}
         >
-          {dense ? <DenseStatusGlyph segment={segment} /> : <SegmentLabel segment={segment} />}
+          <SegmentLabel segment={segment} />
           <span
             className={cn(
               "h-1.5 w-full rounded-full",
@@ -70,25 +66,6 @@ export function StageStripSegmentButton({
         <div className="text-muted-foreground">{describeSegmentDetail(segment)}</div>
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-// Dense segments hide labels, so surface bad outcomes with a status glyph; labelled
-// segments always show one so status is never conveyed by color alone.
-function DenseStatusGlyph({ segment }: { segment: StageStripSegment }): React.JSX.Element | null {
-  if (!segment.paused && !DENSE_GLYPH_STATUSES.has(segment.statusClass)) {
-    return null;
-  }
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "flex w-full items-center justify-center",
-        resolveSegmentStyle(segment).iconText
-      )}
-    >
-      {resolveSegmentIcon(segment)}
-    </span>
   );
 }
 
@@ -107,7 +84,7 @@ function SegmentLabel({ segment }: { segment: StageStripSegment }): React.JSX.El
           {glyph}
         </span>
       ) : null}
-      <span className="truncate">{segment.name}</span>
+      <span className="truncate">{stageStripLabel(segment.name)}</span>
       {segment.branchCount > 0 ? (
         <span className="shrink-0 opacity-70" aria-hidden="true">
           ×{segment.branchCount}

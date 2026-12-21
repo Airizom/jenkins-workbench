@@ -47,7 +47,15 @@ export function BuildDetailsMetaFields({
             id={`detail-${id}${idSuffix}`}
           >
             <Icon className="h-3 w-3 shrink-0" />
-            <span className="truncate" title={label}>
+            <span
+              className="truncate"
+              title={
+                id === "culprits"
+                  ? `Jenkins culprits (changes since the last successful build): ${label}`
+                  : label
+              }
+            >
+              {id === "culprits" ? "Changes by " : null}
               {label}
             </span>
           </span>

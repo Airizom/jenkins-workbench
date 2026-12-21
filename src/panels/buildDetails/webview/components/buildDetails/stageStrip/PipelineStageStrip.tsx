@@ -1,14 +1,11 @@
 import * as React from "react";
 import { Skeleton } from "../../../../../shared/webview/components/ui/skeleton";
-import {
-  revealItem,
-  useHorizontalOverflow
-} from "../../../../../shared/webview/hooks/useHorizontalOverflow";
+import { useHorizontalOverflow } from "../../../../../shared/webview/hooks/useHorizontalOverflow";
 import { StageStripSegmentButton } from "./StageStripSegmentButton";
 import type { StageStripSegment } from "./stageStripModel";
-import { findAttentionSegmentKey, isDenseStrip } from "./stageStripModel";
+import { findAttentionSegmentKey } from "./stageStripModel";
 
-const ATTENTION_SEGMENT_SELECTOR = "[data-strip-attention]";
+const ATTENTION_ATTRIBUTE = "data-strip-attention";
 
 type PipelineStageStripProps = {
   segments: StageStripSegment[];
@@ -49,24 +46,8 @@ function StageStripTrack({
   onSelectStage
 }: Omit<PipelineStageStripProps, "loading">): React.JSX.Element {
   const stripRef = React.useRef<HTMLDivElement | null>(null);
-  // Edge fades show the strip is clipped.
-  useHorizontalOverflow(stripRef);
-  const dense = isDenseStrip(segments.length);
+  useHorizontalOverflow(stripRef, `[${ATTENTION_ATTRIBUTE}]`, ATTENTION_ATTRIBUTE);
   const attentionKey = findAttentionSegmentKey(segments);
-
-  // Scroll the failed (or running) stage into view so narrow panels never hide
-  // the stage that matters. Keyed on the stage rather than the hook's
-  // active-item tracking: segment tooltips toggle `data-state` on hover, which
-  // would snap the strip back while the user scrolls through other stages.
-  React.useEffect(() => {
-    const strip = stripRef.current;
-    const item = attentionKey
-      ? strip?.querySelector<HTMLElement>(ATTENTION_SEGMENT_SELECTOR)
-      : undefined;
-    if (strip && item) {
-      revealItem(strip, item, "auto");
-    }
-  }, [attentionKey]);
 
   return (
     <div
@@ -77,7 +58,6 @@ function StageStripTrack({
         <StageStripSegmentButton
           key={segment.key}
           segment={segment}
-          dense={dense}
           attention={segment.key === attentionKey}
           onSelect={onSelectStage}
         />

@@ -136,7 +136,8 @@ function TestsTabStatus({
 type BuildDetailsTabsProps = {
   relatedBuilds?: RelatedBuildsSectionProps;
   selectedTab: BuildDetailsTab;
-  onTabChange: (tab: BuildDetailsTab) => void;
+  onTabChange: (tab: BuildDetailsTab, destination?: TestDestination) => void;
+  testRequest?: { destination: TestDestination };
   hasPendingInputs: boolean;
   hasPipelineStages: boolean;
   hasTests: boolean;
@@ -187,6 +188,7 @@ export function BuildDetailsTabs({
   relatedBuilds,
   selectedTab,
   onTabChange,
+  testRequest,
   hasPendingInputs,
   hasPipelineStages,
   hasTests,
@@ -239,14 +241,6 @@ export function BuildDetailsTabs({
   });
   const tabsRef = useStickyHeight<HTMLDivElement>("--build-details-tabs-bar-height");
   useBuildDetailsTabScroll(activeTab, buildUrl);
-
-  // A fresh request distinguishes a repeated shortcut from an ordinary tab
-  // switch, which should preserve the reader's query, filter and position.
-  const [testRequest, setTestRequest] = React.useState<{ destination: TestDestination }>();
-  const navigateFromOverview = (tab: BuildDetailsTab, destination?: TestDestination) => {
-    if (destination) setTestRequest({ destination });
-    onTabChange(tab);
-  };
 
   return (
     <Tabs
@@ -338,7 +332,7 @@ export function BuildDetailsTabs({
           insights={insights}
           diagnostics={diagnostics}
           hasTests={hasTests}
-          onNavigateTab={navigateFromOverview}
+          onNavigateTab={onTabChange}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
           onArtifactAction={onArtifactAction}
           onOpenDiagnosticSource={onOpenDiagnosticSource}

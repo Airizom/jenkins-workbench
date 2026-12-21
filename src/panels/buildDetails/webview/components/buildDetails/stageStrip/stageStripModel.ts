@@ -17,8 +17,6 @@ export interface StageStripSegment {
 
 const PAUSED_STATUS_LABEL = "Waiting for input";
 
-const DENSE_STRIP_THRESHOLD = 10;
-
 // Lower index = worse outcome; success, neutral, and unknown statuses share the fallback rank.
 const STATUS_SEVERITY = ["failure", "unstable", "running", "aborted"];
 
@@ -83,8 +81,16 @@ export function buildStageStripSegments(
   });
 }
 
-export function isDenseStrip(segmentCount: number): boolean {
-  return segmentCount > DENSE_STRIP_THRESHOLD;
+/** Only abbreviate Jenkins-generated labels. Keep the real name for logs and tooltips. */
+export function stageStripLabel(name: string): string {
+  switch (name) {
+    case "Declarative: Checkout SCM":
+      return "Checkout";
+    case "Declarative: Post Actions":
+      return "Post Actions";
+    default:
+      return name;
+  }
 }
 
 export function describeSegmentBranches(segment: StageStripSegment): string | undefined {

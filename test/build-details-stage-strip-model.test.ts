@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { PipelineStageViewModel } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
+import { reconcileSkippedStages } from "../src/panels/buildDetails/webview/components/buildDetails/pipelineStages/reconcileSkippedStages";
 import {
   buildStageStripSegments,
   countFailedSegments,
@@ -9,7 +10,7 @@ import {
   describeSegmentDetail,
   describeSegmentTitle,
   findAttentionSegmentKey,
-  isDenseStrip
+  stageStripLabel
 } from "../src/panels/buildDetails/webview/components/buildDetails/stageStrip/stageStripModel";
 
 function makeStage(overrides: Partial<PipelineStageViewModel> = {}): PipelineStageViewModel {
@@ -160,10 +161,12 @@ describe("stageStripModel", () => {
     assert.equal(segments[0]?.statusClass, "success");
   });
 
-  it("flags dense strips above ten segments", () => {
-    assert.equal(isDenseStrip(10), false);
-    assert.equal(isDenseStrip(11), true);
-    assert.equal(isDenseStrip(0), false);
+  it("shortens generated names only for display", () => {
+    assert.equal(stageStripLabel("Declarative: Checkout SCM"), "Checkout");
+    assert.equal(stageStripLabel("Declarative: Post Actions"), "Post Actions");
+    assert.equal(stageStripLabel("Declarative: Custom stage"), "Declarative: Custom stage");
+    const [segment] = buildStageStripSegments([makeStage({ name: "Declarative: Checkout SCM" })]);
+    assert.equal(describeSegmentTitle(segment), "Declarative: Checkout SCM");
   });
 
   it("describes segments for aria labels and tooltips", () => {
@@ -224,5 +227,54 @@ describe("stageStripModel", () => {
     );
     assert.equal(findAttentionSegmentKey(buildStageStripSegments([makeStage(), running])), "r");
     assert.equal(findAttentionSegmentKey(buildStageStripSegments([makeStage()])), undefined);
+  });
+});
+
+describe("Declarative pipeline skips", () => {
+  const failed = makeStage({
+    key: "verify",
+    name: "Verify",
+    statusClass: "failure",
+    statusLabel: "Failed"
+  });
+  const inherited = { ...failed, key: "package", name: "Package", durationMs: 10 };
+  const skipBlock = [
+    "[Pipeline] stage",
+    "[Pipeline] { (Package)",
+    'Stage "Package" skipped due to earlier failure(s)',
+    "[Pipeline] getContext",
+    "[Pipeline] }",
+    "[Pipeline] // stage"
+  ];
+
+  it("excludes inherited failures from the count but keeps the original stage target", () => {
+    const stages = reconcileSkippedStages([failed, inherited], skipBlock.join("\r\n"));
+    const segments = buildStageStripSegments(stages);
+    assert.equal(countFailedSegments(segments), 1);
+    assert.equal(findAttentionSegmentKey(segments), "verify");
+    assert.equal(segments[1].key, "package");
+    assert.equal(describeSegmentDetail(segments[1]), "Skipped");
+    assert.equal(inherited.statusClass, "failure");
+  });
+
+  it("does not override ambiguous, truncated or conflicting evidence", () => {
+    const block = skipBlock.join("\n");
+    for (const text of [
+      skipBlock[2],
+      skipBlock.slice(0, -1).join("\n"),
+      block.replace("getContext", "sh"),
+      block.replace("(Package)", "(Deploy)"),
+      `${block}\n${block}`
+    ]) {
+      assert.equal(reconcileSkippedStages([failed, inherited], text)[1].statusClass, "failure");
+    }
+    for (const other of [
+      { ...inherited, key: "duplicate" },
+      { ...failed, parallelBranches: [inherited] }
+    ]) {
+      assert.equal(reconcileSkippedStages([other, inherited], block)[1].statusClass, "failure");
+    }
+    const executed = { ...inherited, hasSteps: true };
+    assert.equal(reconcileSkippedStages([failed, executed], block)[1].statusClass, "failure");
   });
 });

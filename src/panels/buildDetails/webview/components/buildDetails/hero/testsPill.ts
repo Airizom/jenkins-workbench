@@ -4,10 +4,17 @@ import { describeTestOutcome } from "../testResults/testResultsUtils";
 
 export function describeTestsPill(
   summary: BuildTestsSummaryViewModel
-): { label: string; className: string } | undefined {
+): { label: string; compactLabel: string; className: string } | undefined {
   if (!summary.hasAnyResults || summary.totalCount === 0) {
     return undefined;
   }
   const outcome = describeTestOutcome(summary);
-  return { label: outcome.countsLabel, className: resolveStatusBadgeClass(outcome.tone) };
+  const compactLabel = summary.failedCount
+    ? `${summary.failedCount.toLocaleString()} failed`
+    : `${summary.totalCount.toLocaleString()} ${summary.totalCount === 1 ? "test" : "tests"}`;
+  return {
+    label: outcome.countsLabel,
+    compactLabel,
+    className: resolveStatusBadgeClass(outcome.tone)
+  };
 }

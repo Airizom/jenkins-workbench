@@ -24,14 +24,16 @@ import { BuildDetailsTabs } from "./components/buildDetails/BuildDetailsTabs";
 import { hasLoadedBuildHeader } from "./components/buildDetails/buildDetailsErrorMode";
 import { BuildStatusHero } from "./components/buildDetails/hero/BuildStatusHero";
 import type { PipelineStageRequest } from "./components/buildDetails/pipelineSectionState";
+import { reconcileSkippedStages } from "./components/buildDetails/pipelineStages/reconcileSkippedStages";
 import { PipelineStageStrip } from "./components/buildDetails/stageStrip/PipelineStageStrip";
 import type { StageStripSegment } from "./components/buildDetails/stageStrip/stageStripModel";
 import {
   buildStageStripSegments,
   countFailedSegments
 } from "./components/buildDetails/stageStrip/stageStripModel";
+import type { TestDestination } from "./components/buildDetails/testResults/testResultsTypes";
 import { useBuildDetailsMessages } from "./hooks/useBuildDetailsMessages";
-import { useBuildDetailsTabs } from "./hooks/useBuildDetailsTabs";
+import { type BuildDetailsTab, useBuildDetailsTabs } from "./hooks/useBuildDetailsTabs";
 import { usePendingInputActions } from "./hooks/usePendingInputActions";
 import { useScrollToTopButton } from "./hooks/useScrollToTopButton";
 import {
@@ -143,11 +145,25 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   );
 
   const isAwaitingInput = awaitingInput !== undefined;
+  // Read the completed tail once rather than scanning every live log append.
+  const completedConsole = isRunning ? "" : (state.consoleHtmlModel?.text ?? state.consoleText);
+  const pipelineStages = useMemo(
+    () => reconcileSkippedStages(state.pipelineStages, completedConsole),
+    [state.pipelineStages, completedConsole]
+  );
   const stripSegments = useMemo(
-    () => buildStageStripSegments(state.pipelineStages, isAwaitingInput),
-    [state.pipelineStages, isAwaitingInput]
+    () => buildStageStripSegments(pipelineStages, isAwaitingInput),
+    [pipelineStages, isAwaitingInput]
   );
   const stripFailedCount = useMemo(() => countFailedSegments(stripSegments), [stripSegments]);
+
+  // Explicit shortcuts reset the filter and search even when already on Tests.
+  // Ordinary tab switches preserve both.
+  const [testRequest, setTestRequest] = useState<{ destination: TestDestination }>();
+  const navigateTab = (tab: BuildDetailsTab, destination?: TestDestination) => {
+    if (destination) setTestRequest({ destination });
+    setSelectedTab(tab);
+  };
 
   // Strip clicks go through the Pipeline tab's own selection path (expand or
   // select the stage, open its log, reveal it) rather than posting a log
@@ -196,7 +212,11 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
             followAction={followAction}
             buildUrl={buildUrl}
             testsSummary={state.testState.summary}
+            onShowTests={() =>
+              navigateTab("tests", state.testState.summary.failedCount > 0 ? "failed" : "all")
+            }
             stageCount={stripSegments.length}
+            failedStageCount={stripFailedCount}
             awaitingInput={awaitingInput}
             onReviewInputs={selectedTab === "inputs" ? undefined : () => setSelectedTab("inputs")}
             onOpenBuild={handleOpenBuild}
@@ -232,13 +252,14 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
                 onOpenBuild: (targetId) => postMessage({ type: "openRelatedBuild", targetId })
               }}
               selectedTab={selectedTab}
-              onTabChange={setSelectedTab}
+              onTabChange={navigateTab}
+              testRequest={testRequest}
               hasPendingInputs={hasPendingInputs}
               hasPipelineStages={hasPipelineStages}
               hasTests={hasTests}
               pendingInputs={state.pendingInputs}
               processingInputActions={state.processingInputActions}
-              pipelineStages={state.pipelineStages}
+              pipelineStages={pipelineStages}
               pipelineNodeLog={state.pipelineNodeLog}
               pipelineNodeLogHtmlModel={state.pipelineNodeLogHtmlModel}
               pipelineStagesLoading={state.pipelineStagesLoading}

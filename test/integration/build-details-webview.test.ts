@@ -109,7 +109,16 @@ describe("Build Details webview", () => {
             await select("overview");
             click("View failed tests");
             await waitFor(() => revealed("Test cases"), "test list");
-            api.postMessage({type:"navigation", firstVisit, restored, preserved, selected:filter()});
+            const selected = filter();
+            click("Passed (1)");
+            await waitFor(() => filter() === "Passed (1)", "passed filter before header shortcut");
+            const shortcut = document.querySelector('header button[aria-label*="Show failed tests"]');
+            shortcut.click();
+            await waitFor(() => revealed("Test cases") && filter() === "Failed (1)", "header shortcut on Tests");
+            await select("overview");
+            shortcut.click();
+            await waitFor(() => revealed("Test cases") && tab("tests").getAttribute("aria-selected") === "true", "header shortcut from Overview");
+            api.postMessage({type:"navigation", firstVisit, restored, preserved, selected});
           } catch(error) {
             api.postMessage({type:"navigation",error:String(error)});
           }
