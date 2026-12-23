@@ -6,6 +6,7 @@ import {
   resolveBuildIdentityForEnvironment
 } from "../../jenkins/urls";
 import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
+import { exactBuildNumber, referencedBuildNumbers } from "../../shared/build/BuildNumberReferences";
 import {
   createPollBackoff,
   delay,
@@ -61,13 +62,7 @@ export function matchesTriggerCause(
       cause.shortDescription?.match(/^(?:Replayed|Rebuilt) ([\s\S]*)$/)?.[1] ??
       cause.shortDescription?.match(/^基于([\s\S]*) 回放$/)?.[1];
     // Accept only a complete (possibly localized) "#N".
-    return (
-      source !== undefined &&
-      /^#\p{Decimal_Number}(?:[\p{Decimal_Number},.'\u2019\u066c\p{Zs}]*\p{Decimal_Number})?$/u.test(
-        source
-      ) &&
-      referencedBuildNumbers(source).includes(sourceBuildNumber)
-    );
+    return exactBuildNumber(source) === sourceBuildNumber;
   };
   const matchesCause: Record<TriggerCauseKind, (cause: JenkinsBuildCause) => boolean> = {
     rebuild: (cause) =>
@@ -85,28 +80,6 @@ export function matchesTriggerCause(
     }
   };
   return causes.some((cause) => Boolean(cause) && matchesCause[kind](cause));
-}
-
-/**
- * Build numbers written as "#N" in a cause description. Jenkins formats some numbers with
- * localized decimal digits and grouping ("#1’234", "#١٬٢٣٤"), so normalize digits and drop
- * grouping separators between them before comparing.
- */
-function referencedBuildNumbers(description: string | undefined): number[] {
-  const numbers: number[] = [];
-  const normalized = (description ?? "").replace(/\p{Decimal_Number}/gu, (digit) => {
-    const codePoint = digit.codePointAt(0) as number;
-    let start = codePoint;
-    // Unicode decimal digits form consecutive sets of 0–9; some sets are adjacent.
-    while (/\p{Decimal_Number}/u.test(String.fromCodePoint(start - 1))) {
-      start -= 1;
-    }
-    return String((codePoint - start) % 10);
-  });
-  for (const match of normalized.matchAll(/#(\d(?:[\d,.'\u2019\u066c\p{Zs}]*\d)?)/gu)) {
-    numbers.push(Number.parseInt(match[1].replace(/\D/g, ""), 10));
-  }
-  return numbers;
 }
 
 /** Finds the build that a trigger started, either through its queue item or by cause. */

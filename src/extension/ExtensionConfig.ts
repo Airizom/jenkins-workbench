@@ -272,7 +272,7 @@ export function getBuildTooltipOptions(config: vscode.WorkspaceConfiguration): B
   };
 }
 
-function getBuildParameterRedactionOptions(
+export function getBuildParameterRedactionOptions(
   config: vscode.WorkspaceConfiguration
 ): BuildParameterRedactionOptions {
   const allowList = normalizeStringList(

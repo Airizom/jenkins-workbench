@@ -8,6 +8,7 @@ import type { BuildActionMenu } from "./BuildActionContracts";
 export type BuildFailureChangelogItem = JenkinsChangesetViewModel;
 
 export interface BuildFailureArtifact {
+  targetId?: string;
   name: string;
   fileName?: string;
   relativePath: string;
@@ -106,6 +107,7 @@ export interface PipelineNodeLogViewModel {
 }
 
 export interface BuildFailureInsightsViewModel {
+  inspection?: import("./Inspection").InspectionSummary;
   changelogItems: BuildFailureChangelogItem[];
   changelogOverflow: number;
   testSummaryLabel: string;

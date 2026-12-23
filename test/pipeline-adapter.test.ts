@@ -25,6 +25,25 @@ function buildWorkflowRun(stepDuration: {
 }
 
 describe("JenkinsPipelineAdapter", () => {
+  it("preserves timing-only runs and distinct parallel branch and step timings", () => {
+    const times = {
+      startTimeMillis: 10,
+      pauseDurationMillis: 3,
+      execDurationMillis: 8,
+      durationMillis: 11
+    };
+    const run = toPipelineRun({ endTimeMillis: 50, durationMillis: 40, pauseDurationMillis: 10 });
+    assert.equal(run?.endTimeMillis, 50);
+    assert.equal(run?.pauseDurationMillis, 10);
+    const branch = toPipelineRun({ stages: [{ branches: [{ ...times, steps: [times] }] }] })
+      ?.stages[0].parallelBranches[0];
+    for (const node of [branch, branch?.steps[0]]) {
+      assert.equal(node?.pauseDurationMillis, 3);
+      assert.equal(node?.execDurationMillis, 8);
+      assert.equal(node?.durationMillis, 11);
+      assert.equal(node?.startTimeMillis, 10);
+    }
+  });
   it("omits invalid step durations", () => {
     const run = toPipelineRun(buildWorkflowRun({ durationMillis: Number.NaN }));
 

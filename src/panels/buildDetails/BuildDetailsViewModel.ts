@@ -27,6 +27,7 @@ export type { BuildDetailsViewModel } from "./shared/BuildDetailsContracts";
 
 export interface BuildDetailsViewModelInput {
   details?: JenkinsBuildDetails;
+  preview?: import("./inspection/InspectionCoordinator").Preview;
   buildUrl?: string;
   actionMenu?: BuildDetailsViewModel["actionMenu"];
   followTargetToken?: number;
@@ -68,6 +69,7 @@ export interface BuildDetailsSectionsInput
   extends Pick<
     BuildDetailsViewModelInput,
     | "details"
+    | "preview"
     | "buildUrl"
     | "actionMenu"
     | "followTargetToken"
@@ -139,7 +141,7 @@ export function assembleBuildDetailsSections(
       buildUrl: input.buildUrl,
       hasEnvironment: input.hasEnvironment
     }),
-    ...formatBuildDetailsHeaderLabels(details),
+    ...formatBuildDetailsHeaderLabels(details, input.pipelineRun),
     pipelineStagesLoading: Boolean(input.pipelineLoading),
     testState,
     coverageState: buildCoverageStateViewModel(details, input.coverageOverview, {
@@ -150,7 +152,7 @@ export function assembleBuildDetailsSections(
       error: input.coverageError,
       enabled: input.coverageEnabled
     }),
-    insights: buildBuildFailureInsights(details, testState.summary),
+    insights: buildBuildFailureInsights(details, testState.summary, input.preview),
     pipelineStages: buildPipelineStagesViewModel(input.pipelineRun, {
       details,
       restartEnabled: Boolean(input.pipelineRestartEnabled),

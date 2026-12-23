@@ -13,7 +13,7 @@ export function BuildFailureInsightCard({
 }) {
   return (
     <div className="rounded-lg border border-card-border bg-card p-3 flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {icon}
           <h3 className="m-0 text-sm font-semibold leading-tight">{title}</h3>

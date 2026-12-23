@@ -1,23 +1,10 @@
 import type { BuildAction } from "../shared/BuildActionContracts";
-import type { ArtifactAction, BuildFailureArtifact } from "../shared/BuildDetailsContracts";
+
 import type {
-  ArtifactActionMessage,
   RunBuildActionMessage,
   SetBuildFollowingMessage
 } from "../shared/BuildDetailsPanelMessages";
 import type { BuildDetailsState } from "./state/buildDetailsState";
-
-export function buildArtifactActionMessage(
-  action: ArtifactAction,
-  artifact: BuildFailureArtifact
-): ArtifactActionMessage {
-  return {
-    type: "artifactAction",
-    action,
-    relativePath: artifact.relativePath,
-    fileName: artifact.fileName ?? undefined
-  };
-}
 
 export function buildFollowActionMessage(
   state: BuildDetailsState

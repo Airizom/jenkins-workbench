@@ -5,6 +5,7 @@ import type { ArtifactPreviewProvider } from "./ArtifactPreviewProvider";
 import { openBufferedContentPreview } from "./BufferedContentPreviewer";
 
 export interface ArtifactPreviewRequest {
+  assertCurrent?: () => void;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   relativePath: string;
@@ -35,6 +36,7 @@ export class ArtifactPreviewer {
       { maxBytes: options.maxBytes }
     );
 
+    request.assertCurrent?.();
     await openBufferedContentPreview(this.previewProvider, response, previewPath, "artifact");
   }
 }

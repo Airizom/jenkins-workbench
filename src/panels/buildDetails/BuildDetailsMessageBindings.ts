@@ -39,11 +39,8 @@ export function createBuildDetailsMessageRouter({
     onBuildDetailsReady: (loadToken, documentId) => {
       if (controller.handleWebviewReady(loadToken, documentId)) onBuildDetailsReady?.();
     },
-    onDownloadAllArtifacts: () => {
-      void actions.handleDownloadAllArtifacts();
-    },
-    onArtifactAction: (message) => {
-      void actions.handleArtifactAction(message);
+    onInspect: (message) => {
+      void controller.inspect(message);
     },
     onOpenExternal: (url) => {
       void actions.openExternalUrl(url);

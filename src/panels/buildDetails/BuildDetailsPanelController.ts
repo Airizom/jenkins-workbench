@@ -6,7 +6,7 @@ import type { BuildCompletionTracker } from "../../services/buildFollow/BuildCom
 import type { CoverageDecorationService } from "../../services/CoverageDecorationService";
 import { LoadTokenTracker, PanelLoadTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
-import { numberedSelection, panelBuildActionTarget } from "./BuildDetailsActionTarget";
+import { panelBuildActionTarget, retainedSelection } from "./BuildDetailsActionTarget";
 import type { BuildDetailsBackend, BuildDetailsPendingInputProvider } from "./BuildDetailsBackend";
 import type { PanelCompletionTracker } from "./BuildDetailsCompletionCoordinator";
 import { getTestReportIncludeCaseLogs, MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
@@ -35,9 +35,11 @@ import type {
   BuildDetailsInitialState,
   BuildDetailsPollingController
 } from "./BuildDetailsPollingController";
+import { RUN_CONFLICT_WARNING } from "./BuildDetailsRunIdentity";
 import type { BuildDetailsCanOpenTestSource } from "./BuildDetailsTestSource";
 import { BuildRelationshipsController } from "./BuildRelationshipsController";
 import type { ConsoleSnapshotResult } from "./ConsoleStreamManager";
+import { InspectionCoordinator, type InspectionServices } from "./inspection/InspectionCoordinator";
 import type { PipelineNodeLogManager } from "./PipelineNodeLogManager";
 import type {
   BuildDiagnosticsViewModel,
@@ -59,6 +61,7 @@ type BuildDetailsResolvedAssets = Parameters<BuildDetailsPanelView["renderBuildD
 export class BuildDetailsPanelController implements BuildDetailsPanelControllerAccess {
   private readonly state = new BuildDetailsPanelState();
   private readonly view: BuildDetailsPanelView;
+  private readonly inspection?: InspectionCoordinator;
   private readonly relationships: BuildRelationshipsController;
   private navigation: BuildNavigationViewModel = { ...EMPTY_BUILD_NAVIGATION };
   private readonly runtime: BuildDetailsPanelRuntime;
@@ -74,6 +77,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
   private readonly readyDocuments = new Set<string>();
   private readonly diagnosticConsoleSync: BuildDetailsDiagnosticConsoleSync;
   private disposed = false;
+  private inspectionPolicyChanged = false;
   private hydratingVerifiedSelection = false;
   private readonly completionSubscription?: vscode.Disposable;
 
@@ -87,7 +91,8 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     private readonly whenTestSourceAvailabilityReady?: () => Promise<void>,
     onTestReportChanged?: () => void,
     completionTracker?: PanelCompletionTracker &
-      Pick<BuildCompletionTracker, "onDidNotifyCompletion">
+      Pick<BuildCompletionTracker, "onDidNotifyCompletion">,
+    inspectionServices?: InspectionServices
   ) {
     this.canOpenTestSource = getCanOpenTestSource;
     this.diagnosticConsoleSync = new BuildDetailsDiagnosticConsoleSync({
@@ -100,6 +105,23 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
       onTextChanged: () => this.onDiagnosticConsoleTextChanged?.()
     });
     this.view = new BuildDetailsPanelView(panel, extensionUri);
+    if (inspectionServices) {
+      this.inspection = new InspectionCoordinator(
+        this.state,
+        inspectionServices,
+        () => this.view.isVisible(),
+        () => this.loadTokenTracker.current,
+        (message) => this.postMessage(message),
+        () => {
+          if (this.state.awaitingVerification) {
+            this.state.setBaseErrors([RUN_CONFLICT_WARNING]);
+            this.publishErrors();
+          }
+          this.runtime.postStateUpdate();
+        }
+      );
+      this.state.getInspection = () => this.inspection?.preview(this.backend?.inspection);
+    }
     this.relationships = new BuildRelationshipsController(
       (relationships) => this.postMessage({ type: "setBuildRelationships", relationships }),
       () => this.view.isVisible()
@@ -124,6 +146,15 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     });
   }
 
+  inspect(message: import("./shared/Inspection").InspectionRequest) {
+    return this.inspection?.handle(message);
+  }
+  resetInspection() {
+    this.inspection?.clear();
+    this.inspectionPolicyChanged = !this.view.isVisible();
+    if (!this.inspectionPolicyChanged && this.state.currentDetails)
+      this.runtime.postStateUpdate(true);
+  }
   dispose(): void {
     this.disposed = true;
     this.completionSubscription?.dispose();
@@ -170,14 +201,21 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     this.state.retainActionQueueId(queueId);
   }
 
+  getSelectedRun(buildUrl: string) {
+    return retainedSelection(this.state, buildUrl);
+  }
+
   getBuildActionTarget() {
     return panelBuildActionTarget(this.state);
   }
 
   hasPendingSelection() {
-    return !!this.state.pendingSelection;
+    return this.state.awaitingVerification;
   }
 
+  getVerificationOrder() {
+    return this.state.verificationOrder;
+  }
   getActionTargetToken(): number {
     return this.state.actionTargetToken;
   }
@@ -351,6 +389,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
   }
 
   private disposeLoadScopedResources(): void {
+    this.inspection?.clear();
     this.relationships.clear();
     this.initialActivation?.dispose();
     this.initialActivation = undefined;
@@ -518,6 +557,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
 
   handlePanelHidden(): void {
     if (this.hydratingVerifiedSelection) return;
+    this.inspection?.clear();
     this.relationships.handleHidden();
     this.pipelineNodeLogManager?.pause();
     this.runtime.handlePanelHidden(this.loadTokenTracker.current);
@@ -527,10 +567,14 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     if (this.hydratingVerifiedSelection) return;
     const loadingRequest = this.beginLoading();
     try {
+      // Replace a retained document's prior parameter generation before
+      // any network request, even if Jenkins is currently unreachable.
+      if (this.inspectionPolicyChanged) this.resetInspection();
       const stillVisible = await this.runtime.handlePanelVisible(this.loadTokenTracker.current);
       // The panel may have been hidden while the status refresh was in flight; in that case
       // handlePanelHidden already paused node logs and they must stay paused.
       if (stillVisible && this.view.isVisible()) {
+        if (this.inspection) this.runtime.postStateUpdate();
         this.pipelineNodeLogManager?.resume();
       }
     } finally {
@@ -550,9 +594,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     if (!backend || !environment || !buildUrl) {
       return;
     }
-    const selectedRun =
-      this.state.pendingSelection ??
-      numberedSelection(buildUrl, panelBuildActionTarget(this.state));
+    const selectedRun = retainedSelection(this.state, buildUrl);
     await this.load(
       backend,
       environment,

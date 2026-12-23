@@ -96,6 +96,7 @@ export interface JenkinsUser {
 }
 
 export interface JenkinsArtifact {
+  size?: number;
   fileName: string;
   relativePath: string;
 }
@@ -110,12 +111,22 @@ export interface JenkinsWorkspaceEntry {
 }
 
 export interface JenkinsChangeSetItem {
+  id?: string;
+  comment?: string;
+  paths?: Array<{ file?: string; editType?: string }>;
+  affectedPaths?: string[];
+  repositoryUrl?: string;
+  remoteUrls?: string[];
   commitId?: string;
   msg?: string;
   author?: JenkinsUser;
 }
 
 export interface JenkinsChangeSet {
+  kind?: string;
+  repositoryUrl?: string;
+  remoteUrls?: string[];
+  truncated?: boolean;
   items?: JenkinsChangeSetItem[];
 }
 
@@ -128,6 +139,9 @@ export interface JenkinsTestSummaryAction {
 }
 
 export interface JenkinsBuildCause {
+  originalNumber?: number;
+  originRunNumber?: number;
+  originStage?: string;
   _class?: string;
   upstreamProject?: string;
   upstreamUrl?: string;
@@ -144,6 +158,10 @@ export interface JenkinsCauseAction {
 }
 
 export interface JenkinsBuildParameter {
+  _class?: string;
+  type?: string;
+  sensitive?: boolean;
+  isSensitive?: boolean;
   name?: string;
   value?: unknown;
 }
@@ -160,6 +178,7 @@ export interface JenkinsCoverageBuildAction {
 }
 
 export interface JenkinsGitRevision {
+  branch?: Array<{ name?: string; SHA1?: string }>;
   SHA1?: string;
 }
 
@@ -171,7 +190,15 @@ export interface JenkinsGitBuildDataAction {
   revision?: unknown;
 }
 
+export interface JenkinsQueueTimingAction {
+  _class?: string;
+  urlName?: string;
+  queuingDurationMillis?: number;
+  executingTimeMillis?: number;
+}
+
 export type JenkinsBuildAction =
+  | JenkinsQueueTimingAction
   | JenkinsCauseAction
   | JenkinsParametersAction
   | JenkinsTestSummaryAction
@@ -204,7 +231,29 @@ export interface JenkinsTestReport {
   suites?: JenkinsTestReportSuite[];
 }
 
+export interface JenkinsBuildDetailsOptions {
+  includeCauses?: boolean;
+  includeParameters?: boolean;
+  statusOnly?: boolean;
+  revisionsOnly?: boolean;
+  panelOffset?: number;
+  panel?: "summary" | "live" | "parameters" | "changes" | "artifacts";
+  signal?: AbortSignal;
+}
+
 export interface JenkinsBuildDetails extends JenkinsBuild {
+  previousBuild?: JenkinsBuildSummary | null;
+  nextBuild?: JenkinsBuildSummary | null;
+  builtOn?: string;
+  workspace?: string;
+  executor?: { number?: number };
+  assignedLabels?: Array<{ name?: string }>;
+  startTimeMillis?: number;
+  startTimeInMillis?: number;
+  endTimeMillis?: number;
+  queueDurationMillis?: number;
+  inQueueSince?: number;
+  artifactsTruncated?: boolean;
   _class?: string;
   fullDisplayName?: string;
   culprits?: JenkinsUser[];
@@ -258,6 +307,9 @@ export interface JenkinsPendingInputAction {
 }
 
 interface JenkinsWorkflowNode {
+  endTimeMillis?: number;
+  queueDurationMillis?: number;
+  execNode?: string;
   id?: string;
   name?: string;
   status?: string;
@@ -274,9 +326,7 @@ interface JenkinsWorkflowNode {
 
 export interface JenkinsWorkflowStep extends JenkinsWorkflowNode {}
 
-export interface JenkinsWorkflowStage extends JenkinsWorkflowNode {
-  execNode?: string;
-}
+export interface JenkinsWorkflowStage extends JenkinsWorkflowNode {}
 
 /** Pipeline runs are the only build type that exposes `/term` and `/kill`. */
 export const PIPELINE_RUN_CLASS = "org.jenkinsci.plugins.workflow.job.WorkflowRun";
@@ -294,6 +344,7 @@ export interface JenkinsBuildStopState {
 }
 
 export interface JenkinsWorkflowRun {
+  execDurationMillis?: number;
   id?: string;
   name?: string;
   status?: string;

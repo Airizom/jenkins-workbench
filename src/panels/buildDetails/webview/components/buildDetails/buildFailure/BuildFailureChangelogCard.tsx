@@ -5,16 +5,20 @@ import { createUniqueListKeys } from "../../../../../shared/webview/lib/uniqueLi
 import { cn } from "../../../../../shared/webview/lib/utils";
 import type { BuildFailureChangelogItem } from "../../../../shared/BuildDetailsContracts";
 import { BuildFailureInsightCard, BuildFailureInsightEmpty } from "./BuildFailureInsightCard";
-import { OverflowText } from "./BuildFailureOverflowText";
+import { OverflowText, PREVIEW_ROWS } from "./BuildFailureOverflowText";
 import { isLongChangelogMessage } from "./changelogMessage";
 
 const { useState } = React;
 export function BuildFailureChangelogCard({
   items,
+  partial,
+  onShowAll,
   overflowCount
 }: {
   items: BuildFailureChangelogItem[];
   overflowCount: number;
+  partial?: boolean;
+  onShowAll?: () => void;
 }) {
   return (
     <BuildFailureInsightCard
@@ -22,11 +26,17 @@ export function BuildFailureChangelogCard({
       title="Changelog"
     >
       {items.length > 0 ? (
-        <ChangelogList items={items} />
+        <ChangelogList items={onShowAll ? items.slice(0, PREVIEW_ROWS) : items} />
       ) : (
         <BuildFailureInsightEmpty>No changes detected</BuildFailureInsightEmpty>
       )}
-      <OverflowText value={overflowCount} />
+      <OverflowText
+        partial={partial}
+        value={overflowCount}
+        total={items.length + overflowCount}
+        label="View all changes"
+        onShowAll={onShowAll}
+      />
     </BuildFailureInsightCard>
   );
 }

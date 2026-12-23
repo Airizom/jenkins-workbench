@@ -27,6 +27,7 @@ export interface ArtifactFilesystem {
 }
 
 export interface ArtifactDownloadRequest {
+  signal?: AbortSignal;
   assertCurrent?: () => void;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
@@ -39,10 +40,10 @@ export interface ArtifactDownloadRequest {
   maxBytes?: number;
 }
 
-export interface ArtifactArchiveDownloadRequest
-  extends Omit<ArtifactDownloadRequest, "relativePath" | "fileName"> {
-  signal?: AbortSignal;
-}
+export type ArtifactArchiveDownloadRequest = Omit<
+  ArtifactDownloadRequest,
+  "relativePath" | "fileName"
+>;
 
 export interface ArtifactDownloadResult {
   targetPath: string;
@@ -72,6 +73,7 @@ export class ArtifactStorageService {
   ) {}
 
   async downloadArtifact(request: ArtifactDownloadRequest): Promise<ArtifactDownloadResult> {
+    request.signal?.throwIfAborted();
     const resolved = resolveArtifactTargetPath(request);
 
     request.assertCurrent?.();
@@ -79,10 +81,13 @@ export class ArtifactStorageService {
       request.environment,
       request.buildUrl,
       request.relativePath,
-      { maxBytes: resolveMaxBytes(request.maxBytes) }
+      {
+        maxBytes: resolveMaxBytes(request.maxBytes),
+        ...(request.signal && { signal: request.signal })
+      }
     );
 
-    return this.saveResponse(request, resolved, response);
+    return this.saveResponse(request, resolved, response, request.signal);
   }
 
   async downloadAllArtifacts(
@@ -107,7 +112,7 @@ export class ArtifactStorageService {
   }
 
   private async saveResponse(
-    request: Pick<ArtifactDownloadRequest, "workspaceRoot">,
+    request: Pick<ArtifactDownloadRequest, "workspaceRoot" | "assertCurrent">,
     resolved: { targetPath: string; safeRelativePath: string; label: string },
     response: JenkinsStreamResponse,
     signal?: AbortSignal
@@ -125,8 +130,15 @@ export class ArtifactStorageService {
           await pipeline(response.stream, writeStream, { signal });
           signal?.throwIfAborted();
         },
-        rename: (temporaryPath) =>
-          this.filesystem.rename(temporaryPath, resolved.targetPath, request.workspaceRoot, signal),
+        rename: (temporaryPath) => {
+          request.assertCurrent?.();
+          return this.filesystem.rename(
+            temporaryPath,
+            resolved.targetPath,
+            request.workspaceRoot,
+            signal
+          );
+        },
         delete: (temporaryPath) => this.filesystem.delete(temporaryPath)
       });
     } catch (error) {
@@ -149,6 +161,51 @@ function resolveMaxBytes(value?: number): number {
     return Math.floor(value);
   }
   return Number.POSITIVE_INFINITY;
+}
+
+/** Reject both sides of a destination collision before starting any writes.
+ * A workspace may be on a case-insensitive or Unicode-normalizing volume,
+ * independently of the extension host's OS. Use the same path resolution as
+ * individual downloads and conservatively compare portable destination keys. */
+export function conflictingArtifactPaths(
+  context: ArtifactArchiveDownloadRequest,
+  files: { relativePath: string }[]
+): Set<string> {
+  const paths = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const file of files) {
+    try {
+      const { safeRelativePath } = resolveArtifactTargetPath({ ...context, ...file });
+      const key = safeRelativePath
+        .split("/")
+        .map((part) =>
+          part
+            .replace(/[ .]+$/, "")
+            .toUpperCase()
+            .normalize("NFC")
+        )
+        .join("/");
+      const prior = paths.get(key);
+      if (prior !== undefined) {
+        conflicts.add(prior);
+        conflicts.add(file.relativePath);
+      }
+      paths.set(key, file.relativePath);
+    } catch (error) {
+      if (!(error instanceof ArtifactStorageError)) throw error;
+      // Individual requests report invalid paths through the usual validation.
+    }
+  }
+  for (const [key, file] of paths) {
+    for (let i = key.indexOf("/"); i >= 0; i = key.indexOf("/", i + 1)) {
+      const parent = paths.get(key.slice(0, i));
+      if (parent !== undefined) {
+        conflicts.add(file);
+        conflicts.add(parent);
+      }
+    }
+  }
+  return conflicts;
 }
 
 function resolveArtifactTargetPath(request: ArtifactDownloadRequest): {

@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
+import { copyBuildSummary } from "../../jenkins/BuildSummaryProvenance";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import type { CoverageDecorationService } from "../../services/CoverageDecorationService";
+import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
 import { formatBuildResultLabel } from "../../shared/build/BuildHeaderLabels";
 import { openExternalHttpUrlWithWarning } from "../../ui/OpenExternalUrl";
 import type { BuildDetailsBackend } from "./BuildDetailsBackend";
@@ -18,7 +20,17 @@ import { BuildDetailsCoverageDecorationsAdapter } from "./BuildDetailsCoverageDe
 import { type BuildDetailsPanelState, getPanelBuildRequestOrder } from "./BuildDetailsPanelState";
 import type { BuildDetailsPanelView } from "./BuildDetailsPanelView";
 import type { BuildDetailsPollingController } from "./BuildDetailsPollingController";
-import type { PanelRunTarget } from "./BuildDetailsRunIdentity";
+import {
+  BuildRunConflictError,
+  INCOMPLETE_SUMMARY_WARNING,
+  incompleteSummary,
+  markIncompleteSummary,
+  type PanelRunTarget,
+  RUN_CONFLICT_WARNING,
+  reconcilePanelSummary,
+  recoverPanelFields,
+  resolvePanelRunTarget
+} from "./BuildDetailsRunIdentity";
 import type { BuildDetailsCanOpenTestSource } from "./BuildDetailsTestSource";
 import type { ConsoleSnapshotResult } from "./ConsoleStreamManager";
 import { isPipelineRestartEligible } from "./PipelineRestartEligibility";
@@ -106,6 +118,13 @@ export class BuildDetailsPanelRuntime {
     if (!this.isVisibilityCurrent(token, generation)) {
       return false;
     }
+    // Errors are delivered separately from updateDetails. Hidden
+    // completion can change them without notifying the retained document.
+    this.options.view.postErrors(this.options.state.currentErrors);
+    if (this.options.state.awaitingVerification) {
+      if (this.options.state.needsStatusPolling) this.options.getPollingController()?.start();
+      return false;
+    }
     if (this.options.state.needsStatusPolling) {
       this.options.getPollingController()?.start();
       if (change?.targetChanged) void this.refreshWorkflowRun();
@@ -148,8 +167,36 @@ export class BuildDetailsPanelRuntime {
   }
 
   private async readAndApplyBuildStatus(token: number) {
+    const { state } = this.options;
+    const key = state.inspectionSummary;
+    const selected = state.actionRun;
     const details = await this.fetchBuildDetails(token);
-    return details && this.applyDetailsUpdate(details, true);
+    if (!this.options.isTokenCurrent(token)) return;
+    const change = details && this.applyDetailsUpdate(details, true);
+    if (!this.options.view.isVisible()) return change;
+    if (state.awaitingVerification && state.verificationOrder) {
+      this.publishConflict();
+    } else if (
+      details &&
+      change?.superseded &&
+      selected &&
+      selected === state.actionRun &&
+      key === state.inspectionSummary &&
+      state.adoptManagementFields(details)
+    ) {
+      this.postStateUpdate();
+      this.options.view.setTitle(
+        state.currentDetails?.fullDisplayName ?? state.currentDetails?.displayName
+      );
+    }
+    return change;
+  }
+
+  private publishConflict() {
+    this.options.state.setBaseErrors([RUN_CONFLICT_WARNING]);
+    const issues = this.options.state.updateErrors();
+    if (issues) this.options.view.postErrors(issues);
+    this.postStateUpdate();
   }
 
   /** Deliver the Run before console, workflow or UI work can delay a queue handoff. */
@@ -160,14 +207,16 @@ export class BuildDetailsPanelRuntime {
       this.options.state.hasNewerDisplayedDetails(details) ||
       (order !== undefined && order < this.latestRunOrder);
     if (order !== undefined) this.latestRunOrder = Math.max(this.latestRunOrder, order);
+    if (!superseded) this.options.state.observePanelIdentity(details);
     this.completion.observeDetails(details, superseded);
   }
 
   async readBuildDetails(
     token: number,
-    read: () => Promise<JenkinsBuildDetails>
+    read: () => Promise<JenkinsBuildDetails>,
+    origin?: JenkinsBuildDetails
   ): Promise<JenkinsBuildDetails> {
-    const details = await this.options.state.readBuildDetails(read);
+    const details = await this.options.state.readBuildDetails(read, origin);
     this.receiveBuildDetails(token, details);
     return details;
   }
@@ -422,6 +471,37 @@ export class BuildDetailsPanelRuntime {
     this.completionPoller.stop();
   }
 
+  private shouldHydrateStatus(
+    token: number,
+    currentDetails: JenkinsBuildDetails,
+    status: JenkinsBuildDetails
+  ) {
+    if (
+      !this.options.isTokenCurrent(token) ||
+      this.options.view.isVisible() ||
+      currentDetails !== this.options.state.currentDetails
+    )
+      return false;
+    if (this.options.state.hasNewerDisplayedDetails(status)) return false;
+    const newQueue = isBuildQueueId(status.queueId) && status.queueId !== currentDetails.queueId;
+    // A queue record may expire before the next status check. Deliver
+    // the newly reported executable immediately, before hydration.
+    if (newQueue) this.receiveBuildDetails(token, status);
+    else this.options.state.observePanelIdentity(status);
+
+    // Never replace the full model with a status projection. Hydrate transitions
+    // and uncertain identities through the ordered details path below.
+    if (
+      status.queueId === currentDetails.queueId &&
+      status.url === currentDetails.url &&
+      status.building === true &&
+      status.result === currentDetails.result &&
+      this.options.state.mergeLiveDetails(status)
+    )
+      return false;
+    return true;
+  }
+
   private async fetchBuildDetails(
     token: number,
     hidden = false
@@ -432,39 +512,53 @@ export class BuildDetailsPanelRuntime {
       return undefined;
     }
     try {
+      let live: JenkinsBuildDetails | undefined;
       if (hidden && currentDetails?.building === true) {
-        const status = await statusBackend.getBuildDetails(environment, currentBuildUrl, {
-          statusOnly: true
-        });
-        if (
-          !this.options.isTokenCurrent(token) ||
-          this.options.view.isVisible() ||
-          currentDetails !== this.options.state.currentDetails
-        )
-          return undefined;
-        // Never replace the full model with a status projection. Hydrate transitions
-        // and uncertain identities through the ordered details path below.
-        if (
-          status.building === true &&
-          status.number === currentDetails.number &&
-          status.queueId === currentDetails.queueId &&
-          status.url === currentDetails.url &&
-          status.result === currentDetails.result
-        )
-          return undefined;
+        const status = await this.options.state.readBuildDetails(() =>
+          statusBackend.getBuildDetails(environment, currentBuildUrl, {
+            statusOnly: true
+          })
+        );
+        if (!this.shouldHydrateStatus(token, currentDetails, status)) return;
+        live = status;
       }
-      const details = await this.readBuildDetails(token, () =>
-        statusBackend.getBuildDetails(
-          environment,
-          currentBuildUrl,
-          currentDetails ? undefined : { includeCauses: true }
-        )
+      const run = live && resolvePanelRunTarget(environment, currentBuildUrl, live);
+      const prior = this.options.state.actionRun;
+      const details = await this.readBuildDetails(
+        token,
+        async () => {
+          const full = await statusBackend.getBuildDetails(
+            environment,
+            run?.buildUrl ?? currentBuildUrl,
+            { panel: "summary", includeCauses: true }
+          );
+          if (!live || !run) return full;
+          const snapshot = copyBuildSummary(full);
+          if (!reconcilePanelSummary(environment.url, run, live, snapshot, prior)) {
+            throw new BuildRunConflictError();
+          }
+          if (
+            recoverPanelFields(snapshot, live, this.options.state.mergeLiveDetails(snapshot, true))
+          )
+            markIncompleteSummary(snapshot);
+          return snapshot;
+        },
+        live
       );
       if (!this.options.isTokenCurrent(token)) {
         return undefined;
       }
       return details;
-    } catch {
+    } catch (error) {
+      // A hidden status probe can finish just after reveal.
+      if (
+        hidden &&
+        error instanceof BuildRunConflictError &&
+        this.options.isTokenCurrent(token) &&
+        this.options.state.awaitingVerification &&
+        this.options.view.isVisible()
+      )
+        this.publishConflict();
       return undefined;
     }
   }
@@ -473,6 +567,16 @@ export class BuildDetailsPanelRuntime {
     const change = this.options.state.updateDetails(details);
     if (change.superseded) return change;
     this.onBuildDetailsApplied(details);
+    if (
+      this.options.state.currentErrors.includes(RUN_CONFLICT_WARNING) ||
+      this.options.state.currentErrors.includes(INCOMPLETE_SUMMARY_WARNING) !==
+        incompleteSummary(details)
+    ) {
+      this.options.state.removeBaseErrors((message) => message === RUN_CONFLICT_WARNING);
+      this.options.state.setSummaryIncomplete(incompleteSummary(details));
+      const issues = this.options.state.updateErrors();
+      if (issues && updateUi && this.options.view.isVisible()) this.options.view.postErrors(issues);
+    }
     if (updateUi && this.options.view.isVisible()) {
       this.postStateUpdate();
       this.options.view.setTitle(details.fullDisplayName ?? details.displayName);

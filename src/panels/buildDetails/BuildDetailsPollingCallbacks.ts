@@ -29,8 +29,10 @@ export function createBuildDetailsPollingCallbacks(
   hooks: BuildDetailsPollingCallbackHooks
 ): BuildDetailsPollingCallbacks {
   return {
-    hasPendingSelection: () => !!state.pendingSelection,
+    hasPendingSelection: () => state.awaitingVerification,
     getBuilding: () => state.currentDetails?.building,
+    mergeLiveDetails: (live, fallback) => state.mergeLiveDetails(live, fallback),
+    getActionRun: () => state.actionRun,
     getRunTarget: () => state.runTarget,
     hasNewerDisplayedDetails: (details) => state.hasNewerDisplayedDetails(details),
     onDetails: (details) => {
@@ -119,6 +121,7 @@ export function createBuildDetailsPollingCallbacks(
         : [];
       state.setBaseErrors([...errors, ...consoleErrors]);
       hooks.publishErrors();
+      if (state.awaitingVerification) hooks.postStateUpdate();
     },
     onPendingInputs: (pendingInputs) => {
       if (!hooks.isTokenCurrent(token)) {

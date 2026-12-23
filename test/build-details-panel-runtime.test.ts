@@ -1,3 +1,4 @@
+import { markIncompleteSummary } from "../src/jenkins/BuildSummaryProvenance";
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import { JenkinsRequestError } from "../src/jenkins/errors";
@@ -127,6 +128,159 @@ const { BuildCompletionTracker } = await import(
 );
 
 describe("BuildDetailsPanelRuntime", () => {
+  it("keeps credential names protected on verified Retry and resets them for a different run", async () => {
+    const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
+    const url = "https://ci/job/app/42/";
+    let queueId = 17;
+    const summary = () => ({ number: 42, url, building: false, result: "SUCCESS", queueId });
+    const backend = {
+      status: { getBuildDetails: async () => summary(), getWorkflowRun: vi.fn() },
+      pendingInputs: { getPendingInputActions: async () => [] },
+      console: { getConsoleTextTail: vi.fn(), getConsoleHtmlProgressive: vi.fn() },
+      coverage: { discoverCoverageActionPath: vi.fn() },
+      restart: { getRestartFromStageInfo: vi.fn() },
+      tests: { getTestReport: vi.fn() },
+      inspection: {
+        getBuildDetails: async () => ({
+          ...summary(),
+          actions: [
+            {
+              parameters: [
+                {
+                  name: "FIELD",
+                  _class: "hudson.model.StringParameterValue",
+                  value: queueId === 17 ? "private" : "public"
+                }
+              ]
+            }
+          ]
+        }),
+        getJobParameters: vi
+          .fn()
+          .mockResolvedValueOnce([{ name: "FIELD", kind: "credentials" }])
+          .mockResolvedValue([])
+      }
+    };
+    const assets = vi
+      .spyOn(BuildDetailsPanelView.prototype, "resolveAssetsAndRenderLoading")
+      .mockReturnValue({} as never);
+    const render = vi
+      .spyOn(BuildDetailsPanelView.prototype, "renderBuildDetails")
+      .mockImplementation(() => {});
+    const postMessage = vi.fn();
+    const controller = new BuildDetailsPanelController(
+      { visible: true, webview: { postMessage } } as never,
+      {} as never,
+      { activateOwner: vi.fn(), deactivateOwner: vi.fn(), clearCoverageContext: vi.fn() } as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { current: () => true, getArtifacts: () => ({ handle: vi.fn() }), navigate: vi.fn() }
+    );
+    try {
+      for (const phase of ["load", "retry", "new"]) {
+        if (phase === "new") queueId = 18;
+        if (phase === "retry") await controller.refreshBuildDetails();
+        else await controller.load(backend as never, environment, url);
+        const generation = render.mock.lastCall?.[0].insights.inspection?.generation;
+        assert.ok(generation);
+        await controller.inspect({
+          type: "inspectBuild",
+          loadToken: controller.getLoadToken(),
+          generation,
+          section: "parameters",
+          request: { kind: "load" }
+        });
+        const model = [...postMessage.mock.calls]
+          .reverse()
+          .find(
+            ([message]) =>
+              message.type === "inspectionResult" &&
+              message.generation === generation &&
+              message.model
+          )?.[0].model;
+        assert.equal(model?.items[0]?.status, phase === "new" ? "visible" : "masked");
+        assert.doesNotMatch(JSON.stringify(postMessage.mock.calls), /private/);
+      }
+    } finally {
+      controller.dispose();
+      render.mockRestore();
+      assets.mockRestore();
+    }
+  });
+  it.each(["initial", "reveal", "numbered reveal"])(
+    "defers dependent reads after a conflicting %s response until verification",
+    async (phase) => {
+      const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
+      const url = "https://ci/job/app/42/";
+      const details = { number: 42, url, building: false, result: "SUCCESS" };
+      const conflict =
+        phase === "numbered reveal"
+          ? { ...details, number: 43, url: "https://ci/job/app/43/" }
+          : { ...details, url: "https://ci/job/other/42/" };
+      const read = vi.fn().mockResolvedValue(details);
+      if (phase !== "initial") read.mockResolvedValueOnce(details);
+      read.mockResolvedValueOnce(conflict);
+      const workflow = vi.fn();
+      const inputs = vi.fn(async () => []);
+      const tail = vi.fn(async () => ({
+        text: "output",
+        truncated: false,
+        nextStart: 6,
+        bytesRead: 6,
+        progressiveSupported: false
+      }));
+      const backend = {
+        status: { getBuildDetails: read, getWorkflowRun: workflow },
+        pendingInputs: { getPendingInputActions: inputs },
+        console: { getConsoleTextTail: tail, getConsoleHtmlProgressive: vi.fn() },
+        coverage: { discoverCoverageActionPath: vi.fn() },
+        restart: { getRestartFromStageInfo: vi.fn() },
+        tests: { getTestReport: vi.fn() }
+      };
+      const assets = vi
+        .spyOn(BuildDetailsPanelView.prototype, "resolveAssetsAndRenderLoading")
+        .mockReturnValue({} as never);
+      const render = vi
+        .spyOn(BuildDetailsPanelView.prototype, "renderBuildDetails")
+        .mockImplementation(() => {});
+      const postMessage = vi.fn();
+      const controller = new BuildDetailsPanelController(
+        { visible: true, webview: { postMessage } } as never,
+        {} as never,
+        { activateOwner: vi.fn(), deactivateOwner: vi.fn(), clearCoverageContext: vi.fn() } as never
+      );
+      try {
+        await controller.load(backend as never, environment, url);
+        if (phase !== "initial") {
+          controller.handlePanelHidden();
+          for (const dep of [tail, inputs, workflow]) dep.mockClear();
+          await controller.handlePanelVisible();
+          assert.ok(
+            postMessage.mock.calls.some(
+              ([message]) =>
+                message.type === "setErrors" &&
+                message.errors.some((error: string) => error.includes("conflicting run"))
+            )
+          );
+        }
+        acknowledgeWebview(controller);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(controller.hasPendingSelection(), true);
+        for (const dep of [tail, inputs, workflow]) assert.equal(dep.mock.calls.length, 0);
+        await controller.handlePanelVisible();
+        assert.equal(controller.hasPendingSelection(), false);
+        for (const dep of [tail, inputs, workflow]) assert.ok(dep.mock.calls.length);
+      } finally {
+        controller.dispose();
+        assets.mockRestore();
+        render.mockRestore();
+      }
+    }
+  );
   it("delivers the anonymous panel result when verification announces a different replacement result", async () => {
     const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
     const url = `${environment.url}job/app/42/`;
@@ -380,6 +534,9 @@ describe("BuildDetailsPanelRuntime", () => {
       .mockResolvedValueOnce(original)
       .mockResolvedValueOnce(pollStatus)
       .mockResolvedValue(replacement);
+    // Terminal polls hydrate the numbered run before awaiting inputs.
+    // Keep that read consistent so the pending-input race is exercised.
+    if (!pollStatus.building) getBuildDetails.mockResolvedValueOnce(pollStatus);
     let release!: () => void;
     const pendingInput = vi
       .fn()
@@ -426,7 +583,7 @@ describe("BuildDetailsPanelRuntime", () => {
     const actions: InstanceType<typeof BuildDetailsPanelActions> = new BuildDetailsPanelActions({
       controller,
       completionTracker: tracker,
-      getArtifactActionHandler: () => undefined,
+
       getRefreshHost: () => undefined,
       getTestSourceNavigationUiService: () => undefined,
       getBuildActions: () => undefined,
@@ -1458,9 +1615,9 @@ describe("BuildDetailsPanelRuntime", () => {
         )
         .mockResolvedValueOnce(partial)
         .mockResolvedValue(terminal);
-      // Hidden running builds probe status first. An uncertain observation also
-      // needs a full read before it can replace the displayed details.
-      if (phase === "hidden" && initial === "running")
+      // An uncertain live or hidden observation needs a summary read before
+      // it can replace a displayed run with a known queue identity.
+      if (phase !== "manual" && initial === "running")
         getBuildDetails.mockResolvedValueOnce(partial);
       const report = { totalCount: 5, passCount: 5 };
       const getTestReport = vi.fn(async () => report);
@@ -1555,7 +1712,10 @@ describe("BuildDetailsPanelRuntime", () => {
           await next();
           if (phase === "hidden" && initial === "running") {
             assert.deepEqual(getBuildDetails.mock.calls[1]?.[2], { statusOnly: true });
-            assert.equal(getBuildDetails.mock.calls[2]?.[2], undefined);
+            assert.deepEqual(getBuildDetails.mock.calls[2]?.[2], {
+              panel: "summary",
+              includeCauses: true
+            });
           }
           assert.equal(changed.mock.lastCall?.[0]?.building, undefined);
           assert.equal(
@@ -2016,7 +2176,152 @@ describe("BuildDetailsPanelRuntime", () => {
     }
   );
 
-  it("requests causes on initial recovery and keeps later status refreshes lightweight", async () => {
+  it("resynchronizes reduced terminal warnings after hidden completion", async () => {
+    vi.useFakeTimers();
+    let visible = false;
+    const state = new BuildDetailsPanelState();
+    const url = "https://ci/job/app/42/";
+    state.resetForLoad({ environmentId: "env", scope: "global", url: "https://ci/" }, url, "nonce");
+    state.updateDetails({ number: 42, url, building: true });
+    const terminal = { number: 42, url, building: false, result: "SUCCESS" };
+    markIncompleteSummary(terminal);
+    const postErrors = vi.fn();
+    const runtime = new BuildDetailsPanelRuntime({
+      state,
+      view: {
+        isVisible: () => visible,
+        postStateUpdate: vi.fn(),
+        postErrors,
+        setTitle: vi.fn()
+      } as never,
+      coverageDecorationService: {
+        activateOwner: vi.fn(),
+        deactivateOwner: vi.fn(),
+        clearCoverageContext: vi.fn()
+      } as never,
+      getBackend: () => ({ status: { getBuildDetails: async () => terminal } }) as never,
+      getPollingController: () => undefined,
+      getCurrentToken: () => 1,
+      isTokenCurrent: () => true
+    });
+    try {
+      runtime.handlePanelHidden(1);
+      await vi.advanceTimersToNextTimerAsync();
+      assert.equal(state.currentDetails?.building, false);
+      assert.match(JSON.stringify(state.currentErrors), /incomplete/);
+      postErrors.mockClear();
+      visible = true;
+      await runtime.handlePanelVisible(1);
+      assert.match(JSON.stringify(postErrors.mock.calls), /incomplete/);
+    } finally {
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+  it("hands newly learned queue identity to completion tracking while hidden and keeps stable probes light", async () => {
+    vi.useFakeTimers();
+    const state = new BuildDetailsPanelState();
+    const url = "https://ci/job/app/42/";
+    state.resetForLoad({ environmentId: "env", scope: "global", url: "https://ci/" }, url, "nonce");
+    const running = { number: 42, url, building: true };
+    state.updateDetails(running);
+    const read = vi.fn().mockResolvedValue({ ...running, queueId: 17 });
+    const observeRunningBuild = vi.fn();
+    const runtime = new BuildDetailsPanelRuntime({
+      state,
+      view: { isVisible: () => false } as never,
+      coverageDecorationService: {
+        deactivateOwner: vi.fn(),
+        clearCoverageContext: vi.fn()
+      } as never,
+      getBackend: () => ({ status: { getBuildDetails: read } }) as never,
+      completionTracker: { observeRunningBuild } as never,
+      getPollingController: () => undefined,
+      getCurrentToken: () => 1,
+      isTokenCurrent: () => true
+    });
+    try {
+      runtime.handlePanelHidden(1);
+      await vi.advanceTimersToNextTimerAsync();
+      assert.equal(observeRunningBuild.mock.calls[0]?.[0].queueId, 17);
+      assert.equal(state.currentDetails?.queueId, 17);
+      await vi.advanceTimersToNextTimerAsync();
+      assert.deepEqual(
+        read.mock.calls.map((call) => call[2].panel ?? "probe"),
+        ["probe", "summary", "probe"]
+      );
+      for (const missing of [running, { ...running, url: undefined, queueId: 17 }]) {
+        read.mockResolvedValueOnce(missing);
+        await vi.advanceTimersToNextTimerAsync();
+        assert.equal(read.mock.calls.at(-1)?.[2]?.panel, "summary");
+      }
+    } finally {
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+  it("recovers an edited description when a live poll overtakes its full refresh", async () => {
+    const environment = { environmentId: "env", scope: "global" as const, url: "https://ci/" };
+    const url = "https://ci/job/app/42/";
+    const running = { number: 42, url, building: true };
+    const state = new BuildDetailsPanelState();
+    state.resetForLoad(environment, url, "nonce");
+    state.updateDetails({ ...running, description: "old" });
+    let release!: () => void;
+    const updated = {
+      ...running,
+      description: "edited",
+      displayName: "edited",
+      keepLog: true,
+      fullDisplayName: "old name"
+    };
+    const read = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            release = () => done(updated);
+          })
+      )
+      .mockResolvedValue(updated);
+    const runtime = new BuildDetailsPanelRuntime({
+      state,
+      view: { isVisible: () => true, postStateUpdate: vi.fn(), setTitle: vi.fn() } as never,
+      coverageDecorationService: {
+        deactivateOwner: vi.fn(),
+        clearCoverageContext: vi.fn()
+      } as never,
+      getBackend: () => ({ status: { getBuildDetails: read } }) as never,
+      getPollingController: () => undefined,
+      getCurrentToken: () => 1,
+      isTokenCurrent: () => true
+    });
+    try {
+      const refreshing = runtime.refreshBuildStatus(1);
+      for (const duration of [100, 200, 300]) {
+        const live = state.mergeLiveDetails(
+          await state.readBuildDetails(async () => ({
+            ...running,
+            duration,
+            ...(duration === 100 && { fullDisplayName: "new name" })
+          }))
+        );
+        assert.ok(live);
+        state.updateDetails(live);
+      }
+      release();
+      await refreshing;
+      assert.equal(state.currentDetails?.duration, 300);
+      assert.equal(state.currentDetails?.keepLog, true);
+      assert.equal(state.currentDetails?.displayName, "edited");
+      assert.equal(state.currentDetails?.fullDisplayName, "new name");
+      assert.equal(read.mock.calls.length, 1);
+      assert.equal(state.currentDetails?.description, "edited");
+    } finally {
+      runtime.dispose();
+    }
+  });
+  it("requests the summary on initial recovery and on explicit status refreshes", async () => {
     const environment = {
       environmentId: "env-1",
       scope: "global" as const,
@@ -2051,11 +2356,11 @@ describe("BuildDetailsPanelRuntime", () => {
       assert.deepEqual(getBuildDetails.mock.calls[0], [
         environment,
         buildUrl,
-        { includeCauses: true }
+        { panel: "summary", includeCauses: true }
       ]);
       assert.deepEqual(changed.mock.calls[0][0], recovered);
       await runtime.refreshBuildStatus(1);
-      assert.equal(getBuildDetails.mock.calls[1][2], undefined);
+      assert.deepEqual(getBuildDetails.mock.calls[1][2], { panel: "summary", includeCauses: true });
     } finally {
       runtime.dispose();
     }
@@ -2381,6 +2686,7 @@ describe("BuildDetailsPanelRuntime", () => {
       view: {
         isVisible: () => true,
         postStateUpdate: vi.fn(),
+        postErrors: vi.fn(),
         setTitle: vi.fn()
       } as never,
       coverageDecorationService: {

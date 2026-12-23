@@ -91,6 +91,7 @@ import type {
 } from "./NodeManagement";
 import type { JenkinsBufferResponse, JenkinsStreamResponse } from "./request";
 import type {
+  JenkinsBuildDetailsOptions,
   JenkinsBuildPermalink,
   JenkinsBuildStopState,
   JenkinsReplayDefinition,
@@ -279,13 +280,7 @@ export class JenkinsDataService
   async getBuildDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    options?: {
-      includeCauses?: boolean;
-      includeParameters?: boolean;
-      statusOnly?: boolean;
-      revisionsOnly?: boolean;
-      bypassCache?: boolean;
-    }
+    options?: JenkinsBuildDetailsOptions & { bypassCache?: boolean }
   ): Promise<JenkinsBuildDetails> {
     return this.buildOperations.getBuildDetails(environment, buildUrl, options);
   }
@@ -398,7 +393,7 @@ export class JenkinsDataService
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     relativePath: string,
-    options?: { maxBytes?: number }
+    options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse> {
     return this.buildOperations.getArtifactStream(environment, buildUrl, relativePath, options);
   }
@@ -654,9 +649,10 @@ export class JenkinsDataService
 
   async getJobParameters(
     environment: JenkinsEnvironmentRef,
-    jobUrl: string
+    jobUrl: string,
+    inspection?: { signal: AbortSignal }
   ): Promise<JobParameter[]> {
-    return this.jobOperations.getJobParameters(environment, jobUrl);
+    return this.jobOperations.getJobParameters(environment, jobUrl, inspection);
   }
 
   async triggerBuild(

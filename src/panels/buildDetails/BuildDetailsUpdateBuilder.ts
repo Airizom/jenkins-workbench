@@ -18,7 +18,8 @@ function buildSectionsInputFromPanelState(
   options?: BuildDetailsUpdateOptions
 ): BuildDetailsSectionsInput {
   return {
-    details: state.currentDetails,
+    details: state.presentationDetails,
+    preview: state.inspectionPreview,
     actionMenu: buildActionMenu(state),
     followTargetToken: state.followTargetToken,
     buildUrl: state.currentBuildUrl,

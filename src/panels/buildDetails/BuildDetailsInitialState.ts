@@ -1,18 +1,18 @@
 import { toPipelineRun } from "../../jenkins/pipeline/JenkinsPipelineAdapter";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
-import type { BuildRunExpectation } from "../../shared/build/BuildCompletionEvidence";
 import { buildActionMenu } from "./BuildDetailsActionTarget";
 import { getBuildDetailsCoverageEnabled, MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
 import { formatError } from "./BuildDetailsFormatters";
 import type { BuildDetailsPanelState } from "./BuildDetailsPanelState";
 import type { BuildDetailsInitialState } from "./BuildDetailsPollingController";
+import type { PanelRunSelection } from "./BuildDetailsRunIdentity";
 import type { BuildDetailsCanOpenTestSource } from "./BuildDetailsTestSource";
 import { buildBuildDetailsViewModel } from "./BuildDetailsViewModel";
 
 export function applyBuildDetailsInitialState(
   state: BuildDetailsPanelState,
   initialState: BuildDetailsInitialState,
-  verifiedSelection?: BuildRunExpectation
+  verifiedSelection?: PanelRunSelection
 ): boolean {
   return state.applyInitialState(
     initialState,
@@ -28,7 +28,8 @@ export function buildInitialBuildDetailsViewModel(
   canOpenTestSource: BuildDetailsCanOpenTestSource | undefined
 ) {
   return buildBuildDetailsViewModel({
-    details: state.currentDetails,
+    details: state.presentationDetails,
+    preview: state.inspectionPreview,
     actionMenu: buildActionMenu(state),
     followTargetToken: state.followTargetToken,
     buildUrl: state.currentBuildUrl,

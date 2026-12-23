@@ -52,31 +52,60 @@ const NO_INSIGHTS: BuildFailureInsightsViewModel = {
 
 function renderOverview(overrides: Partial<Parameters<typeof OverviewTab>[0]> = {}): string {
   return renderToStaticMarkup(
-    createElement(OverviewTab, {
-      resultLabel: "Success",
-      resultClass: "success",
-      durationLabel: "4m 52s",
-      timestampLabel: "today",
-      hasPipelineStages: true,
-      pipelineStages: [],
-      consoleText: "",
-      testsSummary: NO_TESTS,
-      coverageState: NO_COVERAGE,
-      insights: NO_INSIGHTS,
-      diagnostics: EMPTY_BUILD_DIAGNOSTICS,
-      hasTests: false,
-      onNavigateTab: () => undefined,
-      onDownloadAllArtifacts: () => undefined,
-      onArtifactAction: () => undefined,
-      onOpenDiagnosticSource: () => undefined,
-      onShowDiagnosticProblems: () => undefined,
-      onConfigureBuildDiagnostics: () => undefined,
-      ...overrides
-    })
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(OverviewTab, {
+        resultLabel: "Success",
+        resultClass: "success",
+        durationLabel: "4m 52s",
+        timestampLabel: "today",
+        hasPipelineStages: true,
+        pipelineStages: [],
+        consoleText: "",
+        testsSummary: NO_TESTS,
+        coverageState: NO_COVERAGE,
+        insights: NO_INSIGHTS,
+        diagnostics: EMPTY_BUILD_DIAGNOSTICS,
+        hasTests: false,
+        onNavigateTab: () => undefined,
+        onDownloadAllArtifacts: () => undefined,
+        onArtifactAction: () => undefined,
+        onOpenDiagnosticSource: () => undefined,
+        onShowDiagnosticProblems: () => undefined,
+        onConfigureBuildDiagnostics: () => undefined,
+        ...overrides
+      })
+    )
   );
 }
 
 describe("OverviewTab", () => {
+  it("keeps a short preview with counts and links to the full collections", () => {
+    const html = renderOverview({
+      trigger: "Started by <Admin>",
+      hasChanges: true,
+      hasArtifacts: true,
+      insights: {
+        ...NO_INSIGHTS,
+        changelogItems: Array.from({ length: 20 }, (_, index) => ({
+          message: `Change number ${index}`,
+          author: "A"
+        })),
+        changelogOverflow: 7,
+        artifacts: Array.from({ length: 20 }, (_, index) => ({
+          name: `item${index}.txt`,
+          relativePath: `dir/item${index}.txt`
+        })),
+        artifactsOverflow: 14
+      }
+    });
+    assert.match(html, /Started by &lt;Admin&gt;.*View details/);
+    assert.match(html, /Change number 2.*View all changes \(27\)/);
+    assert.match(html, /item2.txt.*Browse artifacts \(34\)/);
+    assert.doesNotMatch(html, /Change number 3|item3.txt/);
+  });
+
   it("leads with diagnostics, then metrics and changes, with discovery last", () => {
     const html = renderOverview({
       resultClass: "failure",

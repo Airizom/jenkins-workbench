@@ -24,6 +24,7 @@ export type BuildDetailsPendingInputsBackend = JenkinsPendingInputApprovalRuntim
 export type BuildDetailsRestartBackend = JenkinsPipelineRestartRuntimeSurface;
 
 export interface BuildDetailsBackend {
+  inspection?: JenkinsDataService;
   relationships?: Pick<JenkinsDataService, "getDownstreamBuilds">;
   status: BuildInspectionStatusBackend;
   tests: BuildInspectionTestsBackend;
@@ -47,17 +48,18 @@ export class BuildDetailsBackendAdapter implements BuildDetailsBackend {
   readonly pendingInputs: BuildDetailsPendingInputsBackend;
   readonly restart: BuildDetailsRestartBackend;
 
-  constructor(dataService: JenkinsDataService) {
+  constructor(readonly inspection: JenkinsDataService) {
+    const dataService = this.inspection;
     this.relationships = dataService;
-    const inspection = new BuildInspectionBackendAdapter(dataService);
+    const backend = new BuildInspectionBackendAdapter(dataService);
     this.status = {
       // Panel reads establish the current run at a permalink or a recycled numbered URL.
       getBuildDetails: (environment, url, options) =>
-        inspection.status.getBuildDetails(environment, url, { ...options, bypassCache: true }),
-      getWorkflowRun: (...args) => inspection.status.getWorkflowRun(...args)
+        backend.status.getBuildDetails(environment, url, { ...options, bypassCache: true }),
+      getWorkflowRun: (...args) => backend.status.getWorkflowRun(...args)
     };
-    this.tests = inspection.tests;
-    this.console = inspection.console;
+    this.tests = backend.tests;
+    this.console = backend.console;
     this.coverage = dataService;
     this.pendingInputs = dataService;
     this.restart = dataService;

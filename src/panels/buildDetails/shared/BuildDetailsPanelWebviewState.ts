@@ -16,11 +16,21 @@ import {
 export const PIPELINE_PRESENTATIONS = ["graph", "list"] as const;
 export type PipelinePresentation = (typeof PIPELINE_PRESENTATIONS)[number];
 
-export const BUILD_DETAILS_TABS = ["overview", "inputs", "pipeline", "console", "tests"] as const;
+export const BUILD_DETAILS_TABS = [
+  "overview",
+  "details",
+  "changes",
+  "artifacts",
+  "inputs",
+  "pipeline",
+  "console",
+  "tests"
+] as const;
 export type BuildDetailsTab = (typeof BUILD_DETAILS_TABS)[number];
 
 export interface BuildDetailsPanelUiState {
   selectedTab?: BuildDetailsTab;
+  artifactFlat?: boolean;
   pipelinePresentation?: PipelinePresentation;
   selectedGraphStageKey?: string;
   selectedPipelineLogTarget?: PipelineLogTargetViewModel;
@@ -77,6 +87,7 @@ export function normalizeBuildDetailsPanelUiState(
   const selectedPipelineLogTarget = normalizePipelineLogTarget(value.selectedPipelineLogTarget);
 
   if (
+    typeof value.artifactFlat !== "boolean" &&
     !selectedTab &&
     !pipelinePresentation &&
     !selectedGraphStageKey &&
@@ -87,6 +98,7 @@ export function normalizeBuildDetailsPanelUiState(
 
   return {
     selectedTab,
+    ...(typeof value.artifactFlat === "boolean" && { artifactFlat: value.artifactFlat }),
     pipelinePresentation,
     selectedGraphStageKey,
     selectedPipelineLogTarget
@@ -109,7 +121,8 @@ export function withBuildDetailsPanelUiState(
 export function mergeBuildDetailsPanelState(
   previousState: BuildDetailsPanelSerializedState | undefined,
   environment: JenkinsEnvironmentRef,
-  buildUrl: string
+  buildUrl: string,
+  preserveTab = false
 ): BuildDetailsPanelSerializedState {
   const samePanelTarget =
     previousState?.buildUrl === buildUrl &&
@@ -118,9 +131,11 @@ export function mergeBuildDetailsPanelState(
   const previousUi = normalizeBuildDetailsPanelUiState(previousState?.buildDetailsUi);
   const previousUiState = samePanelTarget
     ? previousUi
-    : previousUi?.pipelinePresentation
-      ? { pipelinePresentation: previousUi.pipelinePresentation }
-      : undefined;
+    : {
+        artifactFlat: previousUi?.artifactFlat,
+        pipelinePresentation: previousUi?.pipelinePresentation,
+        selectedTab: preserveTab ? previousUi?.selectedTab : undefined
+      };
   const state = createBuildDetailsPanelState(environment, buildUrl, previousUiState);
   if (samePanelTarget && previousState?.historyUi)
     state.historyUi = normalizeHistoryUi(previousState.historyUi);
@@ -130,6 +145,7 @@ export function mergeBuildDetailsPanelState(
 export function isBuildDetailsPanelUiState(value: unknown): value is BuildDetailsPanelUiState {
   return (
     isPlainRecord(value) &&
+    (value.artifactFlat === undefined || typeof value.artifactFlat === "boolean") &&
     (typeof value.selectedTab === "undefined" || isBuildDetailsTab(value.selectedTab)) &&
     (typeof value.pipelinePresentation === "undefined" ||
       isPipelinePresentation(value.pipelinePresentation)) &&

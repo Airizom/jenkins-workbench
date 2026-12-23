@@ -4,8 +4,10 @@ import * as vscode from "vscode";
 import { JenkinsMaxBytesError } from "../jenkins/errors";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import {
+  type ArtifactArchiveDownloadRequest,
   ArtifactStorageError,
-  type ArtifactStorageService
+  type ArtifactStorageService,
+  conflictingArtifactPaths
 } from "../services/ArtifactStorageService";
 import type { ArtifactPreviewer } from "./ArtifactPreviewer";
 
@@ -17,10 +19,16 @@ interface ArtifactBuildContext {
   jobNameHint?: string;
 }
 
+interface ArtifactFile {
+  relativePath: string;
+  fileName?: string;
+}
+
 export type ArtifactActionRequest = ArtifactBuildContext &
   (
     | { action: "preview" | "download"; relativePath: string; fileName?: string }
     | { action: "downloadAll" }
+    | { action: "downloadSelected"; files: ArtifactFile[] }
   );
 
 export interface ArtifactActionHandler {
@@ -47,11 +55,14 @@ export class DefaultArtifactActionHandler implements ArtifactActionHandler {
     const label =
       request.action === "downloadAll"
         ? "all artifacts as ZIP"
-        : request.fileName || path.basename(request.relativePath) || request.relativePath;
+        : request.action === "downloadSelected"
+          ? "selected artifacts"
+          : request.fileName || path.basename(request.relativePath) || request.relativePath;
 
     try {
       if (request.action === "preview") {
         await this.previewer.preview({
+          ...(request.assertCurrent && { assertCurrent: request.assertCurrent }),
           environment: request.environment,
           buildUrl: request.buildUrl,
           relativePath: request.relativePath,
@@ -83,34 +94,14 @@ export class DefaultArtifactActionHandler implements ArtifactActionHandler {
         downloadRoot: options.downloadRoot,
         maxBytes: options.maxBytes
       };
+      if (request.action === "downloadSelected") {
+        await this.downloadSelected(context, request.files);
+        return;
+      }
       const result =
         request.action === "downloadAll"
-          ? await vscode.window.withProgress(
-              {
-                location: vscode.ProgressLocation.Notification,
-                title: "Downloading all artifacts as ZIP",
-                cancellable: true
-              },
-              async (_progress, token) => {
-                const abortController = new AbortController();
-                const subscription = token.onCancellationRequested(() => abortController.abort());
-                if (token.isCancellationRequested) {
-                  abortController.abort();
-                }
-                try {
-                  return await this.storageService.downloadAllArtifacts({
-                    ...context,
-                    signal: abortController.signal
-                  });
-                } catch (error) {
-                  if (abortController.signal.aborted) {
-                    return undefined;
-                  }
-                  throw error;
-                } finally {
-                  subscription.dispose();
-                }
-              }
+          ? await withDownloadProgress("Downloading all artifacts as ZIP", (signal) =>
+              this.storageService.downloadAllArtifacts({ ...context, signal })
             )
           : await this.storageService.downloadArtifact({
               ...context,
@@ -131,6 +122,79 @@ export class DefaultArtifactActionHandler implements ArtifactActionHandler {
       );
     }
   }
+
+  private async downloadSelected(
+    context: ArtifactArchiveDownloadRequest,
+    files: ArtifactFile[]
+  ): Promise<void> {
+    let completed = 0;
+    let next = 0;
+    const conflicts = conflictingArtifactPaths(context, files);
+    const failures: string[] = files
+      .filter((file) => conflicts.has(file.relativePath))
+      .map((file) => file.relativePath);
+    const scheduled = files.filter((file) => !conflicts.has(file.relativePath));
+    const finished = await withDownloadProgress(
+      "Downloading selected artifacts",
+      async (signal, progress) => {
+        const worker = async () => {
+          while (next < scheduled.length && !signal.aborted) {
+            const file = scheduled[next++];
+            try {
+              context.assertCurrent?.();
+              await this.storageService.downloadArtifact({ ...context, ...file, signal });
+              completed++;
+            } catch {
+              if (signal.aborted) return;
+              context.assertCurrent?.();
+              failures.push(file.relativePath);
+            }
+            progress.report({
+              increment: 100 / files.length,
+              message: `${completed + failures.length} of ${files.length}`
+            });
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, scheduled.length) }, worker));
+        return !signal.aborted;
+      }
+    );
+    const summary = `Downloaded ${completed} of ${files.length} selected artifacts.`;
+    if (failures.length) {
+      const more = failures.length > 3 ? ` and ${failures.length - 3} more` : "";
+      void vscode.window.showErrorMessage(
+        `${summary} Failed to download ${failures.slice(0, 3).join(", ")}${more}.${conflicts.size ? " Conflicting destination paths were skipped." : ""}`
+      );
+    } else if (finished || completed) {
+      void vscode.window.showInformationMessage(summary);
+    }
+  }
+}
+
+function withDownloadProgress<T>(
+  title: string,
+  run: (
+    signal: AbortSignal,
+    progress: vscode.Progress<{ message?: string; increment?: number }>
+  ) => Promise<T>
+) {
+  return vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+    async (progress, token) => {
+      const controller = new AbortController();
+      const subscription = token.onCancellationRequested(() => controller.abort());
+      if (token.isCancellationRequested) controller.abort();
+      try {
+        return await run(controller.signal, progress);
+      } catch (error) {
+        if (controller.signal.aborted) return undefined;
+        controller.abort();
+        throw error;
+      } finally {
+        subscription.dispose();
+      }
+    }
+  );
 }
 
 async function pickWorkspaceFolder(): Promise<vscode.WorkspaceFolder | undefined> {

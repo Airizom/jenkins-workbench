@@ -14,6 +14,19 @@ import type { BuildAction, BuildActionMenu } from "./shared/BuildActionContracts
 export function panelBuildActionTarget(
   state: BuildDetailsPanelState
 ): BuildActionTarget | undefined {
+  return state.awaitingVerification ? undefined : selectedTarget(state);
+}
+
+/** A conflict disables operations, but retry and navigation must retain
+ * the numbered run constraints against which a new response is checked. */
+export function retainedSelection(state: BuildDetailsPanelState, buildUrl: string) {
+  if (state.pendingSelection) return state.pendingSelection;
+  const retained = numberedSelection(buildUrl, selectedTarget(state));
+  const timestamp = state.actionRun?.timestamp;
+  return retained && timestamp !== undefined ? { ...retained, timestamp } : retained;
+}
+
+function selectedTarget(state: BuildDetailsPanelState): BuildActionTarget | undefined {
   const { environment, currentDetails: details, actionRun: run } = state;
   if (!environment || !details || !run || run.buildNumber !== details.number) return undefined;
   const parsed = parseBuildUrl(run.buildUrl, environment.url);
@@ -35,7 +48,7 @@ export function panelBuildActionTarget(
 }
 
 /** Retry and session navigation preserve numbered runs, leaving permalinks movable. */
-export function numberedSelection(buildUrl: string, run: BuildActionTarget | undefined) {
+function numberedSelection(buildUrl: string, run: BuildActionTarget | undefined) {
   if (
     !run ||
     normalizeJenkinsUrlForComparison(run.buildUrl) !== normalizeJenkinsUrlForComparison(buildUrl)

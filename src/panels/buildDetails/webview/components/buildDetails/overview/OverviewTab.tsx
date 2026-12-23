@@ -21,6 +21,9 @@ import { RunningProgressCard } from "./RunningProgressCard";
 import { TestPassDonutCard } from "./TestPassDonutCard";
 
 type OverviewTabProps = {
+  trigger?: string;
+  hasChanges?: boolean;
+  hasArtifacts?: boolean;
   relatedBuilds?: RelatedBuildsSectionProps;
   resultLabel: string;
   resultClass: string;
@@ -137,6 +140,20 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
           onNavigateTab={onNavigateTab}
         />
       ) : null}
+      {props.trigger ? (
+        <div className="flex flex-wrap items-center gap-x-2 text-xs">
+          <span className="text-muted-foreground">Trigger</span>
+          <span className="line-clamp-2 min-w-0 wrap-anywhere">{props.trigger}</span>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-auto p-0 text-xs"
+            onClick={() => onNavigateTab("details")}
+          >
+            View details
+          </Button>
+        </div>
+      ) : null}
       {layout.prioritizeAnalysis ? null : metrics}
       {layout.showInsights ? (
         <BuildFailureInsightsSection
@@ -148,6 +165,8 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
           showTestsSummary={!layout.tests}
           hasTestsTab={hasTests}
           testReportUnavailable={testsSummary.detailsUnavailable}
+          onShowChanges={props.hasChanges ? () => onNavigateTab("changes") : undefined}
+          onShowArtifacts={props.hasArtifacts ? () => onNavigateTab("artifacts") : undefined}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
           onArtifactAction={onArtifactAction}
           onOpenDiagnosticSource={onOpenDiagnosticSource}

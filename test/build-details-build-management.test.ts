@@ -59,14 +59,14 @@ describe("build action message guard", () => {
 });
 
 describe("BuildDetailsMessageRouter build management routes", () => {
-  it("routes archive downloads without accepting a build target from the webview", () => {
-    const onDownloadAllArtifacts = vi.fn();
+  it("rejects obsolete untargeted archive downloads", () => {
+    const onInspect = vi.fn();
     const router = new BuildDetailsMessageRouter({
-      onDownloadAllArtifacts
+      onInspect
     } as unknown as BuildDetailsMessageRouterHandlers);
     router.route({ type: "downloadAllArtifacts", buildUrl: "https://untrusted.example/" });
     router.route({ type: "downloadAllArtifact" });
-    assert.deepEqual(onDownloadAllArtifacts.mock.calls, [[]]);
+    assert.deepEqual(onInspect.mock.calls, []);
   });
 
   it("routes copy build link requests without a payload", () => {

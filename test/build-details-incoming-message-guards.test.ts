@@ -7,9 +7,8 @@ import {
 import {
   isApproveInputMessage,
   isRejectInputMessage,
-  isArtifactActionMessage,
+  isRestartPipelineFromStageMessage,
   isCopyBuildLinkMessage,
-  isDownloadAllArtifactsMessage,
   isOpenPendingInputInJenkinsMessage,
   isPersistUiStateMessage,
   isSelectPipelineLogNodeMessage,
@@ -25,6 +24,17 @@ import {
 const validTarget = { key: "stage-1", kind: "stage", name: "Build", nodeId: "12" };
 
 describe("build details incoming message guards", () => {
+  it("binds restart messages to their load and verified target", () => {
+    const message = {
+      type: "restartPipelineFromStage",
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    };
+    assert.ok(isRestartPipelineFromStageMessage(message));
+    for (const field of ["targetToken", "loadToken", "stageName"])
+      assert.ok(!isRestartPipelineFromStageMessage({ ...message, [field]: undefined }));
+  });
   it("requires the rendered load and action tokens on approval and rejection", () => {
     for (const [type, guard] of [
       ["approveInput", isApproveInputMessage],
@@ -74,20 +84,6 @@ describe("build details incoming message guards", () => {
     assert.deepEqual(onSetBuildFollowing.mock.calls, [[input]]);
   });
 
-  it("accepts only the archive download message type", () => {
-    assert.equal(isDownloadAllArtifactsMessage({ type: "downloadAllArtifacts" }), true);
-    for (const message of [
-      undefined,
-      null,
-      "downloadAllArtifacts",
-      {},
-      { type: "artifactAction" }
-    ]) {
-      assert.equal(isDownloadAllArtifactsMessage(message), false);
-    }
-    assert.equal(isArtifactActionMessage({ type: "artifactAction", action: "downloadAll" }), false);
-  });
-
   it("accepts only the copy build link message type", () => {
     assert.equal(isCopyBuildLinkMessage({ type: "copyBuildLink" }), true);
     for (const message of [undefined, null, "copyBuildLink", {}, { type: "openExternal" }]) {
@@ -134,13 +130,6 @@ describe("build details incoming message guards", () => {
     ]);
     assert.equal(onApproveInput.mock.calls.length, 0);
     assert.equal(onOpenExternal.mock.calls.length, 0);
-  });
-
-  it("validates optional artifact file names", () => {
-    const base = { type: "artifactAction", action: "download", relativePath: "a" };
-    assert.equal(isArtifactActionMessage(base), true);
-    assert.equal(isArtifactActionMessage({ ...base, fileName: "a.txt" }), true);
-    assert.equal(isArtifactActionMessage({ ...base, fileName: 7 }), false);
   });
 
   it("rejects pipeline log targets with malformed fields", () => {

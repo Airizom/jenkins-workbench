@@ -109,6 +109,31 @@ Choose **Watch Job** to receive alerts for failures, recoveries, completions, an
 
 ### Build Details Panel
 
+Select a build in the Jenkins tree or run **Jenkins: View Build Details**. Start in **Overview** for progress, failure insights, tests, coverage, the trigger summary and [related builds](#related-builds). Use the previews to open **Changes** or **Artifacts** when available. Each tab remembers its scroll position.
+
+#### Inspect a run
+
+| Question | Where to look |
+|----------|---------------|
+| Which run am I viewing? | Check **Details** for the environment, full job path, build number, display name, description, retention status, queue ID and Jenkins URL. |
+| Why did it start? | **Details** lists the causes Jenkins recorded, including who started a manual build. The *culprits* list identifies contributors associated with changes. Follow an upstream or original build link when Jenkins identifies the source of a trigger, rebuild, replay or restart. |
+| Which inputs did it use? | Expand **Build Parameters** in **Details** to search the recorded names and visible values, expand multiline text or copy an individual value. An empty string and an unavailable value have different labels. See [parameter masking](#build-tooltips). |
+| How long did it take? | **Details** separates time waiting in the queue from execution time. Check the timestamps, elapsed time and Jenkins estimates to see whether a running build is taking longer than expected. |
+| Where did it run? | **Details** shows reported agents, executors, labels and workspace paths. Pipeline stages can run on different agents. Open **Node Details** or **Node Capacity** to inspect current conditions. [Workspace browsing](#workspace-browsing) shows the classic job's current files. |
+| How do I find another run? | Use **Details** to open the previous, next, latest, last successful or last failed build of the same job. These links follow Jenkins references across gaps in build numbers. **Back** and **Forward** revisit runs and their selected tabs in this panel session. |
+
+**Changes** separates the revisions Jenkins checked out from the commits in the changelog. A changelog entry alone cannot establish what Jenkins built. Review the repository, sanitized remote, ref and SHA for each reported checkout. For a pull request, Workbench distinguishes the source revision from a tested merge when Jenkins supplies enough evidence. Search the available changes by author, message or SHA, then expand a commit to inspect its full message and reported files. Use **Refresh changes** to check for later checkouts while a Pipeline runs.
+
+Copy a SHA or open a commit on a supported repository host. Local Git actions show up to 50 commits starting at the selected revision, its changed files or its diff against the first parent. Compare the build revision with the workspace's `HEAD` to see committed changes only.
+
+Local inspection requires a trusted workspace, VS Code's Git integration, a matching remote and Git with `--no-lazy-fetch` support. All required Git objects must already be available locally. Workbench limits output to 4 MB and never fetches objects or changes your checkout.
+
+**Artifacts** lets you browse by folder or switch to a flat list. Search by name or relative path, copy a path or Jenkins URL, preview a file, or select several files to download together. Batch downloads skip conflicting paths, including names that differ only by case. Use **Download All Artifacts as ZIP** for the entire archive. [Downloads](#artifact-downloads) require a file-based workspace folder. Previews work without one.
+
+Available fields vary by job type, Jenkins version, plugins and permissions. For example, Jenkins may discard queue records or omit historical executor numbers and file sizes. Counts reflect the entries Jenkins returned. Workbench flags known incomplete results. Optional data loads on demand, so you can keep inspecting the run if a section fails.
+
+#### Actions for the displayed build
+
 Open **Actions…** in the header to work with the displayed build, including one opened from a notification, shared link, Job History, or related build. The menu updates when a running build finishes. Opening it makes no Jenkins requests.
 
 - **Abort/Stop Build** asks for confirmation. For a stuck Pipeline, **Terminate Build** and **Kill Build** check that the Pipeline is still running. Kill can skip cleanup and always requires confirmation.
@@ -138,7 +163,7 @@ In **Actions…**, change either side, use the previous or last successful short
 
 #### Related Builds
 
-In the Overview tab, **Related Builds** shows upstream builds immediately. Expand **Downstream builds** to search for running or completed builds triggered by this build. **Refresh** repeats the search; results do not poll automatically. Back/Forward restores the build and its selected tab for this panel session.
+In the Overview tab, **Related Builds** shows upstream builds immediately. Expand **Downstream builds** to search for running or completed builds triggered by this build. **Refresh** repeats the search. Results do not poll automatically.
 
 Downstream discovery checks configured downstream jobs first, then other accessible jobs, matching their structured upstream causes. By default it checks up to 50 jobs and 100 recent builds per job. All discovery and history requests share a 100-request budget, four concurrent requests, and a 30-second deadline. Search limits and access failures are shown alongside any matches; an empty result does not prove that no downstream builds exist. Queued work remains in the queue view. Collapsing the section, hiding the panel, or navigating away cancels discovery. Use Refresh to check for newly started builds.
 
@@ -615,7 +640,9 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 | `jenkinsWorkbench.buildTooltips.parameters.maskPatterns` | `["password", "token", "secret", "apikey", "api_key", "credential", "passphrase"]` | Mask a value when its **parameter name** contains one of these substrings (case-insensitive). |
 | `jenkinsWorkbench.buildTooltips.parameters.maskValue` | `[redacted]` | Replacement text for masked parameter values. |
 
-Parameter filters and masking also apply in Build Compare. For example, `token` masks `API_TOKEN`. A value containing `token` under the name `MESSAGE` stays visible unless another rule matches the name.
+Build Details and Build Compare share the four parameter filter and masking settings even when tooltip parameters are disabled. Matches use case-insensitive substrings of the **name**. The deny list takes precedence over the allow list. For example, `token` masks `API_TOKEN`. It cannot detect a token pasted into an ordinary string named `MESSAGE`.
+
+In **Build Details → Details → Build Parameters**, the extension host filters and masks values before sending them to the panel. It always protects known password and credential values and withholds values it cannot safely classify. If Jenkins denies the job parameter definition request, values stay masked until Workbench can check their types. Hidden values cannot be searched, revealed or copied. Workbench does not persist the parameter values in panel state.
 
 ### Artifacts
 
@@ -856,7 +883,7 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 ## Security
 
 - **Jenkinsfile validation** — The Jenkins Declarative linter receives the full document, including unsaved edits. Automatic validation is enabled by default for matching files on open, change, and save when an environment is available. Review the [validation settings](#jenkinsfile-validation) before opening sensitive files.
-- **Parameter visibility** — [Masking](#build-tooltips) in tooltips and Build Compare checks parameter names only. Avoid putting secrets in ordinary build parameters, logs, or `tasks.json`.
+- **Parameter visibility** — [Parameter filters](#build-tooltips) match names. Build Details also checks parameter types. Avoid putting secrets in ordinary build parameters, logs, or `tasks.json`.
 - **Credential storage** — API tokens, bearer tokens, cookie values, custom headers, and Browser SSO session headers are stored in VS Code SecretStorage
 - **Shared environments** — `jenkinsWorkbench.environments`, export files, and Settings Sync carry server details and an optional sign-in hint, never credentials. You confirm a server (and a Browser SSO sign-in page on another origin) declared in settings before the extension contacts it
 - **Auth headers** — Basic, Bearer, Cookie, and custom headers are sent on every request, including CSRF crumb acquisition
@@ -948,8 +975,9 @@ Select **Verify certificates (recommended)** to restore verification. Changing t
 
 ### Artifact Downloads
 
-- Artifact downloads require a folder-backed workspace; previews do not
-- Use **Download All Artifacts as ZIP** from a build's context menu or the Build Details Artifacts card to save Jenkins' complete archive, including artifacts beyond the card's displayed list
+- Artifact downloads require a file-based workspace folder. Previews work without one
+- In **Build Details → Artifacts**, select up to 500 files across pages to download into one workspace folder. Their relative paths distinguish files with the same name in different directories. The download size limit applies to each file. Cancelling leaves completed files in place
+- Use **Download All Artifacts as ZIP** from a build's context menu or Build Details to save Jenkins' complete archive regardless of the current search or selection
 - ZIPs are saved as `<artifactDownloadRoot>/<environment>/<job segment>/<build number>.zip`, beside the folder used for individual artifacts; multi-root workspaces prompt for the destination workspace folder
 - Running builds download the artifacts Jenkins has archived so far
 - ZIP downloads show progress with a **Cancel** button. Cancellation or failure removes the partial download and preserves any previously downloaded ZIP; successful downloads replace it

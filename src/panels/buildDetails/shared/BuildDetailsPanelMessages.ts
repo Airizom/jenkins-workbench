@@ -1,10 +1,10 @@
+export { type InspectionRequest, isInspectionRequest } from "./Inspection";
 // Public entry point for the Build Details panel message contract.
 // Outgoing (extension -> webview) messages live in BuildDetailsOutgoingMessages.ts,
 // incoming (webview -> extension) messages and guards in BuildDetailsIncomingMessages.ts.
 
 export type {
   ApproveInputMessage,
-  ArtifactActionMessage,
   BuildDetailsIncomingMessage,
   OpenDiagnosticSourceMessage,
   OpenPendingInputInJenkinsMessage,
@@ -19,12 +19,10 @@ export type {
 } from "./BuildDetailsIncomingMessages";
 export {
   isApproveInputMessage,
-  isArtifactActionMessage,
   isBuildDetailsReadyMessage,
   isClearPipelineLogNodeMessage,
   isConfigureBuildDiagnosticsMessage,
   isCopyBuildLinkMessage,
-  isDownloadAllArtifactsMessage,
   isExportConsoleMessage,
   isExportPipelineNodeLogMessage,
   isNavigateBuildMessage,

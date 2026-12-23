@@ -1,9 +1,90 @@
 import * as assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 
+// Supply only the requested page, so the probe must round-trip through the
+// webview message bridge to see the last item in either collection.
+function inspectionFixture(
+  section: string,
+  { page = 0, offset = 0 }: { page?: number; offset?: number }
+) {
+  switch (section) {
+    case "metadata":
+      return {
+        fields: [{ label: "Environment", value: "Smoke controller" }],
+        navigation: [],
+        causes: [{ label: "Manual", user: "Smoke user" }],
+        causeCount: 1,
+        causeOffset: 0
+      };
+    case "execution":
+      return {
+        timing: { running: false, duration: 3000 },
+        inventory: "idle",
+        queue: "idle",
+        assignedLabels: [],
+        allocations: [],
+        canBrowseWorkspace: false,
+        partial: false
+      };
+    case "parameters":
+      return {
+        status: "available",
+        total: 2,
+        matched: 2,
+        offset: 0,
+        items: [
+          {
+            name: "NOTES",
+            status: "visible",
+            kind: "String",
+            id: randomUUID(),
+            value: "line 1\nline 2",
+            length: 13
+          },
+          { name: "TOKEN", status: "masked", replacement: "[redacted]" }
+        ]
+      };
+    case "changes":
+      return {
+        status: "available",
+        sourcePage: 0,
+        sourceCount: 0,
+        sources: [],
+        total: 26,
+        matched: 26,
+        page,
+        query: "",
+        rows: Array.from({ length: page === 0 ? 25 : 1 }, (_, i) => ({
+          targetId: randomUUID(),
+          message: `Change number ${page * 25 + i + 1}`,
+          actions: [],
+          fileCount: 0,
+          expandable: false
+        }))
+      };
+    case "artifacts":
+      return {
+        status: "available",
+        total: 51,
+        matches: 51,
+        offset,
+        flat: false,
+        query: "",
+        breadcrumbs: [],
+        items: Array.from({ length: offset === 0 ? 50 : 1 }, (_, i) => {
+          const name = `report-${offset + i + 1}.txt`;
+          return { targetId: randomUUID(), name, relativePath: name };
+        })
+      };
+    default:
+      throw new Error(`Unexpected inspection section ${section}`);
+  }
+}
+
 describe("Build Details webview", () => {
-  it("restores tab positions but honors explicit test and coverage shortcuts", async function () {
-    this.timeout(20_000);
+  it("restores tabs and scroll positions, pages collections and honors test shortcuts", async function () {
+    this.timeout(40_000);
     const extension = vscode.extensions.getExtension("airizom.jenkins-workbench");
     assert.ok(extension);
     const load = (file: string) =>
@@ -30,6 +111,16 @@ describe("Build Details webview", () => {
     const { webview } = panel;
     const nonce = createNonce();
     const state = {
+      loadToken: 1,
+      insights: {
+        inspection: { generation: 1, hasArtifacts: true, hasChanges: true },
+        changelogItems: [],
+        changelogOverflow: 0,
+        artifacts: [],
+        artifactsOverflow: 0,
+        testSummaryLabel: "",
+        hasFailedTests: true
+      },
       resultClass: "failure",
       testState: {
         summary: {
@@ -54,7 +145,7 @@ describe("Build Details webview", () => {
         qualityGates: [{ name: "Lines", statusLabel: "Passed", statusClass: "success" }]
       }
     };
-    // Ensure both tabs have scrollable content regardless of the host window size.
+    // Ensure all tabs have scrollable content regardless of the host window size.
     const probe = `
       <style>[role="tabpanel"] { min-height: 200vh }</style>
       <script nonce="${nonce}">
@@ -75,12 +166,16 @@ describe("Build Details webview", () => {
             }
           };
           const tab = name => document.querySelector('[data-tab-value="' + name + '"]');
+          const shows = text => {
+            const selected = document.querySelector('[data-tab-value][aria-selected="true"]');
+            return document.getElementById(selected?.getAttribute("aria-controls"))?.textContent.includes(text);
+          };
           const select = async name => {
             tab(name).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
             await waitFor(() => tab(name).getAttribute("aria-selected") === "true", name);
           };
-          const click = label => {
-            const button = [...document.querySelectorAll('button')].find(b => b.textContent === label);
+          const click = (label, root = document) => {
+            const button = [...root.querySelectorAll('button')].find(b => b.textContent === label);
             if (!button) throw new Error("Missing button " + label);
             button.click();
           };
@@ -95,6 +190,32 @@ describe("Build Details webview", () => {
           try {
             document.body.classList.add("vscode-reduce-motion");
             await waitFor(() => tab("tests"), "tab bar");
+            await waitFor(() => tab("details").getAttribute("aria-selected") === "true" &&
+              shows("Smoke user"), "restored Details tab");
+            api.postMessage({type: "beforeExpand"});
+            click("Build Parameters");
+            await waitFor(() => document.querySelector('[aria-label="Copy value of NOTES"]'), "expanded parameters");
+            if (document.querySelector('[aria-label="Copy value of TOKEN"]') ||
+                !shows("[redacted]")) throw new Error("Unsafe parameter controls");
+            tab("changes").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+            await waitFor(() => tab("changes").getAttribute("aria-selected") === "true" &&
+              shows("Change number 25"), "keyboard selection of Changes");
+            document.querySelector('[aria-label="Next changelog page"]').click();
+            await waitFor(() => shows("Change number 26"), "second changelog page");
+            await select("artifacts");
+            const file = number => document.querySelector('[aria-label="Select report-' + number + '.txt"]');
+            await waitFor(() => file(50), "artifact list");
+            file(50).click();
+            click("Next", document.querySelector('[aria-label="Artifact browser"]'));
+            await waitFor(() => file(51), "second artifact page");
+            await select("details");
+            await select("artifacts");
+            await waitFor(() => file(51) && shows("Download selected (1)") &&
+              api.getState()?.buildDetailsUi?.selectedTab === "artifacts", "restored artifact page and selection");
+            if (/report-51|line 1|Change number/.test(JSON.stringify(api.getState()))) {
+              throw new Error("Inspection data was persisted");
+            }
+            await select("overview");
             window.scrollTo(0, 120);
             window.dispatchEvent(new Event("scroll"));
             await select("tests");
@@ -129,15 +250,37 @@ describe("Build Details webview", () => {
       const result = new Promise<unknown>((resolve, reject) => {
         timeout = setTimeout(
           () => reject(new Error("Build Details did not report navigation")),
-          15_000
+          35_000
         );
+        let expanded = false;
         webview.onDidReceiveMessage((message) => {
+          if (message?.type === "beforeExpand") expanded = true;
+          if (message?.type === "inspectBuild") {
+            const { section, loadToken, generation, request } = message;
+            if (!expanded && ["parameters", "changes", "artifacts"].includes(section)) {
+              reject(new Error(`Loaded ${section} before it was opened`));
+              return;
+            }
+            void webview.postMessage({
+              type: "inspectionResult",
+              loadToken,
+              generation,
+              section,
+              model: inspectionFixture(section, request)
+            });
+          }
           if (message?.type === "navigation") resolve(message);
         });
       });
       const html = createTypedPanelRenderer("build").renderPanelHtml(state, {
         ...resolveWebviewAssets(webview, extension.extensionUri, "buildDetails"),
         cspSource: webview.cspSource,
+        panelState: {
+          scope: "workspace",
+          environmentId: "smoke",
+          buildUrl: "https://jenkins.example/job/test/99/",
+          buildDetailsUi: { selectedTab: "details" }
+        },
         nonce
       });
       webview.html = html.replace("<body>", `<body>${probe}`);

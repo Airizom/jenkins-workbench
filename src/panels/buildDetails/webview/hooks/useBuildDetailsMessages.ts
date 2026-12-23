@@ -11,6 +11,7 @@ function reduceBuildDetailsMessage(
   dispatch: Dispatch<BuildDetailsAction>
 ): void {
   switch (message.type) {
+    case "inspectionResult":
     case "appendConsole":
     case "appendConsoleHtml":
     case "setConsole":

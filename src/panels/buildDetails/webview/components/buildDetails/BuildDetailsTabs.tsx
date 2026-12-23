@@ -9,7 +9,10 @@ import {
 } from "../../../../shared/webview/components/ui/tabs";
 import {
   AlertCircleIcon,
+  FileIcon,
   GaugeIcon,
+  GitCommitIcon,
+  InfoIcon,
   TerminalIcon,
   TestTubeIcon,
   WorkflowIcon
@@ -31,6 +34,7 @@ import type {
 import { useBuildDetailsTabScroll } from "../../hooks/useBuildDetailsTabScroll";
 import type { BuildDetailsTab } from "../../hooks/useBuildDetailsTabs";
 import { useStickyHeight } from "../../hooks/useStickyHeight";
+import type { InspectionProps } from "../../Inspection";
 import type { ConsoleHtmlModel } from "../../lib/consoleHtml";
 import type { PendingInputProcessingAction } from "../../state/buildDetailsState";
 import { resolveBuildDetailsSelectedTab } from "./buildDetailsTabsModel";
@@ -45,11 +49,11 @@ import { TestResultsSection } from "./TestResultsSection";
 import type { TestDestination } from "./testResults/testResultsTypes";
 import { describeTestOutcome } from "./testResults/testResultsUtils";
 
-const TAB_TRIGGER_CLASS = "group/tab text-xs";
+const TAB_TRIGGER_CLASS = "group/tab shrink-0 text-xs max-[30rem]:px-2.5";
 
 /**
  * Below 30rem inactive tabs collapse to icon plus status badge so every tab
- * fits without scrolling; the active tab keeps its label, and the label stays
+ * has room in the scroll strip. The active tab keeps its label, and each label stays
  * in the accessible name either way.
  */
 function TabLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -134,6 +138,7 @@ function TestsTabStatus({
 }
 
 type BuildDetailsTabsProps = {
+  inspection: InspectionProps;
   relatedBuilds?: RelatedBuildsSectionProps;
   selectedTab: BuildDetailsTab;
   onTabChange: (tab: BuildDetailsTab, destination?: TestDestination) => void;
@@ -185,6 +190,7 @@ type BuildDetailsTabsProps = {
   onConfigureBuildDiagnostics: () => void;
 };
 export function BuildDetailsTabs({
+  inspection,
   relatedBuilds,
   selectedTab,
   onTabChange,
@@ -235,6 +241,8 @@ export function BuildDetailsTabs({
   onConfigureBuildDiagnostics
 }: BuildDetailsTabsProps): React.JSX.Element {
   const activeTab = resolveBuildDetailsSelectedTab(selectedTab, {
+    hasChanges: inspection.hasChanges,
+    hasArtifacts: inspection.hasArtifacts,
     hasPendingInputs,
     hasPipelineStages,
     hasTests
@@ -251,7 +259,7 @@ export function BuildDetailsTabs({
       {/* Docked below the hero so tab switching stays reachable while reading a
        * long console log or test list. */}
       <div ref={tabsRef} className="build-details-tabs-bar">
-        <TabsList className="w-full justify-start">
+        <TabsList aria-label="Build details" className="w-full justify-start">
           <TabsTrigger
             value="overview"
             data-tab-value="overview"
@@ -261,6 +269,37 @@ export function BuildDetailsTabs({
             <GaugeIcon className="h-3.5 w-3.5" />
             <TabLabel>Overview</TabLabel>
           </TabsTrigger>
+          <TabsTrigger
+            value="details"
+            data-tab-value="details"
+            title="Details"
+            className={TAB_TRIGGER_CLASS}
+          >
+            <InfoIcon className="h-3.5 w-3.5" />
+            <TabLabel>Details</TabLabel>
+          </TabsTrigger>
+          {inspection.hasChanges ? (
+            <TabsTrigger
+              value="changes"
+              data-tab-value="changes"
+              title="Changes"
+              className={TAB_TRIGGER_CLASS}
+            >
+              <GitCommitIcon className="h-3.5 w-3.5" />
+              <TabLabel>Changes</TabLabel>
+            </TabsTrigger>
+          ) : null}
+          {inspection.hasArtifacts ? (
+            <TabsTrigger
+              value="artifacts"
+              data-tab-value="artifacts"
+              title="Artifacts"
+              className={TAB_TRIGGER_CLASS}
+            >
+              <FileIcon className="h-3.5 w-3.5" />
+              <TabLabel>Artifacts</TabLabel>
+            </TabsTrigger>
+          ) : null}
           {hasPendingInputs ? (
             <TabsTrigger
               value="inputs"
@@ -319,6 +358,9 @@ export function BuildDetailsTabs({
 
       <TabsContent value="overview" className="space-y-3">
         <OverviewTab
+          trigger={inspection.trigger}
+          hasChanges={inspection.hasChanges}
+          hasArtifacts={inspection.hasArtifacts}
           relatedBuilds={relatedBuilds}
           resultLabel={resultLabel}
           resultClass={resultClass}
@@ -340,6 +382,20 @@ export function BuildDetailsTabs({
           onConfigureBuildDiagnostics={onConfigureBuildDiagnostics}
         />
       </TabsContent>
+
+      <TabsContent value="details" className="space-y-3" forceMount>
+        {inspection.details}
+      </TabsContent>
+      {inspection.hasChanges ? (
+        <TabsContent value="changes" className="space-y-3" forceMount>
+          {inspection.changes}
+        </TabsContent>
+      ) : null}
+      {inspection.hasArtifacts ? (
+        <TabsContent value="artifacts" className="space-y-3" forceMount>
+          {inspection.artifacts}
+        </TabsContent>
+      ) : null}
 
       {hasPendingInputs ? (
         <TabsContent value="inputs" className="space-y-2">

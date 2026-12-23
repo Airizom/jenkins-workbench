@@ -1,7 +1,9 @@
 import * as React from "react";
 import type { BuildDetailsTab } from "../../shared/BuildDetailsPanelWebviewState";
 import {
+  type BuildDetailsTabAvailability,
   type BuildDetailsTabSelection,
+  getAvailableBuildDetailsTabs,
   reconcileBuildDetailsTabSelection
 } from "../components/buildDetails/buildDetailsTabsModel";
 import {
@@ -13,12 +15,9 @@ const { useCallback, useEffect, useMemo, useState } = React;
 
 export type { BuildDetailsTab } from "../../shared/BuildDetailsPanelWebviewState";
 
-type UseBuildDetailsTabsParams = {
-  hasPendingInputs: boolean;
+type UseBuildDetailsTabsParams = BuildDetailsTabAvailability & {
   /** Ids of the currently pending inputs; newly seen ids may select the Inputs tab. */
   pendingInputIds?: readonly string[];
-  hasPipelineStages: boolean;
-  hasTests: boolean;
   /** True once a build details snapshot has arrived, so a restored tab can be validated. */
   detailsLoaded?: boolean;
 };
@@ -49,6 +48,8 @@ function focusTabTriggerIfFocusLost(tab: BuildDetailsTab): void {
 }
 
 export function useBuildDetailsTabs({
+  hasChanges,
+  hasArtifacts,
   hasPendingInputs,
   pendingInputIds = NO_INPUT_IDS,
   hasPipelineStages,
@@ -57,20 +58,17 @@ export function useBuildDetailsTabs({
 }: UseBuildDetailsTabsParams): UseBuildDetailsTabsResult {
   const defaultTab: BuildDetailsTab = hasPendingInputs ? "inputs" : "overview";
 
-  const availableTabs: BuildDetailsTab[] = useMemo(() => {
-    const tabs: BuildDetailsTab[] = ["overview"];
-    if (hasPendingInputs) {
-      tabs.push("inputs");
-    }
-    if (hasPipelineStages) {
-      tabs.push("pipeline");
-    }
-    tabs.push("console");
-    if (hasTests) {
-      tabs.push("tests");
-    }
-    return tabs;
-  }, [hasPendingInputs, hasPipelineStages, hasTests]);
+  const availableTabs = useMemo(
+    () =>
+      getAvailableBuildDetailsTabs({
+        hasChanges,
+        hasArtifacts,
+        hasPendingInputs,
+        hasPipelineStages,
+        hasTests
+      }),
+    [hasChanges, hasArtifacts, hasPendingInputs, hasPipelineStages, hasTests]
+  );
 
   const [selection, setSelection] = useState<BuildDetailsTabSelection>(() => {
     const restored = getBuildDetailsPanelUiState().selectedTab;
@@ -85,10 +83,14 @@ export function useBuildDetailsTabs({
     };
   });
 
+  // The inspection summary may arrive after the first build snapshot.
+  const waitingForSummary =
+    (selection.tab === "changes" && hasChanges === undefined) ||
+    (selection.tab === "artifacts" && hasArtifacts === undefined);
   const nextSelection = reconcileBuildDetailsTabSelection(selection, {
     availableTabs,
     defaultTab,
-    detailsLoaded,
+    detailsLoaded: detailsLoaded && !waitingForSummary,
     pendingInputIds
   });
   if (nextSelection !== selection) {

@@ -12,15 +12,19 @@ import type {
   BuildFailureArtifact
 } from "../../../../shared/BuildDetailsContracts";
 import { BuildFailureInsightCard, BuildFailureInsightEmpty } from "./BuildFailureInsightCard";
-import { OverflowText } from "./BuildFailureOverflowText";
+import { OverflowText, PREVIEW_ROWS } from "./BuildFailureOverflowText";
 export function BuildFailureArtifactsCard({
   items,
+  partial,
+  onShowAll,
   overflowCount,
   onDownloadAllArtifacts,
   onArtifactAction
 }: {
   items: BuildFailureArtifact[];
   overflowCount: number;
+  partial?: boolean;
+  onShowAll?: () => void;
   onDownloadAllArtifacts: () => void;
   onArtifactAction: (action: ArtifactAction, artifact: BuildFailureArtifact) => void;
 }) {
@@ -43,11 +47,20 @@ export function BuildFailureArtifactsCard({
       }
     >
       {items.length > 0 ? (
-        <ArtifactsList items={items} onArtifactAction={onArtifactAction} />
+        <ArtifactsList
+          items={onShowAll ? items.slice(0, PREVIEW_ROWS) : items}
+          onArtifactAction={onArtifactAction}
+        />
       ) : (
         <BuildFailureInsightEmpty>No artifacts available</BuildFailureInsightEmpty>
       )}
-      <OverflowText value={overflowCount} />
+      <OverflowText
+        partial={partial}
+        value={overflowCount}
+        total={items.length + overflowCount}
+        label="Browse artifacts"
+        onShowAll={onShowAll}
+      />
     </BuildFailureInsightCard>
   );
 }

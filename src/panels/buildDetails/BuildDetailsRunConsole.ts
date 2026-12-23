@@ -11,6 +11,7 @@ interface ConsoleRun {
   url?: string;
   number?: number;
   queueId?: number;
+  timestamp?: number;
   result?: string;
   building?: boolean;
   lastGoodSnapshot?: ConsoleSnapshotResult;
@@ -23,6 +24,19 @@ interface ConsoleSession {
   seeding: boolean;
   retired: Promise<void>;
   retire(): void;
+}
+
+function compatibleConsoleRun(previous: ConsoleRun, run: ConsoleRun) {
+  return (
+    previous.url === run.url &&
+    previous.number === run.number &&
+    (previous.timestamp === undefined ||
+      run.timestamp === undefined ||
+      previous.timestamp === run.timestamp) &&
+    !(previous.building === false && run.building === true) &&
+    (run.queueId === undefined || previous.queueId === run.queueId) &&
+    (!previous.result || !run.result || previous.result === run.result)
+  );
 }
 
 /** Keep the tail and both progressive cursors together. An old read can only mutate its old stream. */
@@ -44,30 +58,27 @@ export class BuildDetailsRunConsole {
 
   select(
     details: JenkinsBuildDetails | undefined,
-    catchUpAtCompletion: boolean
+    catchUpAtCompletion: boolean,
+    replaced = false
   ): "replacement" | "terminal" | undefined {
     if (!details || this.disposed) return undefined;
     const { environment, buildUrl } = this.options;
     const run: ConsoleRun = {
       url: resolveDisplayedRun(environment, buildUrl, details)?.buildUrl,
       number: details.number,
+      timestamp: details.timestamp,
       queueId: isBuildQueueId(details.queueId) ? details.queueId : undefined,
       building: details.building,
       result: details.result
     };
     const previous = this.current.run;
-    if (
-      previous.url === run.url &&
-      previous.number === run.number &&
-      !(previous.building === false && run.building === true) &&
-      (run.queueId === undefined || previous.queueId === run.queueId) &&
-      (!previous.result || !run.result || previous.result === run.result)
-    ) {
+    if (!replaced && compatibleConsoleRun(previous, run)) {
       const needsFinalTail =
         catchUpAtCompletion &&
         previous.building !== false &&
         run.building === false &&
         this.current.seed;
+      previous.timestamp ??= run.timestamp;
       previous.result ??= run.result;
       previous.building = run.building ?? previous.building;
       if (needsFinalTail) {

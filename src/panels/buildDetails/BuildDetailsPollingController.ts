@@ -1,3 +1,4 @@
+import { copyBuildSummary } from "../../jenkins/BuildSummaryProvenance";
 import type { PendingInputAction } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsTestReportOptions } from "../../jenkins/JenkinsTestReportOptions";
@@ -15,7 +16,18 @@ import type {
   BuildDetailsTestsBackend
 } from "./BuildDetailsBackend";
 import { BuildDetailsRunConsole } from "./BuildDetailsRunConsole";
-import { type PanelRunTarget, resolvePanelRunTarget } from "./BuildDetailsRunIdentity";
+import {
+  BuildRunConflictError,
+  corroboratesPanelUrl,
+  INCOMPLETE_SUMMARY_WARNING,
+  incompleteSummary,
+  markIncompleteSummary,
+  type PanelRunTarget,
+  RUN_CONFLICT_WARNING,
+  reconcilePanelSummary,
+  recoverPanelFields,
+  resolvePanelRunTarget
+} from "./BuildDetailsRunIdentity";
 import type {
   ConsoleSnapshotResult,
   ConsoleStreamManager,
@@ -33,6 +45,11 @@ export interface BuildDetailsStatusChange {
 export interface BuildDetailsPollingCallbacks {
   hasPendingSelection?(): boolean;
   getBuilding(): boolean | undefined;
+  mergeLiveDetails(
+    details: JenkinsBuildDetails,
+    completionFallback?: boolean
+  ): JenkinsBuildDetails | undefined;
+  getActionRun?(): (PanelRunTarget & { timestamp?: number }) | undefined;
   getRunTarget(): PanelRunTarget | undefined;
   onWorkflowFetchStart?: () => void;
   hasNewerDisplayedDetails?(details: JenkinsBuildDetails): boolean;
@@ -60,6 +77,10 @@ export interface BuildDetailsPollingCallbacks {
 export interface BuildDetailsPollingOptions {
   waitForWebviewReady?: boolean;
   statusBackend: BuildDetailsStatusBackend;
+  readOrdered(
+    read: () => Promise<JenkinsBuildDetails>,
+    origin?: JenkinsBuildDetails
+  ): Promise<JenkinsBuildDetails>;
   testsBackend: BuildDetailsTestsBackend;
   consoleBackend: BuildDetailsConsoleBackend;
   pendingInputsBackend: BuildDetailsPendingInputsBackend;
@@ -94,6 +115,7 @@ const TERMINAL_WORKFLOW_RETRY_MS = [15000, 30000, 60000];
 const MIN_WORKFLOW_REFRESH_MS = 5000;
 
 export class BuildDetailsPollingController {
+  private readonly readOrdered: BuildDetailsPollingOptions["readOrdered"];
   private readonly statusBackend: BuildDetailsStatusBackend;
   private readonly testsBackend: BuildDetailsTestsBackend;
   private readonly pendingInputProvider: BuildDetailsPendingInputProvider;
@@ -106,6 +128,7 @@ export class BuildDetailsPollingController {
   private readonly formatError: (error: unknown) => string;
   private readonly runConsole: BuildDetailsRunConsole;
   private consoleReady: boolean;
+  private consoleSelection?: PanelRunTarget;
   private pollingStream?: ConsoleStreamManager;
   private pollTimer: NodeJS.Timeout | undefined;
   private pollInFlight = false;
@@ -119,6 +142,7 @@ export class BuildDetailsPollingController {
 
   constructor(options: BuildDetailsPollingOptions) {
     this.statusBackend = options.statusBackend;
+    this.readOrdered = options.readOrdered;
     this.testsBackend = options.testsBackend;
     this.pendingInputProvider = options.pendingInputProvider ?? options.pendingInputsBackend;
     this.environment = options.environment;
@@ -163,7 +187,12 @@ export class BuildDetailsPollingController {
     // waiting for status. Only the stream that produced its chunk can commit it.
     const missedConsole =
       this.pollInFlight && (!this.pollingStream || this.pollingStream !== this.runConsole.stream);
-    return this.runConsole.select(details, !this.consoleReady || missedConsole);
+    // The action selection also remembers identity established outside
+    // the console (for example, by a verified artifact page).
+    const selection = this.callbacks.getActionRun?.();
+    const replaced = !!this.consoleSelection && this.consoleSelection !== selection;
+    this.consoleSelection = selection;
+    return this.runConsole.select(details, !this.consoleReady || missedConsole, replaced);
   }
 
   withConsoleSnapshot(
@@ -205,13 +234,28 @@ export class BuildDetailsPollingController {
     return options ?? this.testReportOptions;
   }
 
+  // A recovered selection can reuse the same numbered URL and workflow
+  // target. A dependent request must also belong to its verification lifetime.
+  private captureSelection() {
+    const run = this.callbacks.getRunTarget();
+    const selection = this.callbacks.getActionRun?.();
+    return {
+      run,
+      current: () =>
+        !this.disposed &&
+        !this.callbacks.hasPendingSelection?.() &&
+        this.callbacks.getRunTarget() === run &&
+        this.callbacks.getActionRun?.() === selection
+    };
+  }
+
   async fetchWorkflowRunWithCallbacks(isCurrent: () => boolean): Promise<void> {
     if (this.disposed || !isCurrent()) {
       return;
     }
-    const run = this.callbacks.getRunTarget();
-    if (!run) return;
-    const canApply = () => !this.disposed && isCurrent() && this.callbacks.getRunTarget() === run;
+    const { run, current } = this.captureSelection();
+    if (!run || !current()) return;
+    const canApply = () => current() && isCurrent();
     this.callbacks.onWorkflowFetchStart?.();
     try {
       const workflowRun = await this.statusBackend.getWorkflowRun(
@@ -233,13 +277,15 @@ export class BuildDetailsPollingController {
     }
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through BuildDetailsPanelRuntime's polling-controller lookup
   async refreshPendingInputs(): Promise<void> {
+    const { run, current } = this.captureSelection();
+    if (!run || !current()) return;
     try {
       const pendingInputs = await this.pendingInputProvider.getPendingInputActions(
         this.environment,
-        this.buildUrl
+        run.buildUrl
       );
+      if (!current()) return;
       this.lastPendingInputsCount = pendingInputs.length;
       this.callbacks.onPendingInputs(pendingInputs);
     } catch {
@@ -254,9 +300,7 @@ export class BuildDetailsPollingController {
   async loadInitial(initialDetails?: JenkinsBuildDetails): Promise<BuildDetailsInitialState> {
     const read = initialDetails
       ? Promise.resolve(initialDetails)
-      : this.statusBackend.getBuildDetails(this.environment, this.buildUrl, {
-          includeCauses: true
-        });
+      : this.readOrdered(() => this.readSummary());
     const status = read.then((details) => ({
       details,
       runTarget: resolvePanelRunTarget(this.environment, this.buildUrl, details)
@@ -276,7 +320,8 @@ export class BuildDetailsPollingController {
           if (!this.callbacks.hasNewerDisplayedDetails?.(details)) this.selectConsoleRun(details);
           return true;
         },
-        () => !this.callbacks.hasPendingSelection?.()
+        (error) =>
+          !(error instanceof BuildRunConflictError) && !this.callbacks.hasPendingSelection?.()
       )
       .then(async (verified) => {
         if (!verified) return;
@@ -291,7 +336,16 @@ export class BuildDetailsPollingController {
         status,
         workflow,
         consoleSnapshotRead,
-        this.pendingInputProvider.getPendingInputActions(this.environment, this.buildUrl)
+        status.then(
+          ({ runTarget, details }) =>
+            runTarget && !this.disposed && !this.callbacks.hasNewerDisplayedDetails?.(details)
+              ? this.pendingInputProvider.getPendingInputActions(
+                  this.environment,
+                  runTarget.buildUrl
+                )
+              : [],
+          () => []
+        )
       ]);
     const { value: initial, error: detailsError } = settled(detailsResult);
     const details = initial?.details;
@@ -299,7 +353,10 @@ export class BuildDetailsPollingController {
       !details || this.callbacks.hasNewerDisplayedDetails?.(details) ? {} : settled(workflowResult);
     const { value: consoleSnapshot, error: consoleRejection } = settled(consoleResult);
     const { value: pendingInputs = [], error: pendingInputsError } = settled(pendingInputsResult);
-    if (!details && this.callbacks.hasPendingSelection?.()) {
+    if (
+      !details &&
+      (detailsError instanceof BuildRunConflictError || this.callbacks.hasPendingSelection?.())
+    ) {
       return {
         errors: this.buildRequestErrors({
           detailsError,
@@ -324,6 +381,7 @@ export class BuildDetailsPollingController {
       pendingInputsError
     });
 
+    if (details && incompleteSummary(details)) errors.push(INCOMPLETE_SUMMARY_WARNING);
     if (workflowError && details?.building === false) {
       this.workflowRetryPending = true;
     }
@@ -376,6 +434,7 @@ export class BuildDetailsPollingController {
   private shouldRetryWorkflowOnly(): boolean {
     return (
       this.workflowRetryPending &&
+      !this.callbacks.hasPendingSelection?.() &&
       this.callbacks.getBuilding() === false &&
       !this.runConsole.stream?.shouldContinuePolling()
     );
@@ -398,6 +457,58 @@ export class BuildDetailsPollingController {
       this.pollTimer = undefined;
       void this.poll(retryTarget);
     }, delay);
+  }
+
+  private readSummary(url = this.buildUrl): Promise<JenkinsBuildDetails> {
+    return this.statusBackend.getBuildDetails(this.environment, url, {
+      panel: "summary",
+      includeCauses: true
+    });
+  }
+
+  private async readLiveDetails(generation: number): Promise<JenkinsBuildDetails> {
+    if (!this.callbacks.getRunTarget()) return this.readOrdered(() => this.readSummary());
+    const live = await this.readOrdered(() =>
+      this.statusBackend.getBuildDetails(this.environment, this.buildUrl, {
+        panel: "live"
+      })
+    );
+    if (!this.isPollCurrent(generation) || this.callbacks.hasNewerDisplayedDetails?.(live))
+      return live;
+    // Hydrate transitions and replacements once. The ordered read wrapper still
+    // observes the lightweight response immediately for queue handoffs.
+    const merged = this.callbacks.mergeLiveDetails(live);
+    if (merged) return merged;
+    const run = resolvePanelRunTarget(this.environment, this.buildUrl, live);
+    if (!run) return this.readOrdered(() => this.readSummary(), live);
+    if (!corroboratesPanelUrl(this.environment.url, run, live.url)) {
+      throw new BuildRunConflictError();
+    }
+    // Hydrate the numbered run even if the selected permalink moves mid-poll.
+    try {
+      // Reconcile before the ordered dispatcher admits this summary to
+      // completion tracking, just as it does for a hidden status probe.
+      const prior = this.callbacks.getActionRun?.() ?? this.callbacks.getRunTarget();
+      return await this.readOrdered(async () => {
+        const full = copyBuildSummary(await this.readSummary(run.buildUrl));
+        if (!reconcilePanelSummary(this.environment.url, run, live, full, prior)) {
+          throw new BuildRunConflictError();
+        }
+        const previous = this.callbacks.mergeLiveDetails(full, true);
+        if (recoverPanelFields(full, live, previous)) markIncompleteSummary(full);
+        return full;
+      }, live);
+    } catch (error) {
+      // After an identity conflict a lightweight fallback is insufficient
+      // to restore trust. Keep the selection blocked until hydration succeeds.
+      if (error instanceof BuildRunConflictError || this.callbacks.hasPendingSelection?.())
+        throw error;
+      // Retain corroborated data on a transient failure. A conflicting
+      // response above must never be combined with static data.
+      const fallback = this.callbacks.mergeLiveDetails(live, true) ?? live;
+      markIncompleteSummary(fallback);
+      return fallback;
+    }
   }
 
   private async poll(retryTarget?: PanelRunTarget): Promise<void> {
@@ -445,14 +556,32 @@ export class BuildDetailsPollingController {
         }
         return;
       }
-      const stream = this.consoleReady ? this.runConsole.stream : undefined;
+      const fallback = this.captureSelection();
+      const stream =
+        this.consoleReady && !this.callbacks.hasPendingSelection?.()
+          ? this.runConsole.stream
+          : undefined;
       this.pollingStream = stream;
       const [detailsResult, consoleFetchResult] = await Promise.allSettled([
-        this.statusBackend.getBuildDetails(this.environment, this.buildUrl),
+        this.readLiveDetails(pollGeneration),
         stream?.fetchNext()
       ]);
 
+      if (!this.isPollCurrent(pollGeneration)) return;
       const { value: details, error: detailsError } = settled(detailsResult);
+      if (
+        detailsError instanceof BuildRunConflictError ||
+        (!details && this.callbacks.hasPendingSelection?.())
+      ) {
+        // The parallel console chunk may belong to a different run. Leave
+        // both cursors untouched and retry status before reading dependents.
+        // An older failed request may already have been superseded by a
+        // newer verified status. Discard its reads without changing the UI.
+        if (this.callbacks.hasPendingSelection?.() !== false)
+          this.callbacks.onErrors([RUN_CONFLICT_WARNING], true);
+        this.scheduleNextPoll();
+        return;
+      }
       const { value: consoleResult, error: consoleError } = settled(consoleFetchResult);
       let workflowRun: JenkinsWorkflowRun | undefined;
       let workflowError: unknown;
@@ -462,11 +591,14 @@ export class BuildDetailsPollingController {
       const shouldFetchPendingInputs =
         Boolean(details?.building ?? this.callbacks.getBuilding()) ||
         this.lastPendingInputsCount > 0;
-      if (shouldFetchPendingInputs) {
+      const inputRun = details
+        ? resolvePanelRunTarget(this.environment, this.buildUrl, details)
+        : fallback.run;
+      if (shouldFetchPendingInputs && inputRun && (details || fallback.current())) {
         try {
           pendingInputs = await this.pendingInputProvider.getPendingInputActions(
             this.environment,
-            this.buildUrl
+            inputRun.buildUrl
           );
         } catch (error) {
           pendingInputsError = error;
@@ -476,10 +608,18 @@ export class BuildDetailsPollingController {
       if (!this.isPollCurrent(pollGeneration)) {
         return;
       }
+      if (!details && !fallback.current()) {
+        // Without a fresh status there is no ordered onDetails call to
+        // reject stale inputs or console chunks for the fallback target.
+        this.scheduleNextPoll();
+        return;
+      }
       const consoleFailure = consoleError ?? consoleResult?.error;
       if (consoleFailure || !consoleResult?.value) this.pollingStream = undefined;
       const change = details ? this.callbacks.onDetails(details) : undefined;
       if (change?.superseded) {
+        if (this.callbacks.hasPendingSelection?.())
+          this.callbacks.onErrors([RUN_CONFLICT_WARNING], true);
         // Console, pending inputs and workflow all belong to the discarded observation.
         if (
           change.building !== false ||
@@ -512,13 +652,12 @@ export class BuildDetailsPollingController {
         building,
         change?.firstTerminal === true || change?.targetChanged === true
       );
-      const run = this.callbacks.getRunTarget();
+      const { run, current } = this.captureSelection();
       const newerStatusDisplayed = () =>
         details && this.callbacks.hasNewerDisplayedDetails?.(details);
       if (!run) this.workflowRetryPending = false;
-      if (shouldFetchWorkflow && run) {
-        const isCurrent = () =>
-          this.isPollCurrent(pollGeneration) && run === this.callbacks.getRunTarget();
+      if (shouldFetchWorkflow && run && current()) {
+        const isCurrent = () => this.isPollCurrent(pollGeneration) && current();
         const workflowStart = Date.now();
         this.callbacks.onWorkflowFetchStart?.();
         try {
@@ -561,6 +700,7 @@ export class BuildDetailsPollingController {
         consoleError: currentConsoleRead ? consoleFailure : undefined,
         pendingInputsError
       });
+      if (details && incompleteSummary(details)) errors.push(INCOMPLETE_SUMMARY_WARNING);
       if (!newerStatusDisplayed()) this.callbacks.onErrors(errors, !currentConsoleRead);
 
       const shouldContinuePolling =

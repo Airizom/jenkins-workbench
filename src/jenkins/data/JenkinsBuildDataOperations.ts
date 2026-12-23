@@ -3,7 +3,7 @@ import {
   type BuildRunExpectation,
   matchesStopRun
 } from "../../shared/build/BuildCompletionEvidence";
-import { CancellationError, JenkinsRequestError } from "../errors";
+import { BuildActionError, CancellationError, JenkinsRequestError } from "../errors";
 import type {
   JenkinsArtifact,
   JenkinsBuild,
@@ -22,6 +22,7 @@ import type { JenkinsTestReportOptions } from "../JenkinsTestReportOptions";
 import type { JenkinsBufferResponse, JenkinsStreamResponse } from "../request";
 import {
   isPipelineRun,
+  type JenkinsBuildDetailsOptions,
   type JenkinsBuildPermalink,
   type JenkinsBuildStopState,
   type JenkinsTestReport
@@ -62,6 +63,14 @@ const BUILD_DETAILS_CACHE_KINDS = [
 ] as const;
 
 type BuildDetailsCacheKind = (typeof BUILD_DETAILS_CACHE_KINDS)[number];
+
+function buildDetailsCacheKind(options?: JenkinsBuildDetailsOptions): BuildDetailsCacheKind {
+  if (options?.revisionsOnly) return "build-revisions";
+  if (options?.statusOnly) return "build-status";
+  if (options?.includeCauses)
+    return options.includeParameters ? "build-details-causes-params" : "build-details-causes";
+  return options?.includeParameters ? "build-details-params" : "build-details";
+}
 
 export class JenkinsBuildDataOperations {
   constructor(private readonly context: JenkinsDataRuntimeContext) {}
@@ -107,28 +116,54 @@ export class JenkinsBuildDataOperations {
     return client.getComparisonPredecessor(buildUrl, signal);
   }
 
+  private async readPanelProjection(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    options: JenkinsBuildDetailsOptions
+  ) {
+    options.signal?.throwIfAborted();
+    const client = await this.context.getClient(environment);
+    options.signal?.throwIfAborted();
+    try {
+      const details = await client.getBuildDetails(buildUrl, options);
+      options.signal?.throwIfAborted();
+      return details;
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      const failure = toBuildActionError(error);
+      if (options.panel === "parameters") {
+        throw new BuildActionError(
+          "Unable to read build parameters.",
+          failure.code,
+          failure.statusCode
+        );
+      }
+      // A JSON parse error can include an excerpt of a credential-bearing remote.
+      if (
+        error instanceof SyntaxError ||
+        failure.message.startsWith("Failed to parse Jenkins response:")
+      ) {
+        throw new BuildActionError(
+          "Invalid Jenkins build response.",
+          failure.code,
+          failure.statusCode
+        );
+      }
+      throw failure;
+    }
+  }
+
   async getBuildDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    options?: {
-      includeCauses?: boolean;
-      includeParameters?: boolean;
-      statusOnly?: boolean;
-      revisionsOnly?: boolean;
-      bypassCache?: boolean;
-    }
+    options?: JenkinsBuildDetailsOptions & { bypassCache?: boolean }
   ): Promise<JenkinsBuildDetails> {
-    const cacheKind: BuildDetailsCacheKind = options?.revisionsOnly
-      ? "build-revisions"
-      : options?.statusOnly
-        ? "build-status"
-        : options?.includeCauses
-          ? options.includeParameters
-            ? "build-details-causes-params"
-            : "build-details-causes"
-          : options?.includeParameters
-            ? "build-details-params"
-            : "build-details";
+    // The panel owns these projections for exactly one displayed run. Never
+    // read or populate shared caches with partial rows or raw parameter values.
+    if (options?.panel) {
+      return this.readPanelProjection(environment, buildUrl, options);
+    }
+    const cacheKind = buildDetailsCacheKind(options);
     const cacheKey = await this.context.buildCacheKey(environment, cacheKind, buildUrl);
     const cached = this.context.getCache().get<JenkinsBuildDetails>(cacheKey);
     if (cached?.building === false && !options?.bypassCache) {
@@ -205,9 +240,11 @@ export class JenkinsBuildDataOperations {
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     relativePath: string,
-    options?: { maxBytes?: number }
+    options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse> {
+    options?.signal?.throwIfAborted();
     const client = await this.context.getClient(environment);
+    options?.signal?.throwIfAborted();
     return client.getArtifactStream(buildUrl, relativePath, options);
   }
 

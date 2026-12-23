@@ -1,3 +1,4 @@
+import { copyBuildSummary } from "../../jenkins/BuildSummaryProvenance";
 import type {
   JenkinsCoverageOverview,
   JenkinsModifiedCoverageFile
@@ -21,10 +22,9 @@ import type {
 } from "../../services/buildFollow/BuildFollowTypes";
 import { areStringArraysEqual } from "../../shared/arrays";
 import {
-  type BuildRunExpectation,
   buildResultsCompatible,
   isBuildQueueId,
-  matchesSelectedRun,
+  observeBuildSource,
   requestStartedAfterNotice
 } from "../../shared/build/BuildCompletionEvidence";
 import type {
@@ -32,6 +32,15 @@ import type {
   BuildDetailsStatusChange
 } from "./BuildDetailsPollingController";
 import {
+  BuildRunConflictError,
+  corroboratesPanelUrl,
+  INCOMPLETE_SUMMARY_WARNING,
+  incompleteSummary,
+  markIncompleteSummary,
+  matchesPanelSelection,
+  mergeLiveTestCounts,
+  mismatchedPanelRunUrl,
+  type PanelRunSelection,
   type PanelRunTarget,
   requestedPanelRun,
   resolveDisplayedRun,
@@ -57,10 +66,11 @@ export function getPanelBuildRequestOrder(details: JenkinsBuildDetails): number 
 }
 
 export async function readPanelBuildDetails(
-  read: () => Promise<JenkinsBuildDetails>
+  read: () => Promise<JenkinsBuildDetails>,
+  order = nextBuildObservationOrder()
 ): Promise<JenkinsBuildDetails> {
-  const order = nextBuildObservationOrder();
-  const details = { ...(await read()) };
+  const result = await read();
+  const details = copyBuildSummary(result);
   requestOrders.set(details, order);
   return details;
 }
@@ -84,15 +94,69 @@ export function resolveDisplayedFollowTarget(
   };
 }
 
+const managementFields = ["description", "keepLog", "displayName", "fullDisplayName"] as const;
+
 export class BuildDetailsPanelState {
+  getInspection?: () => import("./inspection/InspectionCoordinator").Preview | undefined;
+  get inspectionPreview() {
+    if (!this.getInspection) return undefined;
+    // A rejected selection cannot supply authorized controls. Never
+    // reconstruct the raw legacy collections for a coordinator-backed panel.
+    return (
+      this.getInspection() ?? {
+        artifacts: [],
+        artifactsOverflow: 0,
+        changelogItems: [],
+        changelogOverflow: 0
+      }
+    );
+  }
   private environmentValue: JenkinsEnvironmentRef | undefined;
   private currentBuildUrlValue: string | undefined;
+  private summaryKey: object = {};
+  private managementOrders = new Map<(typeof managementFields)[number], number>();
+  private collectionKey: object = {};
+  // Run evidence survives reauthorization of the same selected run.
+  get inspectionRun() {
+    return this.collectionKey;
+  }
+  /** Shared by lightweight copies only. A new full summary replaces its indexes. */
+  get inspectionSummary() {
+    return this.summaryKey;
+  }
+  private readonly liveSources = new WeakMap<
+    JenkinsBuildDetails,
+    { previous: JenkinsBuildDetails; live: JenkinsBuildDetails }
+  >();
   private currentDetailsValue: JenkinsBuildDetails | undefined;
   private actionTargetTokenValue = 1;
   // Selection identity is a constraint for actions, never fresh evidence
   // for completion tracking. Jenkins may omit it in individual responses.
-  private actionRunValue?: PanelRunTarget & { completed: boolean };
-  private initialSelection?: BuildRunExpectation;
+  private actionRunValue?: PanelRunTarget & {
+    completed: boolean;
+    timestamp?: number;
+    inspectionRevoked?: boolean;
+  };
+  private initialSelection?: PanelRunSelection;
+  private statusConflict = false;
+  private lastConflictOrder = 0;
+
+  get verificationOrder() {
+    return this.lastConflictOrder;
+  }
+  get awaitingVerification() {
+    return !!this.initialSelection || this.statusConflict;
+  }
+
+  rejectStatus(order = nextBuildObservationOrder()) {
+    const displayed = this.currentDetailsValue && requestOrders.get(this.currentDetailsValue);
+    if (order < Math.max(this.lastConflictOrder, displayed ?? 0)) return;
+    this.lastConflictOrder = order;
+    if (!this.statusConflict) this.actionTargetTokenValue++;
+    this.statusConflict = true;
+    this.revokeInspection();
+    this.setPendingInputs([]);
+  }
   private followTargetTokenValue = 1;
   private followTargetUrl?: string;
   private followTargetQueueId?: number;
@@ -150,6 +214,19 @@ export class BuildDetailsPanelState {
     return this.currentDetailsValue;
   }
 
+  // Secondary reads can establish scheduling evidence without producing
+  // an ordered status observation. Use it only for presentation.
+  get presentationDetails() {
+    const details = this.currentDetailsValue;
+    const stamp = this.actionRunValue?.timestamp;
+    return details &&
+      details.timestamp === undefined &&
+      stamp !== undefined &&
+      this.matchesActionSelection(details)
+      ? { ...details, timestamp: stamp }
+      : details;
+  }
+
   get terminalRun(): PanelRunTarget | undefined {
     return this.currentDetailsValue?.building === false ? this.runTargetValue : undefined;
   }
@@ -168,8 +245,24 @@ export class BuildDetailsPanelState {
     if (this.actionRunValue && isBuildQueueId(queueId)) this.actionRunValue.queueId ??= queueId;
   }
 
+  revokeInspection(): void {
+    if (this.actionRunValue) this.actionRunValue.inspectionRevoked = true;
+  }
+
+  retainActionTimestamp(stamp: number | undefined) {
+    if (
+      this.actionRunValue &&
+      typeof stamp === "number" &&
+      Number.isSafeInteger(stamp) &&
+      stamp > 0
+    )
+      this.actionRunValue.timestamp ??= stamp;
+  }
+
   private confirmSelection(run: PanelRunTarget | undefined) {
+    this.collectionKey = {};
     this.actionRunValue = run && {
+      timestamp: this.currentDetailsValue?.timestamp ?? this.initialSelection?.timestamp,
       ...run,
       completed:
         this.currentDetailsValue?.building === false || !!this.initialSelection?.completion,
@@ -248,11 +341,11 @@ export class BuildDetailsPanelState {
   }
 
   get pipelineRestartEnabled(): boolean {
-    return this.pipelineRestartEnabledValue;
+    return !this.awaitingVerification && this.pipelineRestartEnabledValue;
   }
 
   get pipelineRestartableStages(): string[] {
-    return this.pipelineRestartableStagesValue;
+    return this.awaitingVerification ? [] : this.pipelineRestartableStagesValue;
   }
 
   get followLog(): boolean {
@@ -279,11 +372,14 @@ export class BuildDetailsPanelState {
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     nonce: string,
-    selectedRun?: BuildRunExpectation
+    selectedRun?: PanelRunSelection
   ): void {
+    this.statusConflict = false;
+    this.lastConflictOrder = 0;
     this.initialSelection = selectedRun;
     this.environmentValue = environment;
     this.currentBuildUrlValue = buildUrl;
+    this.summaryKey = {};
     this.setCurrentDetails(undefined);
     this.runTargetValue = undefined;
     this.actionRunValue = undefined;
@@ -309,16 +405,17 @@ export class BuildDetailsPanelState {
     initialState: BuildDetailsInitialState,
     pipelineRun: PipelineRun | undefined,
     pipelineError: string | undefined,
-    verifiedSelection?: BuildRunExpectation
+    verifiedSelection?: PanelRunSelection
   ): boolean {
     if (
-      this.currentDetailsValue &&
-      (!initialState.details ||
-        !requestOrders.has(initialState.details) ||
-        this.hasNewerDisplayedDetails(initialState.details))
+      (this.currentDetailsValue &&
+        (!initialState.details || !requestOrders.has(initialState.details))) ||
+      (initialState.details && this.hasNewerDisplayedDetails(initialState.details))
     )
       return false;
     this.completionTransition = undefined;
+    this.summaryKey = {};
+    if (initialState.details) this.statusConflict = false;
     this.setCurrentDetails(initialState.details);
     this.runTargetValue =
       "runTarget" in initialState
@@ -344,7 +441,9 @@ export class BuildDetailsPanelState {
   hasNewerDisplayedDetails(details: JenkinsBuildDetails): boolean {
     const order = requestOrders.get(details);
     const displayed = this.currentDetailsValue && requestOrders.get(this.currentDetailsValue);
-    return order !== undefined && displayed !== undefined && order < displayed;
+    // Conflicting reads also supersede pending status observations. They
+    // cannot replace the display, but older reads cannot restore trust.
+    return order !== undefined && order < Math.max(displayed ?? 0, this.lastConflictOrder);
   }
 
   /** A newer terminal read can corroborate an accepted transition while its workflow request settles. */
@@ -354,8 +453,208 @@ export class BuildDetailsPanelState {
     return transition?.first === details ? transition.confirmation : undefined;
   }
 
+  matchesActionSelection(live: JenkinsBuildDetails): boolean {
+    const selected = this.actionRunValue;
+    if (!selected) return true;
+    return (
+      !!this.environmentValue &&
+      corroboratesPanelUrl(this.environmentValue.url, selected, live.url) &&
+      (selected.timestamp === undefined ||
+        live.timestamp === undefined ||
+        live.timestamp === selected.timestamp) &&
+      !!observeBuildSource(
+        {
+          buildNumber: selected.buildNumber,
+          queueId: selected.queueId,
+          isBuilding: selected.completed ? false : undefined,
+          result: selected.result
+        },
+        live
+      )
+    );
+  }
+
+  /** A status read may be the only evidence available while hidden, or
+   * while the next summary is in flight. Protect already admitted actions
+   * before yielding, without publishing a lightweight response as a summary. */
+  observePanelIdentity(live: JenkinsBuildDetails): void {
+    if (!this.matchesActionSelection(live)) {
+      if (
+        this.actionRunValue?.buildNumber === live.number ||
+        (this.environmentValue &&
+          mismatchedPanelRunUrl(this.environmentValue, this.currentBuildUrlValue, live.number))
+      ) {
+        this.rejectStatus(requestOrders.get(live));
+        return;
+      }
+      this.revokeInspection();
+      return;
+    }
+    if (live.queueId !== undefined) this.retainActionQueueId(live.queueId);
+    this.retainActionTimestamp(live.timestamp);
+  }
+
+  private conflictsWithLiveRun(
+    previous: JenkinsBuildDetails,
+    live: JenkinsBuildDetails,
+    run: PanelRunTarget,
+    observed: PanelRunTarget,
+    completionFallback: boolean
+  ) {
+    return (
+      (observed.queueId !== undefined &&
+        run.queueId !== undefined &&
+        observed.queueId !== run.queueId) ||
+      (previous.timestamp !== undefined &&
+        live.timestamp !== undefined &&
+        live.timestamp !== previous.timestamp) ||
+      (!completionFallback && live.building === undefined && observed.queueId !== run.queueId) ||
+      (!completionFallback &&
+        live.building !== undefined &&
+        (live.building === false) !== (previous.building === false)) ||
+      (previous.building === false && !buildResultsCompatible(previous.result, live.result))
+    );
+  }
+
+  /** Reuse static fields only while both observations describe the same run and phase. */
+  mergeLiveDetails(
+    live: JenkinsBuildDetails,
+    completionFallback = false
+  ): JenkinsBuildDetails | undefined {
+    const previous = this.currentDetailsValue;
+    const run = this.runTargetValue;
+    const observed = resolvePanelRunTarget(this.environmentValue, this.currentBuildUrlValue, live);
+    if (this.statusConflict || !this.matchesActionSelection(live)) return undefined;
+    if (
+      !previous ||
+      !run ||
+      !observed ||
+      observed.buildUrl !== run.buildUrl ||
+      observed.buildNumber !== run.buildNumber ||
+      !this.environmentValue ||
+      !corroboratesPanelUrl(this.environmentValue.url, run, live.url) ||
+      !corroboratesPanelUrl(this.environmentValue.url, run, previous.url) ||
+      this.conflictsWithLiveRun(previous, live, run, observed, completionFallback)
+    )
+      return undefined;
+
+    // Never inherit a queue ID, result or running flag as fresh evidence.
+    const merged: JenkinsBuildDetails = {
+      ...previous,
+      ...live,
+      queueId: live.queueId,
+      result: live.result,
+      building: live.building
+    };
+    merged.actions = mergeLiveTestCounts(previous.actions, live.actions);
+    this.liveSources.set(merged, { previous, live });
+    if (merged.timestamp === undefined && previous.timestamp !== undefined)
+      merged.timestamp = previous.timestamp;
+    if (!completionFallback && incompleteSummary(previous)) markIncompleteSummary(merged);
+    const order = requestOrders.get(live);
+    if (order !== undefined) requestOrders.set(merged, order);
+    return merged;
+  }
+
+  // A slower management refresh may be overtaken by any number of live
+  // observations, including reduced projections. Inherited fields don't
+  // count as new evidence. Keep the live order and expire staged copies.
+  adoptManagementFields(details: JenkinsBuildDetails) {
+    const current = this.currentDetailsValue;
+    const order = requestOrders.get(details);
+    const displayed = current && requestOrders.get(current);
+    if (
+      !current ||
+      !order ||
+      !displayed ||
+      order >= displayed ||
+      this.awaitingVerification ||
+      this.actionRunValue?.inspectionRevoked ||
+      !this.matchesActionSelection(details) ||
+      (details.building !== undefined && details.building !== current.building)
+    )
+      return false;
+    const updated = { ...current };
+    let changed = false;
+    for (const key of managementFields) {
+      if (details[key] === undefined || order <= (this.managementOrders.get(key) ?? 0)) continue;
+      this.managementOrders.set(key, order);
+      Object.assign(updated, { [key]: details[key] });
+      changed ||= current[key] !== details[key];
+    }
+    if (!changed) return false;
+    if (incompleteSummary(current)) markIncompleteSummary(updated);
+    requestOrders.set(updated, displayed);
+    this.currentDetailsValue = updated;
+    return true;
+  }
+
+  private trackManagementFields(details: JenkinsBuildDetails, raw: JenkinsBuildDetails) {
+    const order = requestOrders.get(details);
+    if (order) {
+      for (const key of managementFields) {
+        if (raw[key] !== undefined) this.managementOrders.set(key, order);
+      }
+    }
+  }
+
+  private retainArtifacts(
+    details: JenkinsBuildDetails,
+    previous: JenkinsBuildDetails | undefined,
+    source: JenkinsBuildDetails | undefined
+  ) {
+    // A lightweight read can wait behind console and inputs. Borrow the
+    // newest artifact snapshot from the same run at commit time.
+    if (previous && source) {
+      if (previous.artifacts !== details.artifacts) {
+        details.artifacts = previous.artifacts;
+        details.artifactsTruncated = previous.artifactsTruncated;
+      }
+    } else {
+      this.summaryKey = {};
+      if (
+        details.artifacts === undefined &&
+        previous?.artifacts &&
+        incompleteSummary(details) &&
+        this.actionRunValue &&
+        this.matchesActionSelection(details)
+      ) {
+        details.artifacts = previous.artifacts;
+        details.artifactsTruncated = previous.artifactsTruncated ?? details.artifactsTruncated;
+      }
+    }
+  }
+
+  private selectionReplaced(details: JenkinsBuildDetails) {
+    const selected = this.actionRunValue;
+    const replaced =
+      (selected?.timestamp !== undefined &&
+        details.timestamp !== undefined &&
+        selected.timestamp !== details.timestamp) ||
+      (isBuildQueueId(selected?.queueId) &&
+        isBuildQueueId(details.queueId) &&
+        selected?.queueId !== details.queueId);
+    return replaced;
+  }
+
+  private superseded(details: JenkinsBuildDetails, source: JenkinsBuildDetails | undefined) {
+    return (
+      (this.statusConflict &&
+        this.environmentValue &&
+        mismatchedPanelRunUrl(this.environmentValue, this.currentBuildUrlValue, details.number)) ||
+      this.hasNewerDisplayedDetails(details) ||
+      (source && (source !== this.currentDetailsValue || this.statusConflict))
+    );
+  }
+
   updateDetails(details: JenkinsBuildDetails): BuildDetailsStatusChange {
-    if (this.hasNewerDisplayedDetails(details)) {
+    const observation = this.liveSources.get(details);
+    const source = observation?.previous;
+    this.liveSources.delete(details);
+    // A poll may have copied the old summary before a concurrent refresh
+    // committed a new one. Retry against the new snapshot instead of
+    // restoring any of the borrowed fields or reauthorizing revoked IDs.
+    if (this.superseded(details, source)) {
       return {
         superseded: true,
         building: this.currentDetailsValue?.building,
@@ -363,13 +662,27 @@ export class BuildDetailsPanelState {
         completedNow: false
       };
     }
+    const raw = observation?.live ?? details;
+    this.trackManagementFields(details, raw);
+    // A fresh compatible summary can restore the panel after a conflict.
+    // Rotate the selection so no previously revoked transfer becomes valid.
+    if (this.actionRunValue?.inspectionRevoked && !source && this.matchesActionSelection(details)) {
+      this.actionRunValue = { ...this.actionRunValue, inspectionRevoked: false };
+      this.actionTargetTokenValue++;
+    }
+    this.statusConflict = false;
     const previous = this.currentDetailsValue;
+    this.retainArtifacts(details, previous, source);
     const prior = this.runTargetValue;
     const priorTerminal = this.terminalRun;
+    const replaced = this.selectionReplaced(details);
+    if (replaced) this.lastObservedQueue = undefined;
     const lastBuilding =
-      previous && this.sameDisplayedRun(previous, details) ? previous.building : undefined;
+      !replaced && previous && this.sameDisplayedRun(previous, details)
+        ? previous.building
+        : undefined;
     this.applyDisplayedDetails(details, lastBuilding);
-    const targetChanged = this.updateRunTarget(previous, prior, priorTerminal);
+    const targetChanged = this.updateRunTarget(previous, prior, priorTerminal, replaced);
     const terminal = this.terminalRun;
     const firstTerminal =
       details.building === false && (lastBuilding !== false || terminal !== priorTerminal);
@@ -391,6 +704,7 @@ export class BuildDetailsPanelState {
     // response to the tracker, so a partial read supplies no new running evidence.
     if (typeof details.building !== "boolean" && typeof lastBuilding === "boolean") {
       const displayed = { ...details, building: lastBuilding };
+      if (incompleteSummary(details)) markIncompleteSummary(displayed);
       const order = requestOrders.get(details);
       if (order !== undefined) requestOrders.set(displayed, order);
       this.setCurrentDetails(displayed);
@@ -399,10 +713,19 @@ export class BuildDetailsPanelState {
     }
   }
 
+  private compatibleCompletion(observed: PanelRunTarget | undefined) {
+    const selected = this.actionRunValue;
+    return (
+      !selected?.completed ||
+      (this.currentDetailsValue?.building !== true &&
+        buildResultsCompatible(selected.result, observed?.result))
+    );
+  }
   private updateRunTarget(
     previous: JenkinsBuildDetails | undefined,
     prior: PanelRunTarget | undefined,
-    priorTerminal: PanelRunTarget | undefined
+    priorTerminal: PanelRunTarget | undefined,
+    replaced: boolean
   ): boolean {
     const observed = resolvePanelRunTarget(
       this.environmentValue,
@@ -410,6 +733,8 @@ export class BuildDetailsPanelState {
       this.currentDetailsValue
     );
     const sameRun =
+      !replaced &&
+      this.compatibleCompletion(observed) &&
       observed &&
       prior &&
       observed.buildUrl === prior.buildUrl &&
@@ -421,8 +746,19 @@ export class BuildDetailsPanelState {
     if (sameRun && samePhase) prior.result ??= observed.result;
     else this.runTargetValue = observed;
     const targetChanged = prior !== this.runTargetValue;
-    this.updateActionRun(observed, targetChanged);
+    this.updateActionRun(observed, targetChanged, replaced);
     const terminal = this.terminalRun;
+    this.resetReplacedRun(prior, priorTerminal, terminal, targetChanged, !!sameRun);
+    return targetChanged;
+  }
+
+  private resetReplacedRun(
+    prior: PanelRunTarget | undefined,
+    priorTerminal: PanelRunTarget | undefined,
+    terminal: PanelRunTarget | undefined,
+    targetChanged: boolean,
+    sameRun: boolean
+  ) {
     if (priorTerminal && terminal !== priorTerminal) this.resetTerminalData();
     if (prior && targetChanged && (!sameRun || priorTerminal)) {
       this.currentPipelineRunValue = undefined;
@@ -430,14 +766,18 @@ export class BuildDetailsPanelState {
       this.pipelineErrorValue = undefined;
       this.currentErrorsValue = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
     }
-    return targetChanged;
   }
 
-  private updateActionRun(observed: PanelRunTarget | undefined, targetChanged: boolean): void {
+  private updateActionRun(
+    observed: PanelRunTarget | undefined,
+    targetChanged: boolean,
+    replaced: boolean
+  ): void {
     // Polling can corroborate a selected queue ID for the first time. That
     // changes tracker evidence without replacing the run under an open prompt.
     const actionRun = this.actionRunValue;
     const sameActionRun =
+      !replaced &&
       observed &&
       actionRun &&
       observed.buildUrl === actionRun.buildUrl &&
@@ -445,15 +785,15 @@ export class BuildDetailsPanelState {
       (observed.queueId === undefined ||
         actionRun.queueId === undefined ||
         observed.queueId === actionRun.queueId) &&
-      (!actionRun.completed ||
-        (this.currentDetailsValue?.building !== true &&
-          buildResultsCompatible(actionRun.result, observed.result)));
+      this.compatibleCompletion(observed);
     if (sameActionRun) {
+      actionRun.timestamp ??= this.currentDetailsValue?.timestamp;
       actionRun.queueId ??= observed.queueId;
       // Running results are provisional, including UNSTABLE during a Pipeline.
       actionRun.result = observed.result ?? (actionRun.completed ? actionRun.result : undefined);
       actionRun.completed ||= this.currentDetailsValue?.building === false;
     } else if (targetChanged || actionRun) {
+      this.setPendingInputs([]);
       this.actionTargetTokenValue++;
       this.confirmSelection(observed);
     }
@@ -498,32 +838,59 @@ export class BuildDetailsPanelState {
   }
 
   /** Only a running response requested after a notice can disprove that run's completion. */
-  async readBuildDetails(read: () => Promise<JenkinsBuildDetails>): Promise<JenkinsBuildDetails> {
+  async readBuildDetails(
+    read: () => Promise<JenkinsBuildDetails>,
+    origin?: JenkinsBuildDetails
+  ): Promise<JenkinsBuildDetails> {
     const nonce = this.currentNonceValue;
     const environment = this.environmentValue;
     const url = this.currentBuildUrlValue;
     const selection = this.initialSelection;
-    const details = await readPanelBuildDetails(read);
-    // Reuse the normal initial error page and bounded retries. No mismatched
-    // response may reach completion tracking, action state or the first render.
-    if (selection && !matchesSelectedRun(selection, details)) {
+    // A numbered hydration belongs to the observation that selected the
+    // run. It must not advance a permalink past a later selection.
+    const requestOrder = (origin && requestOrders.get(origin)) ?? nextBuildObservationOrder();
+    let details: JenkinsBuildDetails;
+    try {
+      details = await readPanelBuildDetails(read, requestOrder);
+      const pinned = environment && resolvePanelRunTarget(environment, url, details);
+      if (pinned && environment && !corroboratesPanelUrl(environment.url, pinned, details.url))
+        throw new BuildRunConflictError();
+    } catch (error) {
+      // Both a contradictory URL and failed live/summary reconciliation
+      // share the same ordering as successful status reads.
+      if (error instanceof BuildRunConflictError && nonce === this.currentNonceValue)
+        this.rejectStatus(requestOrder);
+      throw error;
+    }
+    if (selection && !matchesPanelSelection(selection, details)) {
       throw new Error(
         "Jenkins could not confirm the selected build. Refresh the job and reopen it."
       );
     }
-    const requestOrder = requestOrders.get(details);
-    if (requestOrder === undefined || !details.building || this.currentNonceValue !== nonce)
+    if (
+      !details.building ||
+      this.currentNonceValue !== nonce ||
+      this.hasNewerDisplayedDetails(details)
+    )
       return details;
     const run = resolveDisplayedFollowTarget(environment, url, details, "comparison");
     if (!run) return details;
+    this.recordRunningRequest(run.buildUrl, details, requestOrder);
+    return details;
+  }
+
+  private recordRunningRequest(
+    buildUrl: string,
+    details: JenkinsBuildDetails,
+    requestOrder: number
+  ) {
     const id = positiveQueueId(details.queueId);
-    let orders = this.runningRequestOrders.get(run.buildUrl);
+    let orders = this.runningRequestOrders.get(buildUrl);
     if (!orders) {
       orders = new Map();
-      this.runningRequestOrders.set(run.buildUrl, orders);
+      this.runningRequestOrders.set(buildUrl, orders);
     }
     orders.set(id, Math.max(orders.get(id) ?? 0, requestOrder));
-    return details;
   }
 
   private setCurrentDetails(details: JenkinsBuildDetails | undefined): void {
@@ -579,6 +946,7 @@ export class BuildDetailsPanelState {
     const known = this.knownQueueId(run);
     if (known !== undefined) {
       this.currentDetailsValue = { ...details, queueId: known };
+      if (incompleteSummary(details)) markIncompleteSummary(this.currentDetailsValue);
       const order = requestOrders.get(details);
       if (order !== undefined) requestOrders.set(this.currentDetailsValue, order);
     }
@@ -659,6 +1027,11 @@ export class BuildDetailsPanelState {
     this.pipelineLoadingValue = false;
   }
 
+  setSummaryIncomplete(incomplete: boolean): void {
+    this.removeBaseErrors((message) => message === INCOMPLETE_SUMMARY_WARNING);
+    if (incomplete) this.baseErrorsValue.push(INCOMPLETE_SUMMARY_WARNING);
+  }
+
   setConsoleReadError(error: string | undefined): void {
     this.removeBaseErrors((message) => message.startsWith("Console output: "));
     if (error) this.baseErrorsValue.push(`Console output: ${error}`);
@@ -689,7 +1062,7 @@ export class BuildDetailsPanelState {
   }
 
   setPendingInputs(pendingInputs: PendingInputAction[]): void {
-    const next = this.initialSelection ? [] : pendingInputs;
+    const next = this.awaitingVerification ? [] : pendingInputs;
     // A Pipeline may reuse an ID for a new approval in the same run. Only the
     // revision travels to the webview, never the raw action or parameter values.
     if (JSON.stringify(next) !== JSON.stringify(this.currentPendingInputsValue))

@@ -1,27 +1,45 @@
-import type { BuildDetailsTab } from "../../../shared/BuildDetailsPanelWebviewState";
+import {
+  BUILD_DETAILS_TABS,
+  type BuildDetailsTab
+} from "../../../shared/BuildDetailsPanelWebviewState";
 
 export type BuildDetailsTabAvailability = {
+  hasChanges?: boolean;
+  hasArtifacts?: boolean;
   hasPendingInputs: boolean;
   hasPipelineStages: boolean;
   hasTests: boolean;
 };
 
+export function getAvailableBuildDetailsTabs({
+  hasChanges,
+  hasArtifacts,
+  hasPendingInputs,
+  hasPipelineStages,
+  hasTests
+}: BuildDetailsTabAvailability): BuildDetailsTab[] {
+  const available: Record<BuildDetailsTab, boolean> = {
+    overview: true,
+    details: true,
+    changes: Boolean(hasChanges),
+    artifacts: Boolean(hasArtifacts),
+    inputs: hasPendingInputs,
+    pipeline: hasPipelineStages,
+    console: true,
+    tests: hasTests
+  };
+  return BUILD_DETAILS_TABS.filter((tab) => available[tab]);
+}
+
 export function resolveBuildDetailsSelectedTab(
   selectedTab: BuildDetailsTab,
-  { hasPendingInputs, hasPipelineStages, hasTests }: BuildDetailsTabAvailability
+  availability: BuildDetailsTabAvailability
 ): BuildDetailsTab {
-  const fallbackTab: BuildDetailsTab = hasPendingInputs ? "inputs" : "overview";
-
-  if (selectedTab === "inputs") {
-    return hasPendingInputs ? selectedTab : fallbackTab;
-  }
-  if (selectedTab === "pipeline") {
-    return hasPipelineStages ? selectedTab : fallbackTab;
-  }
-  if (selectedTab === "tests") {
-    return hasTests ? selectedTab : fallbackTab;
-  }
-  return selectedTab;
+  return getAvailableBuildDetailsTabs(availability).includes(selectedTab)
+    ? selectedTab
+    : availability.hasPendingInputs
+      ? "inputs"
+      : "overview";
 }
 
 /**

@@ -120,6 +120,7 @@ describe("BuildDetailsPanelController", () => {
       state.resetForLoad(environment, url, "load");
       state.updateDetails({ number: 1, url: buildUrl, building: false, result: "SUCCESS" });
       state.retainActionQueueId(54);
+      state.rejectStatus();
       const load = vi.fn();
       await withControllerPrototype({ state, backend: {}, load }).refreshBuildDetails();
       assert.deepEqual(
@@ -195,6 +196,29 @@ describe("BuildDetailsPanelController", () => {
     assert.equal(activateInitialRuntime.mock.calls.length, 0);
     assert.equal(pollingController.dispose.mock.calls.length, 1);
     assert.equal(pipelineNodeLogManager.dispose.mock.calls.length, 1);
+  });
+
+  it("invalidates retained parameters before waiting for Jenkins on reveal after policy changes", async () => {
+    let visible = false;
+    const postStateUpdate = vi.fn();
+    const controller = withControllerPrototype({
+      inspection: { clear: vi.fn() },
+      state: { currentDetails: { number: 1 } },
+      loadTokenTracker: new LoadTokenTracker(),
+      runtime: {
+        postStateUpdate,
+        handlePanelVisible: async () => {
+          assert.deepEqual(postStateUpdate.mock.calls, [[true]]);
+          return false;
+        }
+      },
+      view: { isVisible: () => visible },
+      loadTracker: { beginLoading: vi.fn(() => 1), endLoading: vi.fn() }
+    });
+    controller.resetInspection();
+    assert.equal(postStateUpdate.mock.calls.length, 0);
+    visible = true;
+    await controller.handlePanelVisible();
   });
 
   it("keeps node logs paused when the panel is hidden during the visibility refresh", async () => {

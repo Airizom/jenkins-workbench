@@ -3,6 +3,7 @@ import { describe, it, vi } from "vitest";
 import { type JenkinsBuildDetails, PIPELINE_RUN_CLASS } from "../src/jenkins/types";
 import {
   buildActionMenu,
+  retainedSelection,
   panelBuildActionTarget
 } from "../src/panels/buildDetails/BuildDetailsActionTarget";
 import { BuildDetailsPanelState } from "../src/panels/buildDetails/BuildDetailsPanelState";
@@ -28,6 +29,31 @@ function display(overrides: Partial<JenkinsBuildDetails> = {}, path = `${jobUrl}
 }
 
 describe("Build Details action menu", () => {
+  it("preserves verification evidence for a numbered retry without exposing an actionable target", async () => {
+    const url = `${jobUrl}171/`;
+    const state = display(
+      { timestamp: 1000, queueId: 17, building: false, result: "FAILURE" },
+      url
+    );
+    state.rejectStatus();
+    const retained = retainedSelection(state, url);
+    assert.deepEqual(retained, {
+      buildNumber: 171,
+      timestamp: 1000,
+      queueId: 17,
+      completion: { result: "FAILURE" }
+    });
+    assert.deepEqual(buildActionMenu(state).actions, []);
+    state.resetForLoad(environment, url, "retry", retained);
+    await assert.rejects(
+      state.readBuildDetails(async () => ({ ...details, timestamp: 2000, building: false })),
+      /selected build/
+    );
+    await assert.rejects(
+      state.readBuildDetails(async () => ({ ...details, queueId: 18, building: false })),
+      /selected build/
+    );
+  });
   it("allows provisional results to change but invalidates a contradictory terminal result", () => {
     const state = display({ queueId: 54, result: "UNSTABLE" });
     const token = state.actionTargetToken;

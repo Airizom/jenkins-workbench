@@ -23,6 +23,12 @@ export type PendingInputProcessingAction = "approve" | "reject";
 
 export type BuildDetailsState = Omit<BuildDetailsViewModel, "diagnostics"> & {
   diagnostics: BuildDiagnosticsViewModel;
+  sections?: Partial<
+    Record<
+      import("../../shared/Inspection").Section,
+      import("../../shared/Inspection").InspectionResult
+    >
+  >;
   consoleHtmlModel?: ConsoleHtmlModel;
   pipelineNodeLogHtmlModel?: ConsoleHtmlModel;
   hasLoaded: boolean;
@@ -138,6 +144,21 @@ export function buildDetailsReducer(
   action: BuildDetailsAction
 ): BuildDetailsState {
   switch (action.type) {
+    case "inspectionResult": {
+      if (
+        action.generation !== state.insights.inspection?.generation ||
+        action.loadToken !== state.loadToken
+      )
+        return state;
+      const old = state.sections?.[action.section];
+      return {
+        ...state,
+        sections: {
+          ...state.sections,
+          [action.section]: { ...action, model: action.model ?? old?.model }
+        }
+      };
+    }
     // The host sends read failures and recoveries through setErrors. The bytes
     // themselves may be a retained snapshot delivered after a failed read.
     case "appendConsole": {
@@ -340,6 +361,10 @@ export function buildDetailsReducer(
               }
             : payload.testState,
         coverageState: payload.coverageState,
+        sections:
+          payload.insights.inspection?.generation === state.insights.inspection?.generation
+            ? state.sections
+            : undefined,
         insights: payload.insights,
         pipelineStages: payload.pipelineStages,
         pipelineNodeLog: payload.pipelineNodeLog,

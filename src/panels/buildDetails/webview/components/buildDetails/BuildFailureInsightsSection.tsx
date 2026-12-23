@@ -47,12 +47,16 @@ function BuildSummaryGroup({
   insights,
   visibility,
   testsCard,
+  onShowChanges,
+  onShowArtifacts,
   onDownloadAllArtifacts,
   onArtifactAction
 }: {
   insights: BuildFailureInsightsViewModel;
   visibility: InsightsVisibility;
   testsCard: React.ReactNode;
+  onShowChanges?: () => void;
+  onShowArtifacts?: () => void;
   onDownloadAllArtifacts: () => void;
   onArtifactAction: (action: ArtifactAction, artifact: BuildFailureArtifact) => void;
 }): React.JSX.Element {
@@ -60,6 +64,8 @@ function BuildSummaryGroup({
     <InsightsGroup id="build-details-build-summary" title={BUILD_SUMMARY_TITLE}>
       {visibility.hasChangelog ? (
         <BuildFailureChangelogCard
+          partial={insights.inspection?.changesPartial}
+          onShowAll={onShowChanges}
           items={insights.changelogItems}
           overflowCount={insights.changelogOverflow}
         />
@@ -67,6 +73,8 @@ function BuildSummaryGroup({
       {visibility.testsCardInAnalysis ? null : testsCard}
       {visibility.hasArtifacts ? (
         <BuildFailureArtifactsCard
+          partial={insights.inspection?.artifactsPartial}
+          onShowAll={onShowArtifacts}
           items={insights.artifacts}
           overflowCount={insights.artifactsOverflow}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
@@ -89,12 +97,35 @@ type BuildFailureInsightsSectionProps = {
   hasTestsTab?: boolean;
   /** Jenkins reported counts but the case-level test report could not be loaded. */
   testReportUnavailable?: boolean;
+  onShowChanges?: () => void;
+  onShowArtifacts?: () => void;
   onDownloadAllArtifacts: () => void;
   onArtifactAction: (action: ArtifactAction, artifact: BuildFailureArtifact) => void;
   onOpenDiagnosticSource: (targetId: string) => void;
   onShowDiagnosticProblems: () => void;
   onConfigureBuildDiagnostics: () => void;
 };
+
+function TestsCard({
+  visible,
+  insights,
+  hasTestsTab = true,
+  testReportUnavailable = false
+}: { visible: boolean } & Pick<
+  BuildFailureInsightsSectionProps,
+  "insights" | "hasTestsTab" | "testReportUnavailable"
+>) {
+  if (!visible) return null;
+  return (
+    <BuildFailureTestsSummaryCard
+      summaryLabel={insights.testSummaryLabel}
+      hasFailedTests={insights.hasFailedTests}
+      hint={insights.testResultsHint}
+      hasTestsTab={hasTestsTab}
+      reportUnavailable={testReportUnavailable}
+    />
+  );
+}
 
 /**
  * Splits overview insights into a "Failure analysis" group (diagnostics, plus the failed
@@ -108,8 +139,10 @@ export function BuildFailureInsightsSection({
   insights,
   diagnostics,
   showTestsSummary,
-  hasTestsTab = true,
-  testReportUnavailable = false,
+  hasTestsTab,
+  testReportUnavailable,
+  onShowChanges,
+  onShowArtifacts,
   onDownloadAllArtifacts,
   onArtifactAction,
   onOpenDiagnosticSource,
@@ -127,20 +160,17 @@ export function BuildFailureInsightsSection({
     return null;
   }
 
-  const testsCard = visibility.hasTests ? (
-    <BuildFailureTestsSummaryCard
-      summaryLabel={insights.testSummaryLabel}
-      hasFailedTests={insights.hasFailedTests}
-      hint={insights.testResultsHint}
+  const testsCard = (
+    <TestsCard
+      visible={visibility.hasTests}
+      insights={insights}
       hasTestsTab={hasTestsTab}
-      reportUnavailable={testReportUnavailable}
+      testReportUnavailable={testReportUnavailable}
     />
-  ) : null;
-
-  const analysisTests = visibility.testsCardInAnalysis ? testsCard : null;
+  );
   return (
     <div className="space-y-3">
-      {visibility.showAnalysis ? (
+      {visibility.showAnalysis && (
         <InsightsGroup
           id="build-details-failure-analysis"
           title={FAILURE_ANALYSIS_TITLE}
@@ -152,19 +182,21 @@ export function BuildFailureInsightsSection({
             onShowProblems={onShowDiagnosticProblems}
             onConfigure={onConfigureBuildDiagnostics}
           />
-          {analysisTests}
+          {visibility.testsCardInAnalysis && testsCard}
         </InsightsGroup>
-      ) : null}
+      )}
       {afterAnalysis}
-      {visibility.showSummary ? (
+      {visibility.showSummary && (
         <BuildSummaryGroup
           insights={insights}
           visibility={visibility}
           testsCard={testsCard}
+          onShowChanges={onShowChanges}
+          onShowArtifacts={onShowArtifacts}
           onDownloadAllArtifacts={onDownloadAllArtifacts}
           onArtifactAction={onArtifactAction}
         />
-      ) : null}
+      )}
     </div>
   );
 }

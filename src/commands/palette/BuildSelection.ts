@@ -68,7 +68,7 @@ const artifactTitles = {
 export async function artifactFromPalette(
   palette: PaletteTargets,
   handler: ArtifactActionHandler,
-  action: ArtifactActionRequest["action"]
+  action: keyof typeof artifactTitles
 ) {
   const request = await palette.run<ArtifactActionRequest>(artifactTitles[action], async (flow) => {
     const target = await pickBuild(palette, flow);

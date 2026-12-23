@@ -1,15 +1,14 @@
 import {
   type ApproveInputMessage,
-  type ArtifactActionMessage,
+  type InspectionRequest,
   isApproveInputMessage,
-  isArtifactActionMessage,
   isBuildDetailsReadyMessage,
   isClearPipelineLogNodeMessage,
   isConfigureBuildDiagnosticsMessage,
   isCopyBuildLinkMessage,
-  isDownloadAllArtifactsMessage,
   isExportConsoleMessage,
   isExportPipelineNodeLogMessage,
+  isInspectionRequest,
   isNavigateBuildMessage,
   isOpenDiagnosticSourceMessage,
   isOpenExternalMessage,
@@ -46,8 +45,7 @@ export interface BuildDetailsMessageRouterHandlers {
   onRefreshRelatedBuilds?(): void;
   onOpenRelatedBuild?(targetId: string): void;
   onNavigateBuild?(direction: "back" | "forward"): void;
-  onArtifactAction(message: ArtifactActionMessage): void;
-  onDownloadAllArtifacts(): void;
+  onInspect?(message: InspectionRequest): void;
   onOpenExternal(url: string): void;
   onCopyBuildLink(): void;
   onExportConsole(): void;
@@ -99,8 +97,7 @@ function createMessageRoutes(
     createMessageRoute(isNavigateBuildMessage, (message) =>
       handlers.onNavigateBuild?.(message.direction)
     ),
-    createMessageRoute(isArtifactActionMessage, (message) => handlers.onArtifactAction(message)),
-    createMessageRoute(isDownloadAllArtifactsMessage, () => handlers.onDownloadAllArtifacts()),
+    createMessageRoute(isInspectionRequest, (message) => handlers.onInspect?.(message)),
     createMessageRoute(isOpenExternalMessage, (message) => handlers.onOpenExternal(message.url)),
     createMessageRoute(isCopyBuildLinkMessage, () => handlers.onCopyBuildLink()),
     createMessageRoute(isExportConsoleMessage, () => handlers.onExportConsole()),

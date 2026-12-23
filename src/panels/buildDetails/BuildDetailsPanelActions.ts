@@ -15,7 +15,6 @@ import {
   type BuildSourceEvidence,
   observeBuildSource
 } from "../../shared/build/BuildCompletionEvidence";
-import type { ArtifactActionHandler } from "../../ui/ArtifactActionHandler";
 import { openExternalHttpUrlWithWarning } from "../../ui/OpenExternalUrl";
 import { handlePendingInputAction } from "../../ui/PendingInputActions";
 import { availableBuildActions } from "./BuildDetailsActionTarget";
@@ -27,13 +26,13 @@ import type { PipelineLogTargetViewModel } from "./shared/BuildDetailsContracts"
 import type {
   ApproveInputMessage,
   RejectInputMessage,
+  RestartPipelineFromStageMessage,
   RunBuildActionMessage,
   SetBuildFollowingMessage
 } from "./shared/BuildDetailsPanelMessages";
 
 interface BuildDetailsPanelActionsOptions {
   controller: BuildDetailsPanelControllerAccess;
-  getArtifactActionHandler: () => ArtifactActionHandler | undefined;
   getConsoleExporter: () => BuildConsoleExporter;
   getRefreshHost: () => EnvironmentScopedRefreshHost | undefined;
   getTestSourceNavigationUiService: () => TestSourceNavigationUiService | undefined;
@@ -63,7 +62,6 @@ interface PendingInputContext {
 
 export class BuildDetailsPanelActions {
   private readonly controller: BuildDetailsPanelControllerAccess;
-  private readonly getArtifactActionHandler: () => ArtifactActionHandler | undefined;
   private readonly getConsoleExporter: () => BuildConsoleExporter;
   private readonly getRefreshHost: () => EnvironmentScopedRefreshHost | undefined;
   private readonly getTestSourceNavigationUiService: () =>
@@ -84,7 +82,6 @@ export class BuildDetailsPanelActions {
   constructor(private readonly options: BuildDetailsPanelActionsOptions) {
     this.controller = options.controller;
     this.completionTracker = options.completionTracker;
-    this.getArtifactActionHandler = options.getArtifactActionHandler;
     this.getConsoleExporter = options.getConsoleExporter;
     this.getRefreshHost = options.getRefreshHost;
     this.getTestSourceNavigationUiService = options.getTestSourceNavigationUiService;
@@ -154,6 +151,7 @@ export class BuildDetailsPanelActions {
 
   private matchesPanel(request: RunBuildActionMessage) {
     return (
+      !this.controller.hasPendingSelection() &&
       request.loadToken === this.controller.getLoadToken() &&
       request.targetToken === this.controller.getActionTargetToken()
     );
@@ -279,7 +277,7 @@ export class BuildDetailsPanelActions {
    * The URL comes from the panel's build, never from the webview.
    */
   async handleOpenPendingInputInJenkins(_message: { inputId: string }): Promise<void> {
-    const buildUrl = this.controller.getBuildUrl();
+    const buildUrl = this.controller.getBuildActionTarget()?.buildUrl;
     if (!buildUrl || this.controller.hasPendingSelection()) {
       void vscode.window.showErrorMessage("Build details are not ready for input approval.");
       return;
@@ -376,7 +374,7 @@ export class BuildDetailsPanelActions {
     };
   }
 
-  async handleRestartPipelineFromStage(message: { stageName: string }): Promise<void> {
+  private restartTarget(stageName: string) {
     const restartBackend = this.controller.getBackend()?.restart;
     const environment = this.controller.getEnvironment();
     const buildUrl = this.controller.getBuildUrl();
@@ -393,7 +391,7 @@ export class BuildDetailsPanelActions {
       );
       return;
     }
-    const stageName = message.stageName;
+
     if (!this.canRestartStage(details, stageName)) return;
 
     const run = resolveDisplayedRun(environment, buildUrl, details);
@@ -403,9 +401,37 @@ export class BuildDetailsPanelActions {
       );
       return;
     }
+    return { restartBackend, environment, details, run };
+  }
+
+  async handleRestartPipelineFromStage(
+    message: Omit<RestartPipelineFromStageMessage, "type">
+  ): Promise<void> {
+    if (
+      this.controller.hasPendingSelection() ||
+      message.loadToken !== this.controller.getLoadToken()
+    )
+      return;
+    const target = this.restartTarget(message.stageName);
+    if (!target) return;
+    const { restartBackend, environment, details, run } = target;
+    const { stageName } = message;
+    if (message.targetToken !== this.controller.getActionTargetToken()) return;
+    const verificationOrder = this.controller.getVerificationOrder();
+    // A permalink can advance to a different number while confirmation
+    // is open. Preserve its pinned source, but never cross a conflict,
+    // a reload or a replacement at the same numbered endpoint.
+    const authorized = () =>
+      !this.controller.hasPendingSelection() &&
+      this.controller.getLoadToken() === message.loadToken &&
+      this.controller.getVerificationOrder() === verificationOrder &&
+      this.options.isCurrentController(environment) &&
+      (this.controller.getActionTargetToken() === message.targetToken ||
+        (this.controller.getCurrentDetails()?.number !== undefined &&
+          this.controller.getCurrentDetails()?.number !== run.buildNumber));
     const environmentId = environment.environmentId;
     const label = details.fullDisplayName ?? details.displayName ?? `#${details.number}`;
-    if (!(await confirmRestartFromStage(label, stageName))) {
+    if (!authorized() || !(await confirmRestartFromStage(label, stageName)) || !authorized()) {
       return;
     }
     const loadingRequest = this.controller.beginLoading();
@@ -421,6 +447,7 @@ export class BuildDetailsPanelActions {
         cause: "restart",
         stageName
       });
+      if (!authorized()) return;
       await restartBackend.restartPipelineFromStage(environment, run.buildUrl, stageName);
       const requestedMessage = `Requested restart from stage "${stageName}" for ${label}`;
       const refresh = () =>
@@ -478,47 +505,6 @@ export class BuildDetailsPanelActions {
 
   handleClearPipelineLogNode(): void {
     this.controller.clearPipelineLogTarget();
-  }
-
-  async handleDownloadAllArtifacts(): Promise<void> {
-    await this.handleArtifactRequest({ action: "downloadAll" });
-  }
-
-  async handleArtifactAction(message: {
-    action: "preview" | "download";
-    relativePath: string;
-    fileName?: string;
-  }): Promise<void> {
-    const fileName =
-      typeof message.fileName === "string" && message.fileName.length > 0
-        ? message.fileName
-        : undefined;
-    await this.handleArtifactRequest({
-      action: message.action,
-      relativePath: message.relativePath,
-      fileName
-    });
-  }
-
-  private async handleArtifactRequest(
-    request:
-      | { action: "downloadAll" }
-      | { action: "preview" | "download"; relativePath: string; fileName?: string }
-  ): Promise<void> {
-    const artifactActionHandler = this.getArtifactActionHandler();
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
-    const details = this.controller.getCurrentDetails();
-    if (!artifactActionHandler || !environment || !buildUrl) {
-      return;
-    }
-    await artifactActionHandler.handle({
-      ...request,
-      environment,
-      buildUrl,
-      buildNumber: details?.number,
-      jobNameHint: details?.fullDisplayName?.trim() || details?.displayName?.trim() || undefined
-    });
   }
 
   async handleReloadTestReport(message: { includeCaseLogs?: boolean }): Promise<void> {

@@ -104,7 +104,11 @@ describe("Build Details opened from a one-run action", () => {
       try {
         await h.launcher.show({ ...target, expectedRun: { buildNumber: 42, ...proof } });
         assert.deepEqual(h.getBuildDetails.mock.calls, [
-          [environment, target.buildUrl, { includeCauses: true, bypassCache: true }]
+          [
+            environment,
+            target.buildUrl,
+            { includeCauses: true, panel: "summary", bypassCache: true }
+          ]
         ]);
         assert.equal(h.panel.panel.reveal.mock.calls.length, Number(open));
         assert.equal(h.panel.load.mock.calls.length, Number(open));
@@ -298,7 +302,7 @@ function navigationPanel(getBuildDetails: ReturnType<typeof vi.fn>): TestPanel {
   const panel = Object.assign(Object.create(BuildDetailsPanel.prototype), {
     actions: { cancelBuildAction: vi.fn() },
     controller: {
-      getBuildActionTarget: () => undefined,
+      getSelectedRun: () => undefined,
       getCurrentDetails: () => undefined,
       getBackend: () => ({ status: { getBuildDetails } }),
       getEnvironment: () => environment,
@@ -350,6 +354,18 @@ describe("BuildDetailsPanel navigation preflight", () => {
     assert.equal(panel.load.mock.calls.length, 0);
     assert.equal(panel.navigationBusy, false);
   });
+  it("checks the reported job before navigation while tolerating an internal Jenkins origin", async () => {
+    for (const [name, count] of [
+      ["other", 0],
+      ["example", 1]
+    ] as const) {
+      const panel = navigationPanel(
+        vi.fn(async () => ({ number: 2, url: `http://private/job/${name}/2/` }))
+      );
+      await panel.navigateToBuild(entry(2).buildUrl, undefined, undefined, { buildNumber: 2 });
+      assert.equal(panel.load.mock.calls.length, count);
+    }
+  });
   it("keeps the selected run evidence after the single access check", async () => {
     const selectedRun = { buildNumber: 2, queueId: 54, completion: { result: "SUCCESS" } };
     const details = { number: 2, url: entry(2).buildUrl, building: false, result: "SUCCESS" };
@@ -371,13 +387,7 @@ describe("BuildDetailsPanel navigation preflight", () => {
     Object.assign(panel, { navigation: history, serializedState: state(1) });
     Object.assign((panel as unknown as { controller: object }).controller, {
       getCurrentDetails: () => ({ number: 1, url: "http://private/job/demo/1/" }),
-      getBuildActionTarget: () => ({
-        buildNumber: 1,
-        buildUrl: entry(1).buildUrl,
-        queueId: 54,
-        isBuilding: false,
-        result: "SUCCESS"
-      })
+      getSelectedRun: () => ({ buildNumber: 1, queueId: 54, completion: { result: "SUCCESS" } })
     });
     await panel.navigateToBuild(entry(2).buildUrl);
     history.record(entry(2));
@@ -393,7 +403,7 @@ describe("BuildDetailsPanel navigation preflight", () => {
     const panel = navigationPanel(getBuildDetails);
     await panel.navigateToBuild(entry(2).buildUrl, entry(2).label);
     assert.deepEqual(getBuildDetails.mock.calls, [
-      [environment, entry(2).buildUrl, { includeCauses: true, bypassCache: true }]
+      [environment, entry(2).buildUrl, { includeCauses: true, panel: "summary", bypassCache: true }]
     ]);
     assert.equal(panel.load.mock.calls.length, 1);
     const loadArguments = panel.load.mock.calls[0] as unknown[];
@@ -495,7 +505,7 @@ function loadablePanel(initialStatusUnavailable = false): LoadableTestPanel {
       statusUnavailable = false;
       return { status: "ok" };
     }),
-    getBuildActionTarget: () => undefined,
+    getSelectedRun: () => undefined,
     getCurrentDetails: () => currentDetails,
     getEnvironment: () => currentEnvironment,
     getBuildUrl: () => currentUrl
@@ -557,13 +567,7 @@ describe("BuildDetailsPanel navigation load integration", () => {
     const panel = loadablePanel();
     await panel.load({}, {}, environment, entry(1).buildUrl);
     Object.assign((panel as unknown as { controller: object }).controller, {
-      getBuildActionTarget: () => ({
-        buildUrl: entry(1).buildUrl,
-        buildNumber: 1,
-        queueId: 54,
-        isBuilding: false,
-        result: "SUCCESS"
-      })
+      getSelectedRun: () => ({ buildNumber: 1, queueId: 54, completion: { result: "SUCCESS" } })
     });
     await panel.load({}, {}, environment, entry(2).buildUrl);
     assert.deepEqual(panel.navigation.target("back")?.entry.selectedRun, {

@@ -23,6 +23,7 @@ let cancelImmediately = false;
 let cancelDownload: (() => void) | undefined;
 let progressDisposed = false;
 const progressOptions: unknown[] = [];
+const report = vi.fn();
 
 vi.doMock("vscode", () => ({
   ...vscodeStub,
@@ -34,7 +35,7 @@ vi.doMock("vscode", () => ({
     ) => {
       progressOptions.push(options);
       return task(
-        {},
+        { report },
         {
           isCancellationRequested: cancelImmediately,
           onCancellationRequested: (listener: () => void) => {
@@ -87,6 +88,7 @@ function createHandler(options?: {
   previewError?: unknown;
   downloadError?: unknown;
   archiveDownload?: (request: ArtifactArchiveDownloadRequest) => Promise<void>;
+  download?: (request: ArtifactDownloadRequest) => Promise<void>;
 }): {
   handler: InstanceType<typeof DefaultArtifactActionHandler>;
   previewRequests: unknown[];
@@ -121,6 +123,7 @@ function createHandler(options?: {
         throw options.downloadError;
       }
       downloadCalls.push(request);
+      await options?.download?.(request);
       return { label: "report.html", targetPath: "/workspace/app/artifacts/report.html" };
     }
   } as unknown as ArtifactStorageService;
@@ -136,6 +139,7 @@ function resetMessages(): void {
   infoMessages.length = 0;
   errorMessages.length = 0;
   progressOptions.length = 0;
+  report.mockClear();
   cancelImmediately = false;
   progressDisposed = false;
   cancelDownload = undefined;
@@ -406,5 +410,85 @@ describe("DefaultArtifactActionHandler archive downloads", () => {
     assert.match(errorMessages[0], /^Failed to download all artifacts as ZIP:/);
     assert.match(errorMessages[0], /download size limit of 1 MB/);
     assert.equal(progressDisposed, true);
+  });
+});
+
+describe("DefaultArtifactActionHandler selected downloads", () => {
+  const request = {
+    action: "downloadSelected" as const,
+    environment,
+    buildUrl: "https://jenkins.example/job/app/42/",
+    files: Array.from({ length: 8 }, (_, i) => ({ relativePath: `dir${i}/report.txt` }))
+  };
+  it("preflights colliding destination names before starting selected downloads", async () => {
+    resetMessages();
+    workspaceFolders = [createFolder("app")];
+    const { handler, downloadCalls } = createHandler();
+    await handler.handle({
+      ...request,
+      files: ["reports/Test.xml", "reports/test.xml", "other/test.xml", "a", "A/index"].map(
+        (relativePath) => ({ relativePath })
+      )
+    });
+    assert.deepEqual(
+      downloadCalls.map((call) => call.relativePath),
+      ["other/test.xml"]
+    );
+    assert.match(errorMessages[0], /Downloaded 1 of 5.*Conflicting destination/);
+  });
+  it("uses one progress session, a bounded pool, per-file limits and a partial summary", async () => {
+    resetMessages();
+    workspaceFolders = [createFolder("app"), createFolder("lib")];
+    workspaceFolderPickResult = workspaceFolders[1];
+    let active = 0;
+    let peak = 0;
+    const { handler, downloadCalls } = createHandler({
+      download: async ({ relativePath }) => {
+        active++;
+        peak = Math.max(peak, active);
+        await Promise.resolve();
+        active--;
+        if (relativePath === "dir4/report.txt") throw new Error("Failed");
+      }
+    });
+    await handler.handle(request);
+    assert.equal(peak, 3);
+    assert.equal(downloadCalls.length, 8);
+    for (const download of downloadCalls) {
+      assert.equal(download.maxBytes, 1024);
+      assert.equal(download.workspaceRoot, "/workspace/lib");
+      assert.ok(download.signal);
+    }
+    assert.equal(report.mock.calls.length, 8);
+    assert.equal(progressOptions.length, 1);
+    assert.equal(progressDisposed, true);
+    assert.match(errorMessages[0], /Downloaded 7 of 8.*dir4\/report.txt/);
+  });
+
+  it("cancels in-flight transfers and stops scheduling immediately", async () => {
+    resetMessages();
+    workspaceFolders = [createFolder("app")];
+    const { handler, downloadCalls } = createHandler({
+      download: async ({ signal }) => {
+        await Promise.resolve();
+        cancelDownload?.();
+        signal?.throwIfAborted();
+      }
+    });
+    await handler.handle(request);
+    assert.equal(downloadCalls.length, 3);
+    assert.ok(downloadCalls.every((download) => download.signal?.aborted));
+    assert.equal(progressDisposed, true);
+    assert.deepEqual(errorMessages, []);
+  });
+
+  it("does not start a batch when no workspace is available", async () => {
+    resetMessages();
+    workspaceFolders = undefined;
+    const { handler, downloadCalls } = createHandler();
+    await handler.handle(request);
+    assert.equal(progressOptions.length, 0);
+    assert.equal(downloadCalls.length, 0);
+    assert.match(infoMessages[0], /Open a workspace folder/);
   });
 });

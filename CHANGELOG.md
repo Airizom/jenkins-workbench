@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inspect build causes, recorded parameters, queue and execution times, and agent allocations in **Build Details → Details**. Open adjacent builds or jump to the latest, last successful or last failed run.
+- Review source revisions separately from the changelog in **Changes**. Search all available commits, inspect affected files and compare a verified local revision with workspace `HEAD`.
+- Browse **Artifacts** by folder or path, copy paths and links, and download selected files together.
+
+### Changed
+
+- Build Details applies the existing parameter filters and masking settings before displaying values. Known password and credential values stay protected even when their names match no masking pattern.
+- Running builds use lighter status requests. The Overview previews now lead to paged lists of changes and artifacts beyond the first 20 entries.
+
 ## [1.75.0] - 2026-12-20
 
 ### Added

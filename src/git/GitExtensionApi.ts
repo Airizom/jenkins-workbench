@@ -5,6 +5,7 @@ interface GitExtension {
 }
 
 export interface GitApi {
+  git?: { readonly path: string };
   repositories: GitRepository[];
   onDidOpenRepository: vscode.Event<GitRepository>;
   onDidCloseRepository: vscode.Event<GitRepository>;

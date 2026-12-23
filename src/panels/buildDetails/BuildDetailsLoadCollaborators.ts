@@ -69,13 +69,8 @@ export function createBuildDetailsPanelPollingController(
   const { backend, environment, buildUrl } = target;
   return new BuildDetailsPollingController({
     waitForWebviewReady: true,
-    statusBackend: {
-      getBuildDetails: (...args) =>
-        options.runtime.readBuildDetails(options.token, () =>
-          backend.status.getBuildDetails(...args)
-        ),
-      getWorkflowRun: (...args) => backend.status.getWorkflowRun(...args)
-    },
+    statusBackend: backend.status,
+    readOrdered: (read, origin) => options.runtime.readBuildDetails(options.token, read, origin),
     testsBackend: backend.tests,
     consoleBackend: backend.console,
     pendingInputsBackend: backend.pendingInputs,

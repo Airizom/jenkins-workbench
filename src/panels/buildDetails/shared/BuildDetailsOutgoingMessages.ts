@@ -17,10 +17,12 @@ import {
   normalizePipelineLogTarget
 } from "./BuildDetailsContracts";
 import { normalizeBuildDiagnosticsViewModel } from "./BuildDetailsDiagnosticsNormalizer";
+import { type InspectionResult, isInspectionResult, isInspectionSummary } from "./Inspection";
 
 export type { BuildDetailsUpdateMessage } from "./BuildDetailsContracts";
 
 export type BuildDetailsOutgoingMessage =
+  | InspectionResult
   | { type: "setBuildRelationships"; relationships: BuildRelationshipsViewModel }
   | {
       type: "buildFollowingChanged";
@@ -62,6 +64,8 @@ export function parseBuildDetailsOutgoingMessage(
   }
 
   switch (record.type) {
+    case "inspectionResult":
+      return isInspectionResult(record) ? record : undefined;
     case "setBuildRelationships": {
       return isBuildRelationshipsPayload(record.relationships)
         ? { type: "setBuildRelationships", relationships: record.relationships }
@@ -267,6 +271,7 @@ function isInsightsPayload(value: unknown): boolean {
   const record = asRecord(value);
   return (
     record !== undefined &&
+    (record.inspection === undefined || isInspectionSummary(record.inspection)) &&
     Array.isArray(record.changelogItems) &&
     Array.isArray(record.artifacts) &&
     typeof record.testSummaryLabel === "string"

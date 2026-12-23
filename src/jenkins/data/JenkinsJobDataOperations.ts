@@ -182,8 +182,14 @@ export class JenkinsJobDataOperations {
 
   async getJobParameters(
     environment: JenkinsEnvironmentRef,
-    jobUrl: string
+    jobUrl: string,
+    inspection?: { signal: AbortSignal }
   ): Promise<JobParameter[]> {
+    if (inspection) {
+      const client = await this.context.getClient(environment);
+      inspection.signal.throwIfAborted();
+      return (await client.getJobParameters(jobUrl, inspection)).map(mapJobParameter);
+    }
     const cacheKey = await this.context.buildCacheKey(environment, "parameters", jobUrl);
     return this.context.getCache().getOrLoad(
       cacheKey,

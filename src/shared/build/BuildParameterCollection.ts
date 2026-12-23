@@ -13,7 +13,7 @@ export interface BuildParameterRecord {
   value?: unknown;
 }
 
-function normalizeBuildParameterName(name: unknown): string | undefined {
+export function normalizeBuildParameterName(name: unknown): string | undefined {
   if (typeof name !== "string") {
     return undefined;
   }
@@ -43,7 +43,7 @@ export function visitMatchingBuildParameters(
     }
 
     for (const parameter of action.parameters) {
-      const name = normalizeBuildParameterName(parameter.name);
+      const name = normalizeBuildParameterName(parameter?.name);
       if (!name || seen.has(name)) {
         continue;
       }

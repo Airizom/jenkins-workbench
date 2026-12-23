@@ -3,9 +3,9 @@ import type { PendingInputAction } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import type { FollowedBuild } from "../../services/buildFollow/BuildFollowTypes";
-import type { BuildRunExpectation } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildDetailsBackend } from "./BuildDetailsBackend";
 import type { PipelineRestartAvailability } from "./BuildDetailsPanelState";
+import type { PanelRunSelection } from "./BuildDetailsRunIdentity";
 import type {
   PipelineLogTargetViewModel,
   PipelineNodeLogViewModel
@@ -15,8 +15,8 @@ import type { BuildDetailsOutgoingMessage } from "./shared/BuildDetailsPanelMess
 export interface BuildDetailsPanelLoadOptions {
   initialDetails?: JenkinsBuildDetails;
   /** The follow action verified this exact snapshot for the first render. */
-  verifiedSelection?: BuildRunExpectation;
-  selectedRun?: BuildRunExpectation;
+  verifiedSelection?: PanelRunSelection;
+  selectedRun?: PanelRunSelection;
   label?: string;
   panelState?: unknown;
 }
@@ -39,6 +39,7 @@ export interface BuildDetailsPanelControllerAccess {
   retainActionQueueId(queueId: number): void;
   getBuildActionTarget(): BuildActionTarget | undefined;
   hasPendingSelection(): boolean;
+  getVerificationOrder(): number;
   getActionTargetToken(): number;
   getFollowTargetToken(): number;
   getRunningFollowTarget(): FollowedBuild | undefined;

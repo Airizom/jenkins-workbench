@@ -13,11 +13,7 @@ import type {
 } from "../shared/BuildDetailsContracts";
 import { EMPTY_BUILD_NAVIGATION, EMPTY_BUILD_RELATIONSHIPS } from "../shared/BuildDetailsContracts";
 import type { BuildDetailsIncomingMessage } from "../shared/BuildDetailsPanelMessages";
-import {
-  buildActionControls,
-  buildArtifactActionMessage,
-  buildFollowActionMessage
-} from "./buildDetailsWebviewMessages";
+import { buildActionControls, buildFollowActionMessage } from "./buildDetailsWebviewMessages";
 import { BuildDetailsErrors } from "./components/buildDetails/BuildDetailsErrors";
 import { BuildDetailsScrollToTopButton } from "./components/buildDetails/BuildDetailsScrollToTopButton";
 import { BuildDetailsTabs } from "./components/buildDetails/BuildDetailsTabs";
@@ -36,7 +32,9 @@ import { useBuildDetailsMessages } from "./hooks/useBuildDetailsMessages";
 import { type BuildDetailsTab, useBuildDetailsTabs } from "./hooks/useBuildDetailsTabs";
 import { usePendingInputActions } from "./hooks/usePendingInputActions";
 import { useScrollToTopButton } from "./hooks/useScrollToTopButton";
+import { collectionTabs, useInspection } from "./Inspection";
 import {
+  type BuildDetailsState,
   buildDetailsReducer,
   buildInitialState,
   DEFAULT_COVERAGE_STATE,
@@ -44,6 +42,41 @@ import {
 } from "./state/buildDetailsState";
 
 const { useCallback, useMemo, useReducer, useState } = React;
+
+function usePanelTabs(state: BuildDetailsState, showCoverage: boolean) {
+  const hasPendingInputs = state.pendingInputs.length > 0;
+  const hasPipelineStages = state.pipelineStages.length > 0 || state.pipelineStagesLoading;
+  const hasTests = state.testState.summary.hasAnyResults || showCoverage;
+  const pendingInputIds = useMemo(
+    () => state.pendingInputs.map((input) => input.id),
+    [state.pendingInputs]
+  );
+  const { selectedTab, setSelectedTab } = useBuildDetailsTabs({
+    ...collectionTabs(state),
+    hasPendingInputs,
+    pendingInputIds,
+    hasPipelineStages,
+    hasTests,
+    detailsLoaded: state.hasLoaded
+  });
+  return { selectedTab, setSelectedTab, hasTests, hasPendingInputs, hasPipelineStages };
+}
+
+function useStageStrip(state: BuildDetailsState, isRunning: boolean, isAwaitingInput: boolean) {
+  // Read the completed tail once rather than scanning every live log append.
+  const completedConsole = isRunning ? "" : (state.consoleHtmlModel?.text ?? state.consoleText);
+  const pipelineStages = useMemo(
+    () => reconcileSkippedStages(state.pipelineStages, completedConsole),
+    [state.pipelineStages, completedConsole]
+  );
+  const stripSegments = useMemo(
+    () => buildStageStripSegments(pipelineStages, isAwaitingInput),
+    [pipelineStages, isAwaitingInput]
+  );
+  const stripFailedCount = useMemo(() => countFailedSegments(stripSegments), [stripSegments]);
+
+  return { pipelineStages, stripSegments, stripFailedCount };
+}
 
 export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsViewModel }) {
   const [state, dispatch] = useReducer(buildDetailsReducer, initialState, buildInitialState);
@@ -67,26 +100,14 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   const insights = state.insights ?? DEFAULT_INSIGHTS;
   const controls = buildActionControls(state);
   const isRunning = state.resultClass === "running";
-  const hasPendingInputs = state.pendingInputs.length > 0;
-  const hasPipelineStages = state.pipelineStages.length > 0 || state.pipelineStagesLoading;
-  const hasTests = state.testState.summary.hasAnyResults || coverageState.showTab;
   const buildUrl = state.buildUrl;
   const followMessage = buildFollowActionMessage(state);
   const followAction = followMessage && {
     following: !followMessage.following,
     onClick: () => postMessage(followMessage)
   };
-  const pendingInputIds = useMemo(
-    () => state.pendingInputs.map((input) => input.id),
-    [state.pendingInputs]
-  );
-  const { selectedTab, setSelectedTab } = useBuildDetailsTabs({
-    hasPendingInputs,
-    pendingInputIds,
-    hasPipelineStages,
-    hasTests,
-    detailsLoaded: state.hasLoaded
-  });
+  const { selectedTab, setSelectedTab, hasTests, hasPendingInputs, hasPipelineStages } =
+    usePanelTabs(state, coverageState.showTab);
   const startPendingInputAction = usePendingInputActions(
     dispatch,
     postMessage,
@@ -145,18 +166,11 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   );
 
   const isAwaitingInput = awaitingInput !== undefined;
-  // Read the completed tail once rather than scanning every live log append.
-  const completedConsole = isRunning ? "" : (state.consoleHtmlModel?.text ?? state.consoleText);
-  const pipelineStages = useMemo(
-    () => reconcileSkippedStages(state.pipelineStages, completedConsole),
-    [state.pipelineStages, completedConsole]
+  const { pipelineStages, stripSegments, stripFailedCount } = useStageStrip(
+    state,
+    isRunning,
+    isAwaitingInput
   );
-  const stripSegments = useMemo(
-    () => buildStageStripSegments(pipelineStages, isAwaitingInput),
-    [pipelineStages, isAwaitingInput]
-  );
-  const stripFailedCount = useMemo(() => countFailedSegments(stripSegments), [stripSegments]);
-
   // Explicit shortcuts reset the filter and search even when already on Tests.
   // Ordinary tab switches preserve both.
   const [testRequest, setTestRequest] = useState<{ destination: TestDestination }>();
@@ -177,6 +191,12 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
     [setSelectedTab]
   );
 
+  const { inspection, artifactRequest } = useInspection(
+    state,
+    selectedTab,
+    controls.actions,
+    handleBuildAction
+  );
   if (state.loading && !state.hasLoaded) {
     return (
       <PanelInitialLoadingGate
@@ -243,6 +263,7 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
             {/* Failure history only analyzes finished builds. */}
             {isRunning ? null : <HistoryView embedded />}
             <BuildDetailsTabs
+              inspection={inspection}
               relatedBuilds={{
                 relationships: state.relationships ?? EMPTY_BUILD_RELATIONSHIPS,
                 navigationBusy: state.navigation?.busy,
@@ -286,18 +307,26 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
               onOpenPendingInputInJenkins={(inputId) =>
                 postMessage({ type: "openPendingInputInJenkins", inputId })
               }
-              onRestartStage={(stageName) =>
-                postMessage({ type: "restartPipelineFromStage", stageName })
-              }
+              onRestartStage={(stageName) => {
+                const loadToken = state.loadToken;
+                const targetToken = controls.actionTargetToken;
+                if (loadToken && targetToken)
+                  postMessage({
+                    type: "restartPipelineFromStage",
+                    stageName,
+                    loadToken,
+                    targetToken
+                  });
+              }}
               onSelectPipelineLog={handleSelectPipelineLog}
               onClearPipelineLog={() => postMessage({ type: "clearPipelineLogNode" })}
               onExportPipelineLog={() => postMessage({ type: "exportPipelineNodeLog" })}
               onToggleFollowLog={handleToggleFollowLog}
               onExportLogs={handleExportConsole}
               onOpenExternal={handleOpenExternal}
-              onDownloadAllArtifacts={() => postMessage({ type: "downloadAllArtifacts" })}
+              onDownloadAllArtifacts={() => artifactRequest({ kind: "downloadAll" })}
               onArtifactAction={(action, artifact) =>
-                postMessage(buildArtifactActionMessage(action, artifact))
+                artifact.targetId && artifactRequest({ kind: action, targetId: artifact.targetId })
               }
               onReloadTestResults={() =>
                 postMessage({ type: "reloadTestReport", includeCaseLogs: true })

@@ -30,6 +30,7 @@ import type {
   JenkinsArtifact,
   JenkinsBuild,
   JenkinsBuildDetails,
+  JenkinsBuildDetailsOptions,
   JenkinsBuildPermalink,
   JenkinsBuildStopState,
   JenkinsClientOptions,
@@ -193,13 +194,7 @@ export class JenkinsClient
 
   async getBuildDetails(
     buildUrl: string,
-    options?: {
-      includeCauses?: boolean;
-      includeParameters?: boolean;
-      statusOnly?: boolean;
-      revisionsOnly?: boolean;
-      managementOnly?: boolean;
-    }
+    options?: JenkinsBuildDetailsOptions & { managementOnly?: boolean }
   ): Promise<JenkinsBuildDetails> {
     return this.buildsApi.getBuildDetails(buildUrl, options);
   }
@@ -350,7 +345,7 @@ export class JenkinsClient
   async getArtifactStream(
     buildUrl: string,
     relativePath: string,
-    options?: { maxBytes?: number }
+    options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse> {
     return this.buildsApi.getArtifactStream(buildUrl, relativePath, options);
   }
@@ -550,8 +545,11 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getJobParameters(jobUrl: string): Promise<JenkinsParameterDefinition[]> {
-    return this.jobsApi.getJobParameters(jobUrl);
+  async getJobParameters(
+    jobUrl: string,
+    inspection?: { signal: AbortSignal }
+  ): Promise<JenkinsParameterDefinition[]> {
+    return this.jobsApi.getJobParameters(jobUrl, inspection);
   }
 
   // fallow-ignore-next-line unused-class-member

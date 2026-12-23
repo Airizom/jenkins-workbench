@@ -2,7 +2,6 @@ import { panelBuildActionTarget } from "../src/panels/buildDetails/BuildDetailsA
 import type { BuildAction } from "../src/panels/buildDetails/shared/BuildActionContracts";
 import assert from "node:assert/strict";
 import { beforeEach, describe, it, vi } from "vitest";
-import type { ArtifactActionRequest } from "../src/ui/ArtifactActionHandler";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
 import {
@@ -82,13 +81,11 @@ function createActions(options?: {
   workflowResult?: ManagementResult;
   workflowError?: Error;
   withoutWorkflow?: boolean;
-  withoutArtifactHandler?: boolean;
   withoutBuildUrl?: boolean;
   buildUrl?: string;
   buildFollowUp?: unknown;
   onRestart?: (buildUrl: string) => void;
 }) {
-  const artifactRequests: ArtifactActionRequest[] = [];
   const posted: BuildDetailsOutgoingMessage[] = [];
   const statusRefreshes: number[] = [];
   const fullEnvironmentRefresh = vi.fn(() => ({ executed: true }));
@@ -154,7 +151,8 @@ function createActions(options?: {
     getRunningFollowTarget: () => state.getRunningFollowTarget(),
     getFollowTargetToken: () => state.followTargetToken,
     getLoadToken: options?.getLoadToken ?? (() => 1),
-    hasPendingSelection: () => !!state.pendingSelection,
+    hasPendingSelection: () => state.awaitingVerification,
+    getVerificationOrder: () => state.verificationOrder,
     getActionTargetToken: () => state.actionTargetToken,
     retainActionQueueId: (queueId: number) => state.retainActionQueueId(queueId),
     getBuildActionTarget: () => panelBuildActionTarget(state),
@@ -186,14 +184,6 @@ function createActions(options?: {
   const actions = new BuildDetailsPanelActions({
     completionTracker: options?.tracker ?? completionTracker,
     controller,
-    getArtifactActionHandler: () =>
-      options?.withoutArtifactHandler
-        ? undefined
-        : {
-            handle: async (request: ArtifactActionRequest) => {
-              artifactRequests.push(request);
-            }
-          },
     getConsoleExporter: () => {
       throw new Error("unused");
     },
@@ -237,8 +227,7 @@ function createActions(options?: {
     approveInput,
     statusRefreshes,
     fullEnvironmentRefresh,
-    workflowCalls,
-    artifactRequests
+    workflowCalls
   };
 }
 
@@ -1219,32 +1208,14 @@ describe("BuildDetailsPanelActions", () => {
     warningResponse = undefined;
   });
 
-  it.each([false, true])("downloads the current build archive (running: %s)", async (building) => {
-    const { actions, artifactRequests } = createActions({
-      details: { number: 9, fullDisplayName: " app #9 ", building }
-    });
-    await actions.handleDownloadAllArtifacts();
-    assert.deepEqual(artifactRequests, [
-      {
-        action: "downloadAll",
-        environment,
-        buildUrl: "https://jenkins.example/job/app/9/",
-        buildNumber: 9,
-        jobNameHint: "app #9"
-      }
-    ]);
-  });
-
-  it("ignores archive requests when its handler is unavailable", async () => {
-    const { actions, artifactRequests } = createActions({ withoutArtifactHandler: true });
-    await actions.handleDownloadAllArtifacts();
-    assert.deepEqual(artifactRequests, []);
-  });
-
   it("confirms before restarting from a stage and does nothing when dismissed", async () => {
     const { actions, restarts } = createActions();
 
-    await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+    await actions.handleRestartPipelineFromStage({
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    });
 
     assert.deepEqual(restarts, []);
     assert.equal(
@@ -1255,11 +1226,40 @@ describe("BuildDetailsPanelActions", () => {
     assert.deepEqual(warningPrompts[0]?.items, ["Restart"]);
   });
 
+  it.each(["before", "prompt", "prepared"])(
+    "blocks restart after a verification conflict %s",
+    async (phase) => {
+      warningResponse = "Restart";
+      const { actions, state, restarts } = createActions({
+        buildFollowUp: {
+          prepare: async () => {
+            if (phase === "prepared") state.rejectStatus();
+          }
+        }
+      });
+      if (phase === "before") state.rejectStatus();
+      const request = actions.handleRestartPipelineFromStage({
+        stageName: "Deploy",
+        loadToken: 1,
+        targetToken: 2
+      });
+      if (phase === "prompt") {
+        state.rejectStatus();
+        if (state.currentDetails) state.updateDetails(state.currentDetails);
+      }
+      await request;
+      assert.deepEqual(restarts, []);
+    }
+  );
   it("restarts from the stage once confirmed", async () => {
     const { actions, restarts } = createActions();
     warningResponse = "Restart";
 
-    await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+    await actions.handleRestartPipelineFromStage({
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    });
 
     assert.deepEqual(restarts, ["Deploy"]);
     assert.deepEqual(infoMessages, ['Requested restart from stage "Deploy" for app #9.']);
@@ -1285,7 +1285,11 @@ describe("BuildDetailsPanelActions", () => {
         onRestart: submit
       });
       warningResponse = "Restart";
-      await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+      await actions.handleRestartPipelineFromStage({
+        stageName: "Deploy",
+        loadToken: 1,
+        targetToken: 2
+      });
       assert.deepEqual(submit.mock.calls, [[literal]]);
       assert.equal(followUp.prepare.mock.calls.length, 0);
       assert.equal(followUp.announceAndFollow.mock.calls.length, 0);
@@ -1315,7 +1319,11 @@ describe("BuildDetailsPanelActions", () => {
         }
       });
       warningResponse = "Restart";
-      await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+      await actions.handleRestartPipelineFromStage({
+        stageName: "Deploy",
+        loadToken: 1,
+        targetToken: 2
+      });
       assert.deepEqual(restarts, []);
       assert.equal(warningPrompts.length, 0);
       assert.equal(fullEnvironmentRefresh.mock.calls.length, 0);
@@ -1344,7 +1352,11 @@ describe("BuildDetailsPanelActions", () => {
       onRestart: submit
     });
     warningResponse = "Restart";
-    const request = actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+    const request = actions.handleRestartPipelineFromStage({
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    });
     assert.equal(warningPrompts.length, 1);
     state.updateDetails({ ...details, number: 10, url: `${mount.url}job/app/10/` });
     await request;
@@ -1361,7 +1373,11 @@ describe("BuildDetailsPanelActions", () => {
       buildFollowUp: { prepare }
     });
     warningResponse = "Restart";
-    await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+    await actions.handleRestartPipelineFromStage({
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    });
 
     assert.match(errorMessages[0] ?? "", /identify the build to restart/);
     assert.equal(warningPrompts.length, 0);
@@ -1398,7 +1414,11 @@ describe("BuildDetailsPanelActions", () => {
     });
     warningResponse = "Restart";
 
-    await actions.handleRestartPipelineFromStage({ stageName: "Deploy" });
+    await actions.handleRestartPipelineFromStage({
+      stageName: "Deploy",
+      loadToken: 1,
+      targetToken: 2
+    });
 
     assert.deepEqual(restarts, ["Deploy"]);
     assert.deepEqual(calls, ["prepare", "restart", "announceAndFollow"]);
@@ -1779,6 +1799,43 @@ describe("BuildDetailsPanelActions build management", () => {
     }
   );
 
+  it.each(["direct", "timestamp", "queue"])(
+    "invalidates an admitted rebuild on %s conflict even across immediate recovery",
+    async (reason) => {
+      let submitted = false;
+      let started = false;
+      const { actions, state } = createActions({
+        details: {
+          number: 9,
+          building: true,
+          timestamp: 100,
+          queueId: reason === "queue" ? 17 : undefined
+        },
+        execute: async (_, __, active) => {
+          started = true;
+          await Promise.resolve();
+          submitted = active();
+          return false;
+        }
+      });
+      const pending = actions.handleBuildAction(request("rebuildWithChanges"));
+      const token = state.actionTargetToken;
+      const run = state.currentDetails;
+      assert.ok(run && started);
+      if (reason === "direct") state.rejectStatus();
+      else
+        state.observePanelIdentity({
+          ...run,
+          ...(reason === "queue" ? { queueId: 18 } : { timestamp: 200 })
+        });
+      assert.notEqual(state.actionTargetToken, token);
+      assert.equal(panelBuildActionTarget(state), undefined);
+      state.updateDetails(run);
+      assert.ok(panelBuildActionTarget(state));
+      await pending;
+      assert.equal(submitted, false);
+    }
+  );
   it.each(["SUCCESS", "FAILURE"])(
     "checks the latest panel completion before submitting a prepared rebuild of %s",
     async (result) => {

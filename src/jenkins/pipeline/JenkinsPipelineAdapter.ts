@@ -2,13 +2,28 @@ import { pickFiniteNumber } from "../../shared/numbers";
 import type { JenkinsWorkflowRun, JenkinsWorkflowStage, JenkinsWorkflowStep } from "../types";
 import type { PipelineRun, PipelineStage, PipelineStep } from "./PipelineTypes";
 
+function timing(node: JenkinsWorkflowRun | JenkinsWorkflowStage | JenkinsWorkflowStep) {
+  return {
+    startTimeMillis: pickFiniteNumber(node.startTimeMillis),
+    endTimeMillis: pickFiniteNumber(node.endTimeMillis),
+    pauseDurationMillis: pickFiniteNumber(node.pauseDurationMillis),
+    execDurationMillis: pickFiniteNumber(node.execDurationMillis),
+    queueDurationMillis: pickFiniteNumber(node.queueDurationMillis)
+  };
+}
 export function toPipelineRun(workflowRun?: JenkinsWorkflowRun): PipelineRun | undefined {
-  const stages = workflowRun?.stages;
-  if (!Array.isArray(stages) || stages.length === 0) {
+  if (!workflowRun) return;
+  const stages = pickFirstNonEmptyArray(workflowRun.stages);
+  const times = {
+    ...timing(workflowRun),
+    durationMillis: pickFiniteNumber(workflowRun.durationMillis)
+  };
+  if (!stages.length && !Object.values(times).some((value) => value !== undefined && value > 0)) {
     return undefined;
   }
   return {
-    status: workflowRun?.status,
+    status: normalizeText(workflowRun.status),
+    ...times,
     stages: stages.map((stage, index) => mapStage(stage, index))
   };
 }
@@ -19,9 +34,11 @@ function mapStage(stage: JenkinsWorkflowStage, index: number, parentKey?: string
   const branches = getStageBranches(stage);
   return {
     key,
-    nodeId: normalizeNodeId(stage.id),
-    name: stage.name ?? "Stage",
-    status: stage.status,
+    nodeId: normalizeText(stage.id),
+    ...timing(stage),
+    execNode: normalizeText(stage.execNode),
+    name: typeof stage.name === "string" ? stage.name : "Stage",
+    status: normalizeText(stage.status),
     durationMillis: pickFiniteNumber(stage.durationMillis, stage.execDurationMillis),
     steps: steps.map((step, stepIndex) => mapStep(step, stepIndex, key)),
     parallelBranches: branches.map((branch, branchIndex) => mapStage(branch, branchIndex, key))
@@ -32,15 +49,17 @@ function mapStep(step: JenkinsWorkflowStep, index: number, parentKey: string): P
   const key = buildStageKey(step.id ?? step.name ?? "step", index, parentKey);
   return {
     key,
-    nodeId: normalizeNodeId(step.id),
-    name: step.name ?? "Step",
-    status: step.status,
+    nodeId: normalizeText(step.id),
+    ...timing(step),
+    execNode: normalizeText(step.execNode),
+    name: typeof step.name === "string" ? step.name : "Step",
+    status: normalizeText(step.status),
     durationMillis: pickFiniteNumber(step.durationMillis, step.execDurationMillis)
   };
 }
 
-function normalizeNodeId(value?: string): string | undefined {
-  const trimmed = value?.trim();
+function normalizeText(value?: string): string | undefined {
+  const trimmed = typeof value === "string" ? value.trim() : undefined;
   return trimmed ? trimmed : undefined;
 }
 
@@ -55,14 +74,14 @@ function getStageBranches(stage: JenkinsWorkflowStage): JenkinsWorkflowStage[] {
 function pickFirstNonEmptyArray<T>(...candidates: Array<T[] | undefined>): T[] {
   for (const candidate of candidates) {
     if (Array.isArray(candidate) && candidate.length > 0) {
-      return candidate;
+      return candidate.filter((node) => node && typeof node === "object");
     }
   }
   return [];
 }
 
 function buildStageKey(base: string, index: number, parentKey?: string): string {
-  const sanitized = base.trim() || "stage";
+  const sanitized = normalizeText(base) ?? "stage";
   const suffix = `${sanitized}-${index}`;
   return parentKey ? `${parentKey}::${suffix}` : `stage::${suffix}`;
 }

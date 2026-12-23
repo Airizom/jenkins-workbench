@@ -12,12 +12,13 @@ const INSIGHTS_LIST_LIMIT = 20;
 
 export function buildBuildFailureInsights(
   details?: JenkinsBuildDetails,
-  testsSummary?: BuildTestsSummaryViewModel
+  testsSummary?: BuildTestsSummaryViewModel,
+  preview?: import("./inspection/InspectionCoordinator").Preview
 ): BuildFailureInsightsViewModel {
-  const changelogItems = collectBuildChangesets(details);
+  const changelogItems = collectBuildChangesets(preview ? undefined : details);
   const cappedChangelog = capListWithOverflow(changelogItems, INSIGHTS_LIST_LIMIT);
 
-  const artifacts = buildArtifacts(details);
+  const artifacts = buildArtifacts(preview ? undefined : details);
   const cappedArtifacts = capListWithOverflow(artifacts, INSIGHTS_LIST_LIMIT);
 
   return {
@@ -29,7 +30,8 @@ export function buildBuildFailureInsights(
       ? "Browse detailed results in the Tests tab."
       : undefined,
     artifacts: cappedArtifacts.items,
-    artifactsOverflow: cappedArtifacts.overflow
+    artifactsOverflow: cappedArtifacts.overflow,
+    ...preview
   };
 }
 

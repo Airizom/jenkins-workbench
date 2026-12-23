@@ -88,10 +88,17 @@ export class JenkinsJobsApi {
     return classifyJenkinsJob(job);
   }
 
-  async getJobParameters(jobUrl: string): Promise<JenkinsParameterDefinition[]> {
-    const url = buildApiUrlFromItem(jobUrl, JOB_PARAMETERS_TREE);
-    const response = await this.context.requestJson<JenkinsJobParametersResponse>(url);
-    return extractParameterDefinitions(response);
+  async getJobParameters(
+    jobUrl: string,
+    inspection?: { signal: AbortSignal }
+  ): Promise<JenkinsParameterDefinition[]> {
+    const fields = "parameterDefinitions[_class,name,type,sensitive,isSensitive]";
+    const url = buildApiUrlFromItem(
+      jobUrl,
+      inspection ? `actions[${fields}],property[${fields}]` : JOB_PARAMETERS_TREE
+    );
+    const response = await this.context.requestJson<JenkinsJobParametersResponse>(url, inspection);
+    return extractParameterDefinitions(response, !!inspection);
   }
 
   async getJobConfigXml(jobUrl: string): Promise<string> {

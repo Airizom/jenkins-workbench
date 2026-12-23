@@ -4,10 +4,12 @@ import {
   BUILD_DETAILS_TABS,
   PIPELINE_PRESENTATIONS,
   isBuildDetailsPanelState,
+  mergeBuildDetailsPanelState,
   normalizeBuildDetailsPanelUiState
 } from "../src/panels/buildDetails/shared/BuildDetailsPanelWebviewState";
 import {
   type BuildDetailsTabSelection,
+  getAvailableBuildDetailsTabs,
   hasNewPendingInputs,
   reconcileBuildDetailsTabSelection,
   resolveBuildDetailsSelectedTab,
@@ -15,6 +17,88 @@ import {
 } from "../src/panels/buildDetails/webview/components/buildDetails/buildDetailsTabsModel";
 
 describe("BuildDetailsTabs", () => {
+  it("keeps the artifact layout but never search or selection state", () => {
+    for (const artifactFlat of [true, false]) {
+      const environment = {
+        environmentId: "1",
+        scope: "workspace",
+        url: "https://example.org/"
+      } as const;
+      const ui = mergeBuildDetailsPanelState(
+        {
+          ...environment,
+          buildUrl: "one",
+          buildDetailsUi: { artifactFlat, query: "private", targetIds: ["old"] }
+        },
+        environment,
+        "two"
+      ).buildDetailsUi;
+      assert.deepEqual(ui, normalizeBuildDetailsPanelUiState({ artifactFlat }));
+      assert.equal(normalizeBuildDetailsPanelUiState(ui)?.artifactFlat, artifactFlat);
+    }
+    assert.equal(normalizeBuildDetailsPanelUiState({ artifactFlat: "yes" }), undefined);
+  });
+  it("exposes the Details tab and only offers relevant collection tabs", () => {
+    const base = { hasPendingInputs: false, hasPipelineStages: false, hasTests: false };
+    assert.deepEqual(getAvailableBuildDetailsTabs(base), ["overview", "details", "console"]);
+    assert.equal(resolveBuildDetailsSelectedTab("details", base), "details");
+    assert.equal(resolveBuildDetailsSelectedTab("changes", base), "overview");
+    assert.equal(
+      resolveBuildDetailsSelectedTab("artifacts", { ...base, hasPendingInputs: true }),
+      "inputs"
+    );
+    const both = { ...base, hasChanges: true, hasArtifacts: true };
+    assert.deepEqual(getAvailableBuildDetailsTabs(both), [
+      "overview",
+      "details",
+      "changes",
+      "artifacts",
+      "console"
+    ]);
+    assert.equal(resolveBuildDetailsSelectedTab("changes", both), "changes");
+    assert.equal(resolveBuildDetailsSelectedTab("artifacts", both), "artifacts");
+  });
+
+  it("preserves tab choice across panel navigation without carrying over build-specific state", () => {
+    const environment = {
+      environmentId: "env-1",
+      scope: "workspace",
+      url: "https://jenkins.example/"
+    } as const;
+    const previous = {
+      ...environment,
+      buildUrl: "https://jenkins.example/job/a/3/",
+      buildDetailsUi: {
+        selectedTab: "changes",
+        pipelinePresentation: "list",
+        selectedGraphStageKey: "old",
+        search: "private",
+        parameters: ["hidden"],
+        targetId: "stale"
+      }
+    };
+    const buildUrl = "https://jenkins.example/job/a/5/";
+    const navigated = mergeBuildDetailsPanelState(previous, environment, buildUrl, true);
+    assert.deepEqual(
+      navigated.buildDetailsUi,
+      normalizeBuildDetailsPanelUiState({
+        selectedTab: "changes",
+        pipelinePresentation: "list"
+      })
+    );
+    const normal = mergeBuildDetailsPanelState(previous, environment, buildUrl);
+    assert.deepEqual(
+      normal.buildDetailsUi,
+      normalizeBuildDetailsPanelUiState({ pipelinePresentation: "list" })
+    );
+    const restored = mergeBuildDetailsPanelState(previous, environment, previous.buildUrl, true);
+    assert.equal(
+      normalizeBuildDetailsPanelUiState(restored.buildDetailsUi)?.selectedGraphStageKey,
+      "old"
+    );
+    assert.doesNotMatch(JSON.stringify(restored), /private|hidden|stale/);
+  });
+
   it("falls back when a selected conditional tab is no longer available", () => {
     const availability = {
       hasPendingInputs: false,

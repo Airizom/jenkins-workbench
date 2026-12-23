@@ -1,4 +1,5 @@
 import type { PreparedBuildParametersRequest } from "../BuildParameterRequests";
+import { markIncompleteSummary } from "../BuildSummaryProvenance";
 import { IncompleteBuildHistoryError, JenkinsRequestError } from "../errors";
 import type { JenkinsTestReportOptions } from "../JenkinsTestReportOptions";
 import type { JenkinsBufferResponse, JenkinsStreamResponse } from "../request";
@@ -7,6 +8,7 @@ import {
   type JenkinsArtifact,
   type JenkinsBuild,
   type JenkinsBuildDetails,
+  type JenkinsBuildDetailsOptions,
   type JenkinsBuildPermalink,
   type JenkinsBuildStopState,
   type JenkinsConsoleText,
@@ -35,7 +37,8 @@ import { JenkinsBuildConsoleClient } from "./JenkinsBuildConsoleClient";
 import {
   buildBuildDetailsTree,
   buildBuildsTree,
-  buildTestReportTree
+  buildTestReportTree,
+  panelSummaryFallbackTree
 } from "./JenkinsBuildTreeBuilders";
 import type { JenkinsClientContext } from "./JenkinsClientContext";
 import { JenkinsPendingInputClient } from "./JenkinsPendingInputClient";
@@ -128,17 +131,34 @@ export class JenkinsBuildsApi {
 
   async getBuildDetails(
     buildUrl: string,
-    options?: {
-      includeCauses?: boolean;
-      includeParameters?: boolean;
-      statusOnly?: boolean;
-      revisionsOnly?: boolean;
-      managementOnly?: boolean;
-    }
+    options?: JenkinsBuildDetailsOptions & { managementOnly?: boolean }
   ): Promise<JenkinsBuildDetails> {
     const tree = buildBuildDetailsTree(options);
     const url = buildApiUrlFromItem(buildUrl, tree);
-    return this.context.requestJson<JenkinsBuildDetails>(url);
+    const request = options?.signal && { signal: options.signal };
+    try {
+      return await this.context.requestJson<JenkinsBuildDetails>(url, request);
+    } catch (error) {
+      // A proxy may reject long URLs, or an optional plugin export may fail.
+      // Keep the established panel read available without retrying auth failures.
+      if (
+        (options?.panel !== "summary" && options?.panel !== "live") ||
+        options.signal?.aborted ||
+        !(error instanceof JenkinsRequestError) ||
+        ![400, 414, 500].includes(error.statusCode ?? 0)
+      )
+        throw error;
+      const fallback =
+        options.panel === "live"
+          ? "_class,number,url,queueId,result,building,timestamp,duration,estimatedDuration"
+          : panelSummaryFallbackTree();
+      const reduced = await this.context.requestJson<JenkinsBuildDetails>(
+        buildApiUrlFromItem(buildUrl, fallback),
+        request
+      );
+      if (options.panel === "summary") markIncompleteSummary(reduced);
+      return reduced;
+    }
   }
 
   async getBuildArtifacts(buildUrl: string): Promise<JenkinsArtifact[]> {
@@ -177,7 +197,7 @@ export class JenkinsBuildsApi {
   async getArtifactStream(
     buildUrl: string,
     relativePath: string,
-    options?: { maxBytes?: number }
+    options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse> {
     const url = buildArtifactDownloadUrl(buildUrl, relativePath);
     return this.context.requestStream(url, options);

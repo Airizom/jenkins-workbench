@@ -6,7 +6,7 @@ import {
   isBuildAction,
   isBuildActionRequest
 } from "./BuildActionContracts";
-import type { ArtifactAction, PipelineLogTargetViewModel } from "./BuildDetailsContracts";
+import type { PipelineLogTargetViewModel } from "./BuildDetailsContracts";
 import {
   isBuildQueueId,
   isFollowTargetToken,
@@ -47,17 +47,6 @@ export interface CopyBuildLinkMessage {
   type: "copyBuildLink";
 }
 
-export interface DownloadAllArtifactsMessage {
-  type: "downloadAllArtifacts";
-}
-
-export interface ArtifactActionMessage {
-  type: "artifactAction";
-  action: ArtifactAction;
-  relativePath: string;
-  fileName?: string;
-}
-
 interface PendingInputRequest {
   inputId: string;
   loadToken: number;
@@ -81,6 +70,8 @@ export interface OpenPendingInputInJenkinsMessage {
 export interface RestartPipelineFromStageMessage {
   type: "restartPipelineFromStage";
   stageName: string;
+  loadToken: number;
+  targetToken: number;
 }
 
 export interface SelectPipelineLogNodeMessage {
@@ -166,8 +157,7 @@ export type BuildDetailsIncomingMessage =
   | OpenExternalMessage
   | CopyBuildLinkMessage
   | ExportConsoleMessage
-  | ArtifactActionMessage
-  | DownloadAllArtifactsMessage
+  | import("./Inspection").InspectionRequest
   | ApproveInputMessage
   | RejectInputMessage
   | OpenPendingInputInJenkinsMessage
@@ -216,26 +206,6 @@ export function isRefreshBuildDetailsMessage(
   return hasMessageType(message, "refreshBuildDetails");
 }
 
-export function isDownloadAllArtifactsMessage(
-  message: unknown
-): message is DownloadAllArtifactsMessage {
-  return hasMessageType(message, "downloadAllArtifacts");
-}
-
-export function isArtifactActionMessage(message: unknown): message is ArtifactActionMessage {
-  if (!hasMessageType(message, "artifactAction")) {
-    return false;
-  }
-  const { action, relativePath, fileName } = message;
-  if (action !== "preview" && action !== "download") {
-    return false;
-  }
-  if (typeof fileName !== "undefined" && typeof fileName !== "string") {
-    return false;
-  }
-  return typeof relativePath === "string" && relativePath.length > 0;
-}
-
 function hasInputTarget(message: Record<string, unknown>) {
   return (
     typeof message.inputId === "string" &&
@@ -269,7 +239,12 @@ export function isRestartPipelineFromStageMessage(
     return false;
   }
   const { stageName } = message;
-  return typeof stageName === "string" && stageName.trim().length > 0;
+  return (
+    Number.isSafeInteger(message.loadToken) &&
+    Number.isSafeInteger(message.targetToken) &&
+    typeof stageName === "string" &&
+    stageName.trim().length > 0
+  );
 }
 
 export function isSelectPipelineLogNodeMessage(

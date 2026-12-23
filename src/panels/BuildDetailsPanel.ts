@@ -20,12 +20,7 @@ import {
   buildTestSourceNavigationContext,
   type TestSourceResolver
 } from "../services/TestSourceResolver";
-import {
-  type BuildRunExpectation,
-  matchesBuildActionRun,
-  matchesSelectedRun,
-  selectedBuildRun
-} from "../shared/build/BuildCompletionEvidence";
+import { matchesBuildActionRun } from "../shared/build/BuildCompletionEvidence";
 import { isPlainRecord } from "../shared/runtimeGuards";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { ArtifactActionHandler } from "../ui/ArtifactActionHandler";
@@ -33,7 +28,6 @@ import type {
   BuildDetailsPanelLaunchRequest,
   PipelineNodeSelection
 } from "./BuildDetailsPanelLauncher";
-import { numberedSelection } from "./buildDetails/BuildDetailsActionTarget";
 import type {
   BuildDetailsBackend,
   BuildDetailsPendingInputProvider
@@ -56,7 +50,14 @@ import {
   type BuildDetailsPanelLoadResult
 } from "./buildDetails/BuildDetailsPanelController";
 import { readPanelBuildDetails } from "./buildDetails/BuildDetailsPanelState";
-import { resolveDisplayedRun } from "./buildDetails/BuildDetailsRunIdentity";
+import {
+  corroboratesPanelUrl,
+  matchesPanelSelection,
+  type PanelRunSelection,
+  relationshipSelection,
+  resolveDisplayedRun,
+  resolvePanelRunTarget
+} from "./buildDetails/BuildDetailsRunIdentity";
 import type { BuildDetailsCanOpenTestSource } from "./buildDetails/BuildDetailsTestSource";
 import type { PipelineLogTargetViewModel } from "./buildDetails/shared/BuildDetailsContracts";
 import {
@@ -190,6 +191,7 @@ export class BuildDetailsPanel {
         initialDetails = await readPanelBuildDetails(() =>
           backend.status.getBuildDetails(environment, buildUrl, {
             includeCauses: true,
+            panel: "summary",
             bypassCache: true
           })
         );
@@ -198,7 +200,15 @@ export class BuildDetailsPanel {
         return;
       }
       if (!current()) return;
-      if (!controllerMatches() || !matchesBuildActionRun(options.expectedRun, initialDetails)) {
+      if (
+        !controllerMatches() ||
+        !matchesBuildActionRun(options.expectedRun, initialDetails) ||
+        !corroboratesPanelUrl(
+          environment.url,
+          { buildUrl, buildNumber: options.expectedRun.buildNumber },
+          initialDetails.url
+        )
+      ) {
         warn();
         return;
       }
@@ -397,13 +407,30 @@ export class BuildDetailsPanel {
       () => this.postCurrentBuildDiagnostics(),
       () => this.mutableServices.testSourceResolver?.whenReady() ?? Promise.resolve(),
       () => this.updateHistory(),
-      completionTracker
+      completionTracker,
+      {
+        getArtifacts: () => this.artifactActionHandler,
+        current: (env) =>
+          !this.disposed &&
+          this.mutableServices.environmentStore.isCurrentController(
+            env.scope,
+            env.environmentId,
+            env.url
+          ),
+        navigate: (target) =>
+          this.navigateToBuild(
+            target.buildUrl,
+            `${target.jobName} #${target.number}`,
+            undefined,
+            relationshipSelection(target)
+          )
+      }
     );
     this.configure(mutableServices);
     this.actions = new BuildDetailsPanelActions({
       completionTracker,
       controller: this.controller,
-      getArtifactActionHandler: () => this.artifactActionHandler,
+
       getConsoleExporter: () => this.mutableServices.consoleExporter,
       getRefreshHost: () => this.mutableServices.refreshHost,
       getTestSourceNavigationUiService: () => this.mutableServices.testSourceNavigationUiService,
@@ -435,7 +462,7 @@ export class BuildDetailsPanel {
             target.buildUrl,
             `${target.jobName} #${target.number}`,
             undefined,
-            selectedBuildRun({ ...target, result: target.result ?? undefined })
+            relationshipSelection(target)
           );
         }
       },
@@ -495,15 +522,15 @@ export class BuildDetailsPanel {
         this.postCurrentBuildDiagnostics();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("jenkinsWorkbench.buildTooltips.parameters"))
+          this.controller.resetInspection();
         const affectsTestReport = event.affectsConfiguration(
           getTestReportIncludeCaseLogsConfigKey()
         );
-        const affectsCoverage =
-          event.affectsConfiguration(getBuildDetailsCoverageEnabledConfigKey()) ||
-          event.affectsConfiguration(getBuildDetailsCoverageDecorationsEnabledConfigKey());
-        if (!affectsTestReport && !affectsCoverage) {
-          return;
-        }
+        const affectsCoverage = [
+          getBuildDetailsCoverageEnabledConfigKey(),
+          getBuildDetailsCoverageDecorationsEnabledConfigKey()
+        ].some((key) => event.affectsConfiguration(key));
         if (affectsTestReport) {
           this.controller.updateTestReportOptions();
         }
@@ -542,10 +569,10 @@ export class BuildDetailsPanel {
     pipelineNodeSelection?: PipelineNodeSelection,
     navigationLoad?: {
       generation?: number;
-      verifiedSelection?: BuildRunExpectation;
+      verifiedSelection?: PanelRunSelection;
       target?: BuildDetailsNavigationTarget;
       initialDetails?: JenkinsBuildDetails;
-      selectedRun?: BuildRunExpectation;
+      selectedRun?: PanelRunSelection;
     }
   ): Promise<void> {
     const generation = navigationLoad?.generation ?? ++this.navigationGeneration;
@@ -570,7 +597,8 @@ export class BuildDetailsPanel {
     let panelState = mergeBuildDetailsPanelState(
       navigationLoad?.target?.entry.panelState ?? this.serializedState,
       environment,
-      buildUrl
+      buildUrl,
+      !!navigationLoad
     );
     const pipelineLogTarget = toPipelineLogTargetViewModel(pipelineNodeSelection);
     if (pipelineLogTarget) {
@@ -624,7 +652,7 @@ export class BuildDetailsPanel {
       const entry = {
         environment,
         buildUrl,
-        selectedRun: numberedSelection(buildUrl, this.controller.getBuildActionTarget()),
+        selectedRun: this.controller.getSelectedRun(buildUrl),
         label: details.fullDisplayName ?? details.displayName ?? label,
         panelState: this.serializedState
       };
@@ -696,9 +724,7 @@ export class BuildDetailsPanel {
     const environment = this.controller.getEnvironment();
     const buildUrl = this.controller.getBuildUrl();
     const panelState = this.serializedState;
-    const selectedRun = buildUrl
-      ? numberedSelection(buildUrl, this.controller.getBuildActionTarget())
-      : undefined;
+    const selectedRun = buildUrl ? this.controller.getSelectedRun(buildUrl) : undefined;
     if (
       !details ||
       !environment ||
@@ -760,11 +786,17 @@ export class BuildDetailsPanel {
       const initialDetails = await readPanelBuildDetails(() =>
         backend.status.getBuildDetails(environment, buildUrl, {
           includeCauses: true,
+          panel: "summary",
           bypassCache: true
         })
       );
       if (!isCurrentSource()) return;
-      if (selectedRun && !matchesSelectedRun(selectedRun, initialDetails)) {
+      const run = resolvePanelRunTarget(environment, buildUrl, initialDetails);
+      if (
+        !run ||
+        !corroboratesPanelUrl(environment.url, run, initialDetails.url) ||
+        (selectedRun && !matchesPanelSelection(selectedRun, initialDetails))
+      ) {
         throw new Error("Jenkins returned a different run for this build number.");
       }
       await this.load(backend, artifactActionHandler, environment, buildUrl, label, undefined, {
