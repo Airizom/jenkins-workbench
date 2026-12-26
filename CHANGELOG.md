@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.77.0] - 2026-12-26
+
 ### Added
 
 - feat(watch): open the original build, preview its log, or visit Jenkins from watched-job notifications. Review pending inputs in **Build Details** and open **Environment Diagnostics** from polling warnings.
