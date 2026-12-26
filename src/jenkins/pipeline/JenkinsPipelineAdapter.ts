@@ -2,6 +2,14 @@ import { pickFiniteNumber } from "../../shared/numbers";
 import type { JenkinsWorkflowRun, JenkinsWorkflowStage, JenkinsWorkflowStep } from "../types";
 import type { PipelineRun, PipelineStage, PipelineStep } from "./PipelineTypes";
 
+/** Some controllers omit the ID or supply a legacy non-numeric run ID. */
+export function matchesWorkflowNumber(
+  run: JenkinsWorkflowRun | undefined,
+  number: number
+): boolean {
+  return !run?.id || !/^\d+$/.test(run.id) || Number(run.id) === number;
+}
+
 function timing(node: JenkinsWorkflowRun | JenkinsWorkflowStage | JenkinsWorkflowStep) {
   return {
     startTimeMillis: pickFiniteNumber(node.startTimeMillis),
@@ -13,7 +21,11 @@ function timing(node: JenkinsWorkflowRun | JenkinsWorkflowStage | JenkinsWorkflo
 }
 export function toPipelineRun(workflowRun?: JenkinsWorkflowRun): PipelineRun | undefined {
   if (!workflowRun) return;
-  const stages = pickFirstNonEmptyArray(workflowRun.stages);
+  let incomplete = false;
+  const markIncomplete = () => {
+    incomplete = true;
+  };
+  const stages = pickFirstNonEmptyArray(markIncomplete, workflowRun.stages);
   const times = {
     ...timing(workflowRun),
     durationMillis: pickFiniteNumber(workflowRun.durationMillis)
@@ -24,35 +36,51 @@ export function toPipelineRun(workflowRun?: JenkinsWorkflowRun): PipelineRun | u
   return {
     status: normalizeText(workflowRun.status),
     ...times,
-    stages: stages.map((stage, index) => mapStage(stage, index))
+    stages: stages.map((stage, index) => mapStage(stage, index, markIncomplete)),
+    ...(incomplete ? { incomplete: true } : {})
   };
 }
 
-function mapStage(stage: JenkinsWorkflowStage, index: number, parentKey?: string): PipelineStage {
+function mapStage(
+  stage: JenkinsWorkflowStage,
+  index: number,
+  markIncomplete: () => void,
+  parentKey?: string
+): PipelineStage {
   const key = buildStageKey(stage.id ?? stage.name ?? "stage", index, parentKey);
   const steps = getStageSteps(stage);
-  const branches = getStageBranches(stage);
+  const branches = pickFirstNonEmptyArray(
+    markIncomplete,
+    stage.parallelStages,
+    stage.branches,
+    stage.children
+  );
   return {
     key,
     nodeId: normalizeText(stage.id),
     ...timing(stage),
     execNode: normalizeText(stage.execNode),
-    name: typeof stage.name === "string" ? stage.name : "Stage",
+    ...(!normalizeText(stage.name) && { missingName: true }),
+    name: normalizeText(stage.name) ? (stage.name as string) : "Stage",
     status: normalizeText(stage.status),
     durationMillis: pickFiniteNumber(stage.durationMillis, stage.execDurationMillis),
     steps: steps.map((step, stepIndex) => mapStep(step, stepIndex, key)),
-    parallelBranches: branches.map((branch, branchIndex) => mapStage(branch, branchIndex, key))
+    parallelBranches: branches.map((branch, branchIndex) =>
+      mapStage(branch, branchIndex, markIncomplete, key)
+    )
   };
 }
 
 function mapStep(step: JenkinsWorkflowStep, index: number, parentKey: string): PipelineStep {
   const key = buildStageKey(step.id ?? step.name ?? "step", index, parentKey);
+  const descendantNodeIds = workflowChildNodeIds(step);
   return {
     key,
+    ...(descendantNodeIds.length && { descendantNodeIds }),
     nodeId: normalizeText(step.id),
     ...timing(step),
     execNode: normalizeText(step.execNode),
-    name: typeof step.name === "string" ? step.name : "Step",
+    name: normalizeText(step.name) ? (step.name as string) : "Step",
     status: normalizeText(step.status),
     durationMillis: pickFiniteNumber(step.durationMillis, step.execDurationMillis)
   };
@@ -64,17 +92,25 @@ function normalizeText(value?: string): string | undefined {
 }
 
 function getStageSteps(stage: JenkinsWorkflowStage): JenkinsWorkflowStep[] {
-  return pickFirstNonEmptyArray(stage.stageFlowNodes, stage.steps);
+  return pickFirstNonEmptyArray(undefined, stage.stageFlowNodes, stage.steps);
 }
 
-function getStageBranches(stage: JenkinsWorkflowStage): JenkinsWorkflowStage[] {
-  return pickFirstNonEmptyArray(stage.parallelStages, stage.branches, stage.children);
-}
-
-function pickFirstNonEmptyArray<T>(...candidates: Array<T[] | undefined>): T[] {
+function pickFirstNonEmptyArray<T>(
+  onMalformed: (() => void) | undefined,
+  ...candidates: Array<T[] | undefined>
+): T[] {
   for (const candidate of candidates) {
-    if (Array.isArray(candidate) && candidate.length > 0) {
-      return candidate.filter((node) => node && typeof node === "object");
+    if (candidate == null) continue;
+    if (!Array.isArray(candidate)) {
+      onMalformed?.();
+      continue;
+    }
+    if (candidate.length > 0) {
+      const entries = candidate.filter(
+        (node) => node && typeof node === "object" && !Array.isArray(node)
+      );
+      if (entries.length !== candidate.length) onMalformed?.();
+      return entries;
     }
   }
   return [];
@@ -84,4 +120,24 @@ function buildStageKey(base: string, index: number, parentKey?: string): string 
   const sanitized = normalizeText(base) ?? "stage";
   const suffix = `${sanitized}-${index}`;
   return parentKey ? `${parentKey}::${suffix}` : `stage::${suffix}`;
+}
+
+/** Match stage-log discovery, retaining duplicate claims until ownership is checked. */
+export function workflowChildNodeIds(node: JenkinsWorkflowStage): string[] {
+  const ids: string[] = [];
+  function visit(parent: JenkinsWorkflowStage) {
+    const branches = pickFirstNonEmptyArray(
+      undefined,
+      parent.parallelStages,
+      parent.branches,
+      parent.children
+    );
+    for (const child of [...getStageSteps(parent), ...branches]) {
+      const id = normalizeText(child.id);
+      if (id) ids.push(id);
+      visit(child);
+    }
+  }
+  visit(node);
+  return ids;
 }

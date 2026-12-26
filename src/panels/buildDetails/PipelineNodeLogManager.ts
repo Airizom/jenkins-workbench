@@ -1,7 +1,10 @@
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { BuildDetailsConsoleBackend } from "./BuildDetailsBackend";
 import { PipelineNodeLogFetcher } from "./PipelineNodeLogFetcher";
-import { PipelineStageLogAggregator } from "./PipelineStageLogAggregator";
+import {
+  PipelineStageLogAggregator,
+  type PipelineStageLogAggregatorOptions
+} from "./PipelineStageLogAggregator";
 import {
   normalizePipelineLogTarget,
   type PipelineLogTargetViewModel,
@@ -27,6 +30,8 @@ export interface PipelineNodeLogManagerOptions {
   getRefreshIntervalMs: () => number;
   formatError: (error: unknown) => string;
   callbacks: PipelineNodeLogManagerCallbacks;
+  verifyRun?: () => Promise<void>;
+  validateStageNodes?: PipelineStageLogAggregatorOptions["validateStageNodes"];
 }
 
 export class PipelineNodeLogManager {
@@ -38,17 +43,24 @@ export class PipelineNodeLogManager {
   private pollInFlight = false;
   private consecutiveFetchFailures = 0;
   private queuedFetchInitial: boolean | undefined;
-  private disposed = false;
+  private readonly lifetime = new AbortController();
+  private get disposed() {
+    return this.lifetime.signal.aborted;
+  }
   private paused = false;
   private generation = 0;
   constructor(private readonly options: PipelineNodeLogManagerOptions) {
     const sharedOptions = {
+      signal: this.lifetime.signal,
       backend: options.backend,
       environment: options.environment,
       buildUrl: options.buildUrl
     };
     this.nodeLogFetcher = new PipelineNodeLogFetcher(sharedOptions);
-    this.stageLogAggregator = new PipelineStageLogAggregator(sharedOptions);
+    this.stageLogAggregator = new PipelineStageLogAggregator({
+      ...sharedOptions,
+      validateStageNodes: options.validateStageNodes
+    });
   }
 
   selectTarget(target: PipelineLogTargetViewModel): void {
@@ -106,7 +118,7 @@ export class PipelineNodeLogManager {
   }
 
   dispose(): void {
-    this.disposed = true;
+    this.lifetime.abort();
     this.clear();
   }
 
@@ -129,6 +141,12 @@ export class PipelineNodeLogManager {
     this.pollInFlight = true;
     let retryAfterFailure = false;
     try {
+      // Timers, retries and manual selections can run long after the
+      // workflow snapshot. Never mix batches from different numbered runs.
+      if (this.options.verifyRun) {
+        await this.options.verifyRun();
+        if (generation !== this.generation || this.disposed || this.paused) return;
+      }
       const log =
         target.kind === "stage"
           ? await this.stageLogAggregator.fetch(target, initial)
@@ -173,6 +191,7 @@ export class PipelineNodeLogManager {
     initial: boolean
   ): Promise<PipelineNodeLogViewModel | undefined> {
     const result = await this.nodeLogFetcher.fetch(target, initial, this.cache.get(target.key));
+    if (this.disposed) return;
     if (result.cachedLog && result.appendHtml) {
       this.remember(result.cachedLog);
       this.options.callbacks.onAppendHtml(target.key, result.appendHtml);

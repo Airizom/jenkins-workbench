@@ -2,6 +2,7 @@ import { copyBuildSummary } from "../../jenkins/BuildSummaryProvenance";
 import type { PendingInputAction } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsTestReportOptions } from "../../jenkins/JenkinsTestReportOptions";
+import { matchesWorkflowNumber } from "../../jenkins/pipeline/JenkinsPipelineAdapter";
 import type {
   JenkinsBuildDetails,
   JenkinsConsoleTextTail,
@@ -44,6 +45,7 @@ export interface BuildDetailsStatusChange {
 
 export interface BuildDetailsPollingCallbacks {
   hasPendingSelection?(): boolean;
+  hasLinkedPipelineRun?(): boolean;
   getBuilding(): boolean | undefined;
   mergeLiveDetails(
     details: JenkinsBuildDetails,
@@ -249,6 +251,11 @@ export class BuildDetailsPollingController {
     };
   }
 
+  private async readWorkflow(run: PanelRunTarget) {
+    const workflow = await this.statusBackend.getWorkflowRun(this.environment, run.buildUrl, run);
+    return matchesWorkflowNumber(workflow, run.buildNumber) ? workflow : undefined;
+  }
+
   async fetchWorkflowRunWithCallbacks(isCurrent: () => boolean): Promise<void> {
     if (this.disposed || !isCurrent()) {
       return;
@@ -258,11 +265,7 @@ export class BuildDetailsPollingController {
     const canApply = () => current() && isCurrent();
     this.callbacks.onWorkflowFetchStart?.();
     try {
-      const workflowRun = await this.statusBackend.getWorkflowRun(
-        this.environment,
-        run.buildUrl,
-        run
-      );
+      const workflowRun = await this.readWorkflow(run);
       if (!canApply()) return;
       this.callbacks.onWorkflowRun(workflowRun);
       this.workflowRetryPending = false;
@@ -310,7 +313,7 @@ export class BuildDetailsPollingController {
     const workflow = status.then(
       ({ details, runTarget }) =>
         runTarget && !this.disposed && !this.callbacks.hasNewerDisplayedDetails?.(details)
-          ? this.statusBackend.getWorkflowRun(this.environment, runTarget.buildUrl, runTarget)
+          ? this.readWorkflow(runTarget)
           : undefined,
       () => undefined
     );
@@ -543,6 +546,27 @@ export class BuildDetailsPollingController {
           return;
         }
         this.terminalRetries++;
+        // Delayed workflow-only retries have no accompanying status read.
+        // Reconfirm a linked run before using its node IDs after the delay.
+        if (this.callbacks.hasLinkedPipelineRun?.()) {
+          try {
+            const verified = await this.readOrdered(() => this.readSummary(target.buildUrl));
+            if (!this.isPollCurrent(pollGeneration)) return;
+            if (
+              this.callbacks.hasNewerDisplayedDetails?.(verified) ||
+              target !== this.callbacks.getRunTarget()
+            ) {
+              this.stop();
+              return;
+            }
+          } catch {
+            if (this.isPollCurrent(pollGeneration)) {
+              this.callbacks.onErrors([RUN_CONFLICT_WARNING], true);
+              this.stop();
+            }
+            return;
+          }
+        }
         await this.fetchWorkflowRunWithCallbacks(
           () => this.isPollCurrent(pollGeneration) && this.callbacks.getBuilding() === false
         );
@@ -661,11 +685,7 @@ export class BuildDetailsPollingController {
         const workflowStart = Date.now();
         this.callbacks.onWorkflowFetchStart?.();
         try {
-          workflowRun = await this.statusBackend.getWorkflowRun(
-            this.environment,
-            run.buildUrl,
-            run
-          );
+          workflowRun = await this.readWorkflow(run);
           if (!isCurrent()) {
             if (this.isPollCurrent(pollGeneration)) this.scheduleNextPoll();
             this.deliverStaleCompletion(completedNow, details);

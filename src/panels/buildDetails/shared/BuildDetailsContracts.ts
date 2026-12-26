@@ -17,6 +17,7 @@ export interface BuildFailureArtifact {
 export type ArtifactAction = "preview" | "download";
 
 export interface PipelineStageStepViewModel {
+  descendantNodeIds?: string[];
   key: string;
   nodeId?: string;
   logTarget?: PipelineLogTargetViewModel;
@@ -60,7 +61,7 @@ export function normalizePipelineLogTarget(value: unknown): PipelineLogTargetVie
   }
   const key = typeof value.key === "string" ? value.key.trim() : "";
   const kind = isPipelineLogTargetKind(value.kind) ? value.kind : undefined;
-  const name = typeof value.name === "string" ? value.name.trim() : "";
+  const name = typeof value.name === "string" && value.name.trim() ? value.name : "";
   const nodeId = typeof value.nodeId === "string" ? value.nodeId.trim() || undefined : undefined;
   const childNodeIds = Array.isArray(value.childNodeIds)
     ? uniqueNonEmptyStrings(value.childNodeIds)

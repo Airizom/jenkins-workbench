@@ -8,6 +8,12 @@ import type { BaselineEvidence } from "../../../history/HistoryBaseline";
 import { decodeJenkinsJobName } from "../../../jenkins/JenkinsJobNames";
 import { parseJobUrl } from "../../../jenkins/urls";
 import { isPlainRecord } from "../../../shared/runtimeGuards";
+import {
+  isBuildNumber,
+  normalizeStageUi,
+  type StageMatrix,
+  type StageUiState
+} from "./StageHistoryContracts";
 
 export const HISTORY_STATUSES = [
   "idle",
@@ -47,6 +53,7 @@ export interface HistoryViewModel {
     build: HistoryBuild["build"];
     report: { status: HistoryBuild["report"]["status"]; message?: string; truncated?: boolean };
   }>;
+  stages?: StageMatrix;
   tests: TestHistory[];
   evidence: Record<string, FailureEvidence>;
   selectedBuild?: number;
@@ -67,7 +74,10 @@ export const HISTORY_FILTERS = [
   "baseline"
 ] as const;
 export type HistoryFilter = (typeof HISTORY_FILTERS)[number];
+export type HistoryViewName = "tests" | "stages";
 export interface HistoryUiState {
+  view: HistoryViewName;
+  stages: StageUiState;
   count: HistoryWindowSize;
   search: string;
   filter: HistoryFilter;
@@ -80,6 +90,8 @@ export interface HistoryUiState {
 export function normalizeHistoryUi(value: unknown): HistoryUiState {
   const state = isPlainRecord(value) ? value : {};
   return {
+    view: state.view === "stages" ? "stages" : "tests",
+    stages: normalizeStageUi(state.stages),
     count: isHistoryWindowSize(state.count) ? state.count : 20,
     search: typeof state.search === "string" ? state.search.slice(0, 1000) : "",
     filter: (HISTORY_FILTERS as readonly unknown[]).includes(state.filter)
@@ -113,18 +125,40 @@ const HISTORY_ACTIONS = [
 export type HistoryAction = {
   type: "historyAction";
   revision: number;
-  action: (typeof HISTORY_ACTIONS)[number];
-  value?: number;
-};
+} & (
+  | { action: (typeof HISTORY_ACTIONS)[number]; value?: number }
+  | { action: "view"; view: HistoryViewName }
+  | { action: "openStage"; value: number; key: string }
+  | { action: "compareStages"; value: number; other: number }
+);
 export function isHistoryAction(value: unknown): value is HistoryAction {
-  return (
-    isPlainRecord(value) &&
-    value.type === "historyAction" &&
-    Number.isSafeInteger(value.revision) &&
-    (HISTORY_ACTIONS as readonly string[]).includes(String(value.action)) &&
-    (value.value === undefined ||
-      (typeof value.value === "number" && Number.isSafeInteger(value.value)))
-  );
+  if (
+    !isPlainRecord(value) ||
+    value.type !== "historyAction" ||
+    !isBuildNumber(value.revision) ||
+    typeof value.action !== "string"
+  )
+    return false;
+  switch (value.action) {
+    case "view":
+      return value.view === "tests" || value.view === "stages";
+    case "openStage":
+      return isBuildNumber(value.value) && typeof value.key === "string" && value.key.length > 0;
+    case "compareStages":
+      return (
+        isBuildNumber(value.value) && isBuildNumber(value.other) && value.value !== value.other
+      );
+    case "window":
+      return isHistoryWindowSize(value.value);
+    case "selectBuild":
+    case "compare":
+    case "openBuild":
+      return isBuildNumber(value.value);
+    default:
+      return (
+        (HISTORY_ACTIONS as readonly string[]).includes(value.action) && value.value === undefined
+      );
+  }
 }
 export const emptyHistory = (): HistoryViewModel => ({
   type: "historyUpdate",

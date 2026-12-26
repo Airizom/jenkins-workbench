@@ -171,7 +171,9 @@ Downstream discovery checks configured downstream jobs first, then other accessi
 
 ![Job History panel for a branch: an automatically detected main baseline, build success rate, and per-test failure rates with new and still-failing labels.](docs/images/history.png)
 
-Open **Jenkins: Open Job History** from the Command Palette or a job/branch context menu. A multibranch parent prompts for a branch. The panel shows the latest 20 completed builds by default; choose 10, 20, or 50, search tests, or select a build to inspect its baseline evidence. Build and test outcome links open Build Details. Comparing two rows uses the lower build number as the baseline. **Compare with baseline** uses the selected build as the target.
+Open **Jenkins: Open Job History** from the Command Palette or a job/branch context menu. A multibranch parent prompts for a branch. Choose 10, 20 (default), or 50 completed builds. In **Builds & Tests**, search tests or select a build to inspect its baseline evidence. Switch to [**Stages**](#pipeline-stage-history) to trace failures and slowdowns across runs.
+
+Build and test outcome links open Build Details. Comparing two rows uses the lower build number as the baseline. **Compare with baseline** uses the selected build as the target.
 
 For a verified sibling branch or a custom baseline job, use **Actions… → Open Job History** to change the selection. Refresh, Swap sides, and both Open Details actions remain available. Editing and sharing a pair directly in Build Compare requires two runs of the same job.
 
@@ -182,9 +184,25 @@ Build Details loads history separately when a visible, completed build has faili
 - Baseline detection prefers a sibling `main`, then `master`, in a verified multibranch project. **Select baseline** saves an override for that project or standalone job in its environment's scope; **Reset baseline** restores detection. The baseline build must have completed before the inspected build started. A matching failing test does not prove an identical error or root cause.
 - Job success rate is `SUCCESS / (SUCCESS + UNSTABLE + FAILURE)`. Duration values and the median use those same results. Aborted and not-built runs appear separately. Test failure rate is `failed / (passed + failed)`; skipped and unavailable observations do not count as passes.
 
-History lookup stops after 500 build summaries per job. The panel shows sample sizes, unavailable reports, and lookup truncation. Historical requests omit logs, use at most three concurrent report/list requests per environment, and reuse a bounded five-minute in-memory report cache. Hidden panels stop scheduling work. Refresh reloads the selected window; history reports are not persisted to disk.
+History lookup stops after 500 build summaries per job. The panel shows sample sizes, unavailable reports, and lookup truncation. Build lists, test reports, and workflows share a limit of three concurrent history requests per environment. Workbench caches eligible reports and workflows in memory for up to five minutes. Hiding the panel stops collection. **Refresh history** reloads the selected window.
 
 Large suites use a bounded active sample of 50,000 observations, divided across the chosen window, and at most 5,000 distinct displayed tests. Failing cases take priority within each report. The panel discloses truncation and treats omitted observations as unavailable.
+
+#### Pipeline Stage History
+
+In **Job History → Stages**, read down a column to trace one stage across builds, newest first. Search by stage name or combine **Failures** and **Slowdowns** to find stages with both problems. Use the arrow keys to move between cells. Hover or focus a cell for timing and status details.
+
+Select a build number to open Build Details, or a linked cell to open that stage’s log in **Pipeline**. Log links require Jenkins to confirm the build’s queue ID or, when unavailable, its start timestamp. To compare two runs, check both rows and choose **Compare**. The older run becomes the baseline.
+
+- **Failure rate** divides failures by all unambiguous completed successes, failures, and unstable outcomes for that stage. The median uses valid durations from those observations.
+- **Intermittent** requires two or more changes between success and failure in an uninterrupted sequence, such as success → failure → success. Any other outcome breaks the sequence.
+- **Slowdowns** use the median of at least three earlier eligible durations in the selected window. The current duration must exceed that median by at least 15 seconds and 10%. A zero median uses the 15-second threshold alone.
+
+Stage paths distinguish nested stages and parallel branches. Reordering preserves a stage’s column. Renaming a stage or moving it under a different parent creates a separate column. Repeated names under the same parent can make matches ambiguous. Workbench excludes ambiguous or incomplete observations from statistics.
+
+**Absent** means a complete workflow omitted the stage. **Skipped** means Jenkins explicitly reported it did not run. Missing workflow data leaves the status unavailable. Some Declarative pipelines report a previous failure on a skipped stage. Build Details can check the console for this case, but stage history uses only Jenkins’ workflow data.
+
+The matrix requires a Pipeline job, the Pipeline REST API plugin, and permission to read the builds. Selecting or restoring **Stages** requests `wfapi/describe` for each uncached build. Results appear progressively. Collecting history never downloads logs.
 
 ### Replay with a Local Jenkinsfile
 
@@ -764,7 +782,7 @@ Workspace-only data in other workspaces is moved the next time the extension act
 
 | Command | Description |
 |---------|-------------|
-| `Jenkins: Open Job History` | Inspect recent builds, failure rates, and baselines for a job or branch |
+| `Jenkins: Open Job History` | Inspect recent builds, test failures, stage timings, and baselines for a job or branch |
 | `Jenkins: View Job Config` | Open the selected job or pipeline's `config.xml` in a read-only preview |
 | `Jenkins: Update Job Config` | Open an editable draft of `config.xml`, show a diff, validate XML, and submit with confirmation |
 | `Jenkins: Submit Job Config` | Submit the active job config draft after validation and confirmation |

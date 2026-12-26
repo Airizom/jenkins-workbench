@@ -79,32 +79,56 @@ export class JenkinsBuildDataOperations {
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     limit: number,
-    options?: BuildListFetchOptions
+    options: BuildListFetchOptions = {}
   ): Promise<JenkinsBuild[]> {
-    const detailLevel = options?.detailLevel ?? "summary";
-    const includeParameters = options?.includeParameters ?? false;
-    const includeDescription = options?.includeDescription ?? false;
-    const bypassCache = options?.bypassCache ?? false;
+    const detailLevel = options.detailLevel ?? "summary";
+    const includeParameters = options.includeParameters ?? false;
+    const includeDescription = options.includeDescription ?? false;
+    const bypassCache = options.bypassCache ?? false;
     const client = await this.context.getClient(environment);
     const load = () =>
       client.getBuilds(jobUrl, limit, {
-        offset: options?.offset,
-        ...(options?.requireHistoryPage && { requireHistoryPage: true }),
-        ...(options?.signal && { signal: options.signal }),
+        offset: options.offset,
+        ...(options.requireHistoryPage && { requireHistoryPage: true }),
+        ...(options.signal && { signal: options.signal }),
         includeDetails: detailLevel === "details",
         includeRevisions: detailLevel === "revisions",
         includeParameters,
         includeDescription
       });
     // An abortable or strict page cannot share a pending load with other consumers.
-    if (bypassCache || options?.requireHistoryPage || options?.signal) {
+    if (
+      options.requireHistoryPage ||
+      (!options.cacheHistoryPage && (bypassCache || options.signal))
+    ) {
       return load();
     }
-    const rangeKind = options?.offset === undefined ? "recent" : `paged-${options.offset}`;
+    const rangeKind = options.offset === undefined ? "recent" : `paged-${options.offset}`;
     const descriptionKind = includeDescription ? "-desc" : "";
     const cacheKind = `builds-${detailLevel}-${includeParameters ? "params" : "noparams"}${descriptionKind}-${limit}-${rangeKind}`;
     const cacheKey = await this.context.buildCacheKey(environment, cacheKind, jobUrl);
+    if (options.cacheHistoryPage && (options.signal || bypassCache)) {
+      return this.loadHistoryPage(cacheKey, load, options);
+    }
     return this.context.getCache().getOrLoad(cacheKey, load, this.context.getCacheTtlMs());
+  }
+
+  private async loadHistoryPage(
+    cacheKey: string,
+    load: () => Promise<JenkinsBuild[]>,
+    options: BuildListFetchOptions
+  ): Promise<JenkinsBuild[]> {
+    const cache = this.context.getCache();
+    options.signal?.throwIfAborted();
+    if (options.bypassCache) cache.delete(cacheKey);
+    const cached = cache.get<JenkinsBuild[]>(cacheKey);
+    if (cached) return cached;
+    return cache.withWriteGuard([cacheKey], async (writer) => {
+      const builds = await load();
+      options.signal?.throwIfAborted();
+      writer.set(cacheKey, builds, this.context.getCacheTtlMs());
+      return builds;
+    });
   }
 
   async getComparisonPredecessor(
@@ -197,26 +221,36 @@ export class JenkinsBuildDataOperations {
   async getWorkflowRun(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    run?: Pick<JenkinsBuildDetails, "queueId" | "result">
+    run?: Pick<JenkinsBuildDetails, "queueId" | "result">,
+    options?: { signal?: AbortSignal; bypassCache?: boolean }
   ): Promise<JenkinsWorkflowRun | undefined> {
+    const signal = options?.signal;
+    signal?.throwIfAborted();
     const unsupportedKey = await this.context.buildRunCacheKey(
       environment,
       "wfapi-unsupported",
       buildUrl,
       run
     );
-    if (!unsupportedKey) {
+    signal?.throwIfAborted();
+    const fetch = async () => {
       const client = await this.context.getClient(environment);
-      return callOptionalBuildEndpoint(() => client.getWorkflowRun(buildUrl));
-    }
-    if (this.context.getCache().has(unsupportedKey)) {
+      signal?.throwIfAborted();
+      const run = await client.getWorkflowRun(buildUrl, signal);
+      signal?.throwIfAborted();
+      return run;
+    };
+    if (!unsupportedKey) return callOptionalBuildEndpoint(fetch);
+    if (!options?.bypassCache && this.context.getCache().has(unsupportedKey)) {
       return undefined;
     }
     return this.context.getCache().withWriteGuard([unsupportedKey], async (cache) => {
-      const client = await this.context.getClient(environment);
       try {
-        return await client.getWorkflowRun(buildUrl);
+        const run = await fetch();
+        cache.delete(unsupportedKey);
+        return run;
       } catch (error) {
+        signal?.throwIfAborted();
         if (error instanceof JenkinsRequestError && error.statusCode === 404) {
           cache.set(unsupportedKey, true, this.context.getCacheTtlMs());
           return undefined;

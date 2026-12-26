@@ -279,3 +279,22 @@ describe("Build Details outgoing messages", () => {
     }
   });
 });
+
+it("admits only valid linked run observations for persistence", () => {
+  const message = {
+    type: "retainPipelineRun",
+    loadToken: 1,
+    buildNumber: 2,
+    timestamp: 1000,
+    queueId: 17
+  };
+  assert.deepEqual(parseBuildDetailsOutgoingMessage(message), message);
+  for (const invalid of [
+    { loadToken: -1 },
+    { buildNumber: 1.2 },
+    { timestamp: 0 },
+    { queueId: "17" },
+    { queueId: undefined, timestamp: undefined }
+  ])
+    assert.equal(parseBuildDetailsOutgoingMessage({ ...message, ...invalid }), undefined);
+});

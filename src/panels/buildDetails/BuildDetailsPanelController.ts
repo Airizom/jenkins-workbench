@@ -31,6 +31,7 @@ import type {
 import { BuildDetailsPanelRuntime } from "./BuildDetailsPanelRuntime";
 import { BuildDetailsPanelState, type PipelineRestartAvailability } from "./BuildDetailsPanelState";
 import { BuildDetailsPanelView } from "./BuildDetailsPanelView";
+import { buildPipelineStagesViewModel } from "./BuildDetailsPipelineViewModel";
 import type {
   BuildDetailsInitialState,
   BuildDetailsPollingController
@@ -49,6 +50,13 @@ import type {
 } from "./shared/BuildDetailsContracts";
 import { EMPTY_BUILD_NAVIGATION } from "./shared/BuildDetailsContracts";
 import type { BuildDetailsOutgoingMessage } from "./shared/BuildDetailsPanelMessages";
+import {
+  hasSavedPipelineLink,
+  isBuildDetailsPanelState,
+  withoutPipelineLink,
+  withPipelineRunEvidence
+} from "./shared/BuildDetailsPanelWebviewState";
+import { pipelineLogRun, resolvePipelineLogTarget } from "./shared/PipelineLogTargetResolution";
 
 export type {
   BuildDetailsPanelControllerAccess,
@@ -59,7 +67,10 @@ export type {
 type BuildDetailsResolvedAssets = Parameters<BuildDetailsPanelView["renderBuildDetails"]>[1];
 
 export class BuildDetailsPanelController implements BuildDetailsPanelControllerAccess {
-  private readonly state = new BuildDetailsPanelState();
+  private readonly state = new BuildDetailsPanelState(
+    () => this.handleStatusRejected(),
+    () => this.postLinkedIdentity()
+  );
   private readonly view: BuildDetailsPanelView;
   private readonly inspection?: InspectionCoordinator;
   private readonly relationships: BuildRelationshipsController;
@@ -70,7 +81,9 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
   private readonly loadTracker: PanelLoadTracker;
   private backend?: BuildDetailsBackend;
   private pollingController?: BuildDetailsPollingController;
+  private logTargetToken?: number;
   private pipelineNodeLogManager?: PipelineNodeLogManager;
+  private linkedLogRefresh?: number;
   private pendingInputProvider?: BuildDetailsPendingInputProvider;
   private initialActivation?: BuildDetailsInitialActivation;
   private embeddedConsole?: ConsoleSnapshotResult;
@@ -298,10 +311,51 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
   }
 
   selectPipelineLogTarget(target: PipelineLogTargetViewModel): void {
-    this.pipelineNodeLogManager?.selectTarget(target);
+    const current = resolvePipelineLogTarget(
+      buildPipelineStagesViewModel(this.state.currentPipelineRun),
+      target
+    );
+    if (
+      !current ||
+      (this.state.hasPipelineLink && (!this.state.linkedPipelineRun || !this.state.actionRun))
+    ) {
+      if (this.state.hasPipelineLink) this.reportMissingPipelineLog();
+      return;
+    }
+    this.logTargetToken = this.state.actionTargetToken;
+    // An unsuccessful reveal can be followed by a successful automatic
+    // activation retry, without another visibility change.
+    if (
+      !this.pipelineNodeLogManager &&
+      this.state.linkedPipelineRun &&
+      this.linkedLogRefresh === undefined &&
+      !this.state.awaitingVerification &&
+      this.view.isVisible()
+    )
+      this.replacePipelineLogManager();
+    if (this.pipelineNodeLogManager) {
+      const errors = this.state.setLinkedLogError(undefined);
+      if (errors) this.view.postErrors(errors);
+      this.pipelineNodeLogManager.selectTarget(current);
+    } else if (this.state.linkedPipelineRun) {
+      // A visibility refresh is verifying the run. Retain the latest user
+      // selection instead of resuming an earlier target when it completes.
+      const log = { target: current, text: "", truncated: false, loading: true };
+      this.state.setPipelineNodeLog(log);
+      this.view.postMessage({ type: "setPipelineNodeLog", log });
+    }
+  }
+
+  private reportMissingPipelineLog(): void {
+    this.clearPipelineLogTarget();
+    this.state.setLinkedLogError(
+      "The requested pipeline node could not be verified. Its log is unavailable."
+    );
+    this.view.postErrors(this.state.currentErrors);
   }
 
   clearPipelineLogTarget(): void {
+    this.logTargetToken = undefined;
     this.pipelineNodeLogManager?.clear();
     this.state.clearPipelineNodeLog();
     this.view.postMessage({
@@ -331,7 +385,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     buildUrl: string,
     options?: BuildDetailsPanelLoadOptions
   ): Promise<BuildDetailsPanelLoadResult> {
-    const token = this.prepareLoad(backend, environment, buildUrl, options?.selectedRun);
+    const token = this.prepareLoad(backend, environment, buildUrl, options);
 
     const assets = this.view.resolveAssetsAndRenderLoading({
       nonce: this.state.currentNonce,
@@ -343,7 +397,10 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
 
     this.hydratingVerifiedSelection = !!options?.verifiedSelection;
     const target: BuildDetailsLoadTarget = { backend, environment, buildUrl };
-    this.pipelineNodeLogManager = this.createPipelineNodeLogManager(target);
+    // Linked logs use the same verified numbered URL as workflow loading.
+    // Defer their manager until a status read has established that URL.
+    if (!this.state.hasPipelineLink)
+      this.pipelineNodeLogManager = this.createPipelineNodeLogManager(target);
     this.pollingController = this.createPollingController(target, token);
 
     // Wait for test-source availability (Git API initialization) alongside the initial fetch so
@@ -374,14 +431,24 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     backend: BuildDetailsBackend,
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    selectedRun?: BuildDetailsPanelLoadOptions["selectedRun"]
+    options?: BuildDetailsPanelLoadOptions
   ): number {
+    const panelState = isBuildDetailsPanelState(options?.panelState)
+      ? options.panelState
+      : undefined;
+    const saved = panelState?.pipelineRun;
     const token = this.loadTokenTracker.next();
     this.hydratingVerifiedSelection = false;
     this.disposeLoadScopedResources();
     this.backend = backend;
     this.loadTracker.resetLoadingRequests();
-    this.state.resetForLoad(environment, buildUrl, createNonce(), selectedRun);
+    this.state.resetForLoad(
+      environment,
+      buildUrl,
+      createNonce(),
+      (saved && pipelineLogRun(saved, options?.selectedRun)) ?? options?.selectedRun,
+      !!panelState && hasSavedPipelineLink(panelState)
+    );
     this.diagnosticConsoleSync.reset();
     this.embeddedConsole = undefined;
     this.readyDocuments.clear();
@@ -397,6 +464,8 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     this.pollingController = undefined;
     this.pipelineNodeLogManager?.dispose();
     this.pipelineNodeLogManager = undefined;
+    this.logTargetToken = undefined;
+    this.linkedLogRefresh = undefined;
     this.runtime.dispose();
   }
 
@@ -453,6 +522,11 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
         );
       }
       this.view.setTitle(resolveInitialPanelTitle(details, options?.label));
+      const linked = this.state.linkedPipelineRun;
+      const panelState =
+        linked && isBuildDetailsPanelState(options?.panelState)
+          ? withPipelineRunEvidence(options.panelState, linked)
+          : options?.panelState;
       this.view.renderBuildDetails(
         {
           ...buildInitialBuildDetailsViewModel(
@@ -465,7 +539,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
           navigation: this.navigation
         },
         assets,
-        { nonce: this.state.currentNonce, panelState: options?.panelState }
+        { nonce: this.state.currentNonce, panelState }
       );
       this.embeddedConsole = snapshot;
       if (
@@ -474,6 +548,19 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
         !this.state.hasNewerDisplayedDetails(initialState.details)
       )
         this.runtime.onBuildDetailsApplied(initialState.details);
+    });
+  }
+
+  private postLinkedIdentity(): void {
+    const run = this.state.linkedPipelineRun;
+    if (!run || !this.readyDocuments.size) return;
+    const { buildNumber, queueId, timestamp } = run;
+    this.postMessage({
+      type: "retainPipelineRun",
+      loadToken: this.loadTokenTracker.current,
+      buildNumber,
+      queueId,
+      timestamp
     });
   }
 
@@ -492,6 +579,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     this.readyDocuments.add(documentId);
     const generation = this.readyDocuments.size;
     this.runtime.postStateUpdate(true);
+    this.postLinkedIdentity();
     this.view.postErrors(this.state.currentErrors);
     // React starts each new document from the HTML's original model. Re-seed a
     // recreated document and its progressive cursors together, even on the same load.
@@ -559,13 +647,43 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     if (this.hydratingVerifiedSelection) return;
     this.inspection?.clear();
     this.relationships.handleHidden();
-    this.pipelineNodeLogManager?.pause();
+    if (this.state?.linkedPipelineRun) this.suspendLinkedLog();
+    else this.pipelineNodeLogManager?.pause();
     this.runtime.handlePanelHidden(this.loadTokenTracker.current);
+  }
+
+  private suspendLinkedLog(): void {
+    // A paused aggregation can still discover children. Retire it before
+    // a status refresh, including a focus change between visible editors.
+    this.pipelineNodeLogManager?.dispose();
+    this.pipelineNodeLogManager = undefined;
+  }
+
+  private resumePipelineLog(): void {
+    if (this.state?.linkedPipelineRun) {
+      this.replacePipelineLogManager();
+      const target = this.state.pipelineNodeLog.target;
+      if (
+        target &&
+        !this.state.awaitingVerification &&
+        this.logTargetToken === this.state.actionTargetToken
+      )
+        this.selectPipelineLogTarget(target);
+      else if (target) this.reportMissingPipelineLog();
+    } else if (
+      this.logTargetToken === undefined ||
+      (!this.state.awaitingVerification && this.logTargetToken === this.state.actionTargetToken)
+    )
+      this.pipelineNodeLogManager?.resume();
   }
 
   async handlePanelVisible(): Promise<void> {
     if (this.hydratingVerifiedSelection) return;
     const loadingRequest = this.beginLoading();
+    if (this.state?.linkedPipelineRun) {
+      this.linkedLogRefresh = loadingRequest;
+      this.suspendLinkedLog();
+    }
     try {
       // Replace a retained document's prior parameter generation before
       // any network request, even if Jenkins is currently unreachable.
@@ -575,9 +693,10 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
       // handlePanelHidden already paused node logs and they must stay paused.
       if (stillVisible && this.view.isVisible()) {
         if (this.inspection) this.runtime.postStateUpdate();
-        this.pipelineNodeLogManager?.resume();
+        this.resumePipelineLog();
       }
     } finally {
+      if (this.linkedLogRefresh === loadingRequest) this.linkedLogRefresh = undefined;
       this.endLoading(loadingRequest);
     }
   }
@@ -595,12 +714,17 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
       return;
     }
     const selectedRun = retainedSelection(this.state, buildUrl);
-    await this.load(
-      backend,
-      environment,
-      buildUrl,
-      selectedRun ? { ...options, selectedRun } : options
-    );
+    let next = options;
+    const saved = options?.panelState;
+    if (isBuildDetailsPanelState(saved) && hasSavedPipelineLink(saved)) {
+      next = {
+        ...options,
+        panelState: this.state.linkedPipelineRun
+          ? withPipelineRunEvidence(saved, this.state.linkedPipelineRun)
+          : withoutPipelineLink(saved)
+      };
+    }
+    await this.load(backend, environment, buildUrl, selectedRun ? { ...next, selectedRun } : next);
   }
 
   private publishErrors(): void {
@@ -610,8 +734,45 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
     }
   }
 
+  private handleStatusRejected(): void {
+    this.retireStalePipelineLog();
+    // A batch can fail verification after the user already closed the log.
+    if (this.state.linkedPipelineRun && this.state.currentDetails) this.runtime.postStateUpdate();
+  }
+
+  private retireStalePipelineLog(): void {
+    // A numbered URL can be reused during the same panel load. Retire the
+    // old manager, including its log cache and any outstanding requests.
+    if (this.logTargetToken !== undefined && this.logTargetToken !== this.state.actionTargetToken) {
+      this.replacePipelineLogManager();
+      this.clearPipelineLogTarget();
+      if (this.state.linkedPipelineRun) {
+        this.state.setLinkedLogError(
+          "The selected build could not be verified. Its stage log is unavailable."
+        );
+        this.view.postErrors(this.state.currentErrors);
+      }
+    }
+  }
+
+  private replacePipelineLogManager(): void {
+    this.pipelineNodeLogManager?.dispose();
+    this.pipelineNodeLogManager = undefined;
+    const { environment, currentBuildUrl: buildUrl } = this.state;
+    if (this.state.hasPipelineLink && (!this.state.linkedPipelineRun || !this.state.actionRun))
+      return;
+    if (this.backend && environment && buildUrl) {
+      this.pipelineNodeLogManager = this.createPipelineNodeLogManager({
+        backend: this.backend,
+        environment,
+        buildUrl
+      });
+    }
+  }
+
   private handleBuildDetailsChanged(details: JenkinsBuildDetails): void {
     const polling = this.pollingController;
+    this.retireStalePipelineLog();
     const consoleChange = polling?.selectConsoleRun(this.state.currentDetails);
     if (consoleChange === "replacement") {
       this.diagnosticConsoleSync.reset();

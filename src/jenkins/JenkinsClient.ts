@@ -156,8 +156,8 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getFolderJobs(folderUrl: string): Promise<JenkinsJob[]> {
-    return this.jobsApi.getFolderJobs(folderUrl);
+  async getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
+    return this.jobsApi.getFolderJobs(folderUrl, signal);
   }
 
   // fallow-ignore-next-line unused-class-member
@@ -171,8 +171,8 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getJob(jobUrl: string): Promise<JenkinsJob> {
-    return this.jobsApi.getJob(jobUrl);
+  async getJob(jobUrl: string, signal?: AbortSignal): Promise<JenkinsJob> {
+    return this.jobsApi.getJob(jobUrl, signal);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
@@ -307,8 +307,8 @@ export class JenkinsClient
     return this.buildsApi.getTestReport(buildUrl, options);
   }
 
-  async getWorkflowRun(buildUrl: string): Promise<JenkinsWorkflowRun> {
-    return this.buildsApi.getWorkflowRun(buildUrl);
+  async getWorkflowRun(buildUrl: string, signal?: AbortSignal): Promise<JenkinsWorkflowRun> {
+    return this.buildsApi.getWorkflowRun(buildUrl, signal);
   }
 
   async discoverCoverageActionPath(buildUrl: string): Promise<string | undefined> {

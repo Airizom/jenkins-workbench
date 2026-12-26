@@ -72,13 +72,14 @@ function resolveStagesChip(stages: BuildCompareViewModel["stages"]): CompareSect
   }
   const changed = stages.items.filter(
     (item) =>
-      item.changeType !== "matched" ||
-      item.baselineStatusClass !== item.targetStatusClass ||
-      (item.deltaSignificant && item.deltaDirection === "faster")
+      !item.ambiguous &&
+      (item.changeType !== "matched" ||
+        item.baselineStatusClass !== item.targetStatusClass ||
+        (item.deltaSignificant && item.deltaDirection === "faster"))
   ).length;
-  return changed > 0
-    ? { text: plural(changed, "change"), tone: "neutral" }
-    : { text: "no changes", tone: "neutral" };
+  if (changed) return { text: plural(changed, "change"), tone: "neutral" };
+  const ambiguous = stages.items.filter((item) => item.ambiguous).length;
+  return { text: ambiguous ? `${ambiguous} ambiguous` : "no changes", tone: "neutral" };
 }
 
 /**

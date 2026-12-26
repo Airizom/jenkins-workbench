@@ -62,10 +62,14 @@ import type { BuildDetailsCanOpenTestSource } from "./buildDetails/BuildDetailsT
 import type { PipelineLogTargetViewModel } from "./buildDetails/shared/BuildDetailsContracts";
 import {
   type BuildDetailsPanelSerializedState,
+  hasSavedPipelineLink,
   isBuildDetailsPanelState,
   mergeBuildDetailsPanelState,
-  withBuildDetailsPanelUiState
+  normalizeBuildDetailsPanelUiState,
+  withBuildDetailsPanelUiState,
+  withoutPipelineLink
 } from "./buildDetails/shared/BuildDetailsPanelWebviewState";
+import { pipelineLogRun } from "./buildDetails/shared/PipelineLogTargetResolution";
 import { HistoryController, type HistoryDependencies } from "./jobHistory/HistoryController";
 import { normalizeHistoryUi } from "./jobHistory/shared/HistoryContracts";
 import { disposePanelResources } from "./shared/PanelRuntimeHelpers";
@@ -94,6 +98,14 @@ export interface BuildDetailsPanelServices {
   buildActions?: BuildDetailsActionService;
   /** Usually a lazy container reference, resolved on the first restart from stage. */
   buildFollowUp?: BuildFollowUpService;
+}
+
+interface NavigationLoad {
+  generation?: number;
+  verifiedSelection?: PanelRunSelection;
+  target?: BuildDetailsNavigationTarget;
+  initialDetails?: JenkinsBuildDetails;
+  selectedRun?: PanelRunSelection;
 }
 
 interface BuildDetailsPanelShowOptions
@@ -571,13 +583,7 @@ export class BuildDetailsPanel {
     buildUrl: string,
     label?: string,
     pipelineNodeSelection?: PipelineNodeSelection,
-    navigationLoad?: {
-      generation?: number;
-      verifiedSelection?: PanelRunSelection;
-      target?: BuildDetailsNavigationTarget;
-      initialDetails?: JenkinsBuildDetails;
-      selectedRun?: PanelRunSelection;
-    }
+    navigationLoad?: NavigationLoad
   ): Promise<void> {
     const generation = navigationLoad?.generation ?? ++this.navigationGeneration;
     if (this.disposed || generation !== this.navigationGeneration) {
@@ -598,18 +604,17 @@ export class BuildDetailsPanel {
     this.historyBuildUrl = undefined;
     this.artifactActionHandler = artifactActionHandler;
     this.buildDiagnosticsCoordinator.setPanelOwner(environment, buildUrl);
-    let panelState = mergeBuildDetailsPanelState(
+    const mergedState = mergeBuildDetailsPanelState(
       navigationLoad?.target?.entry.panelState ?? this.serializedState,
       environment,
       buildUrl,
       !!navigationLoad
     );
-    const pipelineLogTarget = toPipelineLogTargetViewModel(pipelineNodeSelection);
-    if (pipelineLogTarget) {
-      panelState = withBuildDetailsPanelUiState(panelState, {
-        selectedPipelineLogTarget: pipelineLogTarget
-      });
-    }
+    const { panelState, selectedRun } = resolvePipelineSelection(
+      mergedState,
+      pipelineNodeSelection,
+      navigationLoad
+    );
     this.serializedState = panelState;
     this.historyController?.restore(normalizeHistoryUi(panelState.historyUi));
     const result: BuildDetailsPanelLoadResult = await this.controller.load(
@@ -620,7 +625,7 @@ export class BuildDetailsPanel {
         label,
         panelState,
         initialDetails: navigationLoad?.initialDetails,
-        ...(navigationLoad?.selectedRun && { selectedRun: navigationLoad.selectedRun }),
+        ...(selectedRun && { selectedRun }),
         ...(navigationLoad?.verifiedSelection && {
           verifiedSelection: navigationLoad.verifiedSelection
         })
@@ -795,16 +800,15 @@ export class BuildDetailsPanel {
         })
       );
       if (!isCurrentSource()) return;
-      const run = resolvePanelRunTarget(environment, buildUrl, initialDetails);
-      if (
-        !run ||
-        !corroboratesPanelUrl(environment.url, run, initialDetails.url) ||
-        (selectedRun && !matchesPanelSelection(selectedRun, initialDetails))
-      ) {
-        throw new Error("Jenkins returned a different run for this build number.");
-      }
+      const verifiedSelection = verifyNavigationRun(
+        environment,
+        buildUrl,
+        initialDetails,
+        target?.entry.panelState,
+        selectedRun
+      );
       await this.load(backend, artifactActionHandler, environment, buildUrl, label, undefined, {
-        ...(selectedRun && { verifiedSelection: selectedRun }),
+        ...(verifiedSelection && { verifiedSelection }),
         generation,
         target,
         initialDetails
@@ -868,6 +872,67 @@ export class BuildDetailsPanel {
   }
 }
 
+function resolvePipelineSelection(
+  panelState: BuildDetailsPanelSerializedState,
+  pipelineNodeSelection?: PipelineNodeSelection,
+  navigationLoad?: NavigationLoad
+) {
+  const selectedRun = navigationLoad?.selectedRun;
+  const pipelineLogTarget = toPipelineLogTargetViewModel(pipelineNodeSelection);
+  if (pipelineLogTarget) {
+    return {
+      panelState: withBuildDetailsPanelUiState(
+        { ...panelState, pipelineRun: selectedRun },
+        {
+          selectedTab: "pipeline",
+          selectedGraphStageKey: undefined,
+          selectedPipelineLogTarget: pipelineLogTarget
+        }
+      ),
+      selectedRun
+    };
+  }
+  if (!hasSavedPipelineLink(panelState)) return { panelState, selectedRun };
+  // An independent launch at the same URL may be a different run.
+  if (navigationLoad && !navigationLoad.target)
+    return { panelState: withoutPipelineLink(panelState), selectedRun };
+
+  const savedRun =
+    panelState.pipelineRun &&
+    pipelineLogRun(panelState.pipelineRun, navigationLoad?.verifiedSelection);
+  if (savedRun)
+    return { panelState: { ...panelState, pipelineRun: savedRun }, selectedRun: savedRun };
+  void vscode.window.showWarningMessage(
+    "The saved stage log could not be verified. Select the stage again in Job History."
+  );
+  return { panelState: withoutPipelineLink(panelState), selectedRun };
+}
+
+function verifyNavigationRun(
+  environment: JenkinsEnvironmentRef,
+  buildUrl: string,
+  initialDetails: JenkinsBuildDetails,
+  saved?: BuildDetailsPanelSerializedState,
+  selectedRun?: PanelRunSelection
+): PanelRunSelection | undefined {
+  const run = resolvePanelRunTarget(environment, buildUrl, initialDetails);
+  const linked =
+    normalizeBuildDetailsPanelUiState(saved?.buildDetailsUi)?.selectedPipelineLogTarget &&
+    saved?.pipelineRun;
+  // An ordinary pasted link may lack positive run evidence. Its build
+  // remains navigable, but load will drop the unverifiable log target.
+  const linkRun = linked && pipelineLogRun(linked, selectedRun);
+  if (
+    !run ||
+    (linkRun && !matchesPanelSelection(linkRun, initialDetails)) ||
+    !corroboratesPanelUrl(environment.url, run, initialDetails.url) ||
+    (selectedRun && !matchesPanelSelection(selectedRun, initialDetails))
+  ) {
+    throw new Error("Jenkins returned a different run for this build number.");
+  }
+  return linkRun ?? selectedRun;
+}
+
 function getMutableServices(
   options: BuildDetailsPanelMutableServices
 ): BuildDetailsPanelMutableServices {
@@ -916,9 +981,13 @@ export function toPipelineLogTargetViewModel(
   if (!selection || !nodeId) {
     return undefined;
   }
-  const name = selection.name?.trim() || (selection.kind === "step" ? "Step" : "Stage");
+  const name = selection.name?.trim()
+    ? selection.name
+    : selection.kind === "step"
+      ? "Step"
+      : "Stage";
   return {
-    key: `deeplink::${selection.kind}::${nodeId}`,
+    key: `${selection.name?.trim() ? "deeplink" : "unnamed"}::${selection.kind}::${nodeId}`,
     kind: selection.kind,
     name,
     nodeId

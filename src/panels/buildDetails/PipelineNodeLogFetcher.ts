@@ -16,6 +16,7 @@ export interface PipelineNodeLogFetchResult {
 }
 
 export interface PipelineNodeLogFetcherOptions {
+  signal?: AbortSignal;
   backend: BuildDetailsConsoleBackend;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
@@ -66,6 +67,7 @@ export class PipelineNodeLogFetcher {
       }
     }
 
+    this.options.signal?.throwIfAborted();
     const snapshot = await this.options.backend.getFlowNodeLog(
       this.options.environment,
       this.options.buildUrl,

@@ -76,6 +76,8 @@ export interface RestartPipelineFromStageMessage {
 
 export interface SelectPipelineLogNodeMessage {
   type: "selectPipelineLogNode";
+  targetToken: number;
+  loadToken: number;
   target: PipelineLogTargetViewModel;
 }
 
@@ -253,7 +255,11 @@ export function isSelectPipelineLogNodeMessage(
   if (!hasMessageType(message, "selectPipelineLogNode")) {
     return false;
   }
-  return isPipelineLogTargetViewModel(message.target);
+  return (
+    Number.isSafeInteger(message.loadToken) &&
+    Number.isSafeInteger(message.targetToken) &&
+    isPipelineLogTargetViewModel(message.target)
+  );
 }
 
 export function isClearPipelineLogNodeMessage(

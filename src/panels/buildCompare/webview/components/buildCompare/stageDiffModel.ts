@@ -10,6 +10,7 @@ function statusSeverity(statusClass?: string): number {
 /** A matched stage whose result got worse (e.g. success → failure). */
 export function isStageStatusRegression(item: BuildCompareStageDiffItem): boolean {
   return (
+    !item.ambiguous &&
     item.changeType === "matched" &&
     statusSeverity(item.targetStatusClass) > statusSeverity(item.baselineStatusClass)
   );
@@ -17,5 +18,7 @@ export function isStageStatusRegression(item: BuildCompareStageDiffItem): boolea
 
 /** A stage that only exists in the target build and did not succeed there. */
 export function isNewUnsuccessfulStage(item: BuildCompareStageDiffItem): boolean {
-  return item.changeType === "added" && statusSeverity(item.targetStatusClass) > 0;
+  return (
+    !item.ambiguous && item.changeType === "added" && statusSeverity(item.targetStatusClass) > 0
+  );
 }

@@ -28,9 +28,14 @@ export class JenkinsJobDataOperations {
     );
   }
 
-  async getJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<JenkinsJob> {
+  async getJob(
+    environment: JenkinsEnvironmentRef,
+    jobUrl: string,
+    signal?: AbortSignal
+  ): Promise<JenkinsJob> {
     const client = await this.context.getClient(environment);
-    return client.getJob(jobUrl);
+    signal?.throwIfAborted();
+    return signal ? client.getJob(jobUrl, signal) : client.getJob(jobUrl);
   }
 
   /** Always asks Jenkins; a cached number would point at a build that already started. */
@@ -39,16 +44,24 @@ export class JenkinsJobDataOperations {
     return client.getNextBuildNumber(jobUrl);
   }
 
-  async getJobInfo(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<JenkinsJobInfo> {
+  async getJobInfo(
+    environment: JenkinsEnvironmentRef,
+    jobUrl: string,
+    signal?: AbortSignal
+  ): Promise<JenkinsJobInfo> {
     const cacheKey = await this.context.buildCacheKey(environment, "job", jobUrl);
     return this.context.getCache().getOrLoad(
       cacheKey,
-      async () => {
+      async (sharedSignal) => {
         const client = await this.context.getClient(environment);
-        const job = await client.getJob(jobUrl);
+        sharedSignal?.throwIfAborted();
+        const job = await (sharedSignal
+          ? client.getJob(jobUrl, sharedSignal)
+          : client.getJob(jobUrl));
         return mapJenkinsJob(client, job);
       },
-      this.context.getCacheTtlMs()
+      this.context.getCacheTtlMs(),
+      signal
     );
   }
 
@@ -60,7 +73,8 @@ export class JenkinsJobDataOperations {
     const cacheKey = await this.context.buildCacheKey(environment, "folder", folderUrl);
     if (options?.mode === "refresh") {
       return this.context.getCache().withWriteGuard([cacheKey], async (cache) => {
-        const mappedJobs = await this.loadFolderJobs(environment, folderUrl);
+        const mappedJobs = await this.loadFolderJobs(environment, folderUrl, options.signal);
+        options.signal?.throwIfAborted();
         cache.set(cacheKey, mappedJobs, this.context.getCacheTtlMs());
         return mappedJobs;
       });
@@ -70,17 +84,22 @@ export class JenkinsJobDataOperations {
       .getCache()
       .getOrLoad(
         cacheKey,
-        () => this.loadFolderJobs(environment, folderUrl),
-        this.context.getCacheTtlMs()
+        (signal) => this.loadFolderJobs(environment, folderUrl, signal),
+        this.context.getCacheTtlMs(),
+        options?.signal
       );
   }
 
   private async loadFolderJobs(
     environment: JenkinsEnvironmentRef,
-    folderUrl: string
+    folderUrl: string,
+    signal?: AbortSignal
   ): Promise<JenkinsJobInfo[]> {
     const client = await this.context.getClient(environment);
-    const jobs = await client.getFolderJobs(folderUrl);
+    signal?.throwIfAborted();
+    const jobs = await (signal
+      ? client.getFolderJobs(folderUrl, signal)
+      : client.getFolderJobs(folderUrl));
     return mapJenkinsJobs(client, jobs);
   }
 

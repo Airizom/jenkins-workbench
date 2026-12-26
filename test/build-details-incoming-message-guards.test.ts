@@ -133,7 +133,15 @@ describe("build details incoming message guards", () => {
   });
 
   it("rejects pipeline log targets with malformed fields", () => {
-    const base = { type: "selectPipelineLogNode" };
+    const base = { type: "selectPipelineLogNode", targetToken: 1, loadToken: 1 };
+    assert.equal(
+      isSelectPipelineLogNodeMessage({ ...base, target: validTarget, loadToken: undefined }),
+      false
+    );
+    assert.equal(
+      isSelectPipelineLogNodeMessage({ ...base, target: validTarget, loadToken: "1" }),
+      false
+    );
     assert.equal(isSelectPipelineLogNodeMessage({ ...base, target: validTarget }), true);
     assert.equal(
       isSelectPipelineLogNodeMessage({ ...base, target: { ...validTarget, childNodeIds: [1] } }),

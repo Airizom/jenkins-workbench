@@ -57,7 +57,7 @@ function mapPipelineStage(
   const hasSteps = stepsAll.length > 0 || parallelBranches.some((branch) => branch.hasSteps);
   const logTarget = buildStageLogTarget(stage);
   const canRestartFromStage =
-    restartState.enabled && restartState.restartableStages.has(stage.name);
+    !stage.missingName && restartState.enabled && restartState.restartableStages.has(stage.name);
 
   return {
     key,
@@ -109,6 +109,7 @@ function mapPipelineStep(step: PipelineStep): {
     viewModel: {
       key: step.key,
       nodeId: step.nodeId,
+      ...(step.descendantNodeIds && { descendantNodeIds: step.descendantNodeIds }),
       logTarget: buildStepLogTarget(step),
       name: step.name,
       statusLabel: status.label,
@@ -126,6 +127,7 @@ function collectStageChildNodeIds(stage: PipelineStage): string[] {
     if (step.nodeId) {
       ids.push(step.nodeId);
     }
+    if (step.descendantNodeIds) ids.push(...step.descendantNodeIds);
   }
   for (const branch of stage.parallelBranches) {
     if (branch.nodeId) {

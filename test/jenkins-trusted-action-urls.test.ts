@@ -91,6 +91,44 @@ describe("server-provided Jenkins action URLs", () => {
     assert.deepEqual(textRequests, []);
   });
 
+  it("rejects conflicting log snapshots before aggregation or progressive discovery", async () => {
+    const { PipelineStageLogAggregator } = await import(
+      "../src/panels/buildDetails/PipelineStageLogAggregator"
+    );
+    let conflicting = true;
+    const requests: string[] = [];
+    const api = new JenkinsBuildsApi(
+      createJenkinsClientContext({
+        requestJson: async <T>(): Promise<T> =>
+          (conflicting
+            ? { nodeId: "20", text: "wrong stage", consoleUrl: "console/" }
+            : { text: "verified" }) as T,
+        requestTextWithHeaders: async (url) => {
+          requests.push(url);
+          return { text: "", headers: {} };
+        }
+      })
+    );
+    await assert.rejects(
+      api.getFlowNodeLogHtmlProgressive(BUILD_URL, "10", 0),
+      /different pipeline node/
+    );
+    assert.deepEqual(requests, []);
+    const aggregator = new PipelineStageLogAggregator({
+      environment: { environmentId: "e", scope: "workspace", url: "https://jenkins.example.com/" },
+      buildUrl: BUILD_URL,
+      backend: {
+        getFlowNodeLog: (_env: unknown, url: string, id: string) => api.getFlowNodeLog(url, id)
+      } as never
+    });
+    const target = { kind: "stage" as const, key: "Test", name: "Test", childNodeIds: ["10"] };
+    await assert.rejects(aggregator.fetch(target, true), /different pipeline node/);
+    conflicting = false;
+    const log = await aggregator.fetch(target, true);
+    assert.match(log.text, /verified/);
+    assert.doesNotMatch(log.text, /wrong stage/);
+  });
+
   it("throws 404 when the flow-node log omits its console URL", async () => {
     const textRequests: string[] = [];
     const context = createJenkinsClientContext({

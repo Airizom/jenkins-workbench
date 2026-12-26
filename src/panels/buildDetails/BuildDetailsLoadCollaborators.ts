@@ -15,12 +15,14 @@ import {
   type BuildDetailsPipelineNodeLogCallbackHooks,
   createBuildDetailsPipelineNodeLogCallbacks
 } from "./BuildDetailsPipelineNodeLogCallbacks";
+import { buildPipelineStagesViewModel } from "./BuildDetailsPipelineViewModel";
 import {
   type BuildDetailsPollingCallbackHooks,
   createBuildDetailsPollingCallbacks
 } from "./BuildDetailsPollingCallbacks";
 import { BuildDetailsPollingController } from "./BuildDetailsPollingController";
 import { PipelineNodeLogManager } from "./PipelineNodeLogManager";
+import { resolvePipelineLogTarget } from "./shared/PipelineLogTargetResolution";
 
 /** The build a Build Details panel load is bound to. */
 export interface BuildDetailsLoadTarget {
@@ -34,10 +36,31 @@ export function createBuildDetailsPipelineNodeLogManager(
   state: BuildDetailsPanelState,
   hooks: BuildDetailsPipelineNodeLogCallbackHooks
 ): PipelineNodeLogManager {
+  const buildUrl =
+    state.linkedPipelineRun && state.actionRun ? state.actionRun.buildUrl : target.buildUrl;
   return new PipelineNodeLogManager({
     backend: target.backend.console,
+    validateStageNodes: state.linkedPipelineRun
+      ? (selection, ids) =>
+          !!resolvePipelineLogTarget(
+            buildPipelineStagesViewModel(state.currentPipelineRun),
+            selection,
+            ids
+          )
+      : undefined,
+    verifyRun: state.linkedPipelineRun
+      ? async () => {
+          // The ordered reader revokes the selection and retires the manager
+          // on conflict. Use the small, uncached identity projection.
+          await state.readBuildDetails(() =>
+            target.backend.status.getBuildDetails(target.environment, buildUrl, {
+              panel: "live"
+            })
+          );
+        }
+      : undefined,
     environment: target.environment,
-    buildUrl: target.buildUrl,
+    buildUrl,
     getRefreshIntervalMs: () => getBuildDetailsRefreshIntervalMs(),
     formatError,
     callbacks: createBuildDetailsPipelineNodeLogCallbacks(state, hooks)

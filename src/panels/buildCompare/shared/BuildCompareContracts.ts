@@ -96,6 +96,7 @@ export interface BuildCompareChangesetsSectionViewModel extends CompareSectionBa
 }
 
 export interface BuildCompareStageDiffItem {
+  ambiguous?: boolean;
   key: string;
   name: string;
   changeType: "matched" | "added" | "removed";

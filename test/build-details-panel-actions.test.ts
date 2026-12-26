@@ -1,7 +1,7 @@
 import { panelBuildActionTarget } from "../src/panels/buildDetails/BuildDetailsActionTarget";
 import type { BuildAction } from "../src/panels/buildDetails/shared/BuildActionContracts";
 import assert from "node:assert/strict";
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
 import {
@@ -156,6 +156,7 @@ function createActions(options?: {
     getActionTargetToken: () => state.actionTargetToken,
     retainActionQueueId: (queueId: number) => state.retainActionQueueId(queueId),
     getBuildActionTarget: () => panelBuildActionTarget(state),
+    selectPipelineLogTarget: vi.fn(),
     getPipelineRestartAvailability: () => "supported",
     getPipelineRestartEnabled: () => true,
     getPipelineRestartableStages: () => ["Deploy"],
@@ -214,6 +215,7 @@ function createActions(options?: {
     },
     actions,
     state,
+    selectPipelineLogTarget: controller.selectPipelineLogTarget,
     inputTarget: {
       loadToken: controller.getLoadToken(),
       targetToken: state.actionTargetToken,
@@ -1201,6 +1203,23 @@ describe("Build Details completion follow", () => {
 });
 
 describe("BuildDetailsPanelActions", () => {
+  it("ignores delayed log requests from previous loads and unverified selections", () => {
+    const { actions, selectPipelineLogTarget, state } = createActions();
+    const message = {
+      type: "selectPipelineLogNode" as const,
+      targetToken: state.actionTargetToken,
+      loadToken: 1,
+      target: { kind: "stage" as const, nodeId: "12", key: "stage::12-1", name: "Build" }
+    };
+    actions.handleSelectPipelineLogNode({ ...message, targetToken: 0 });
+    actions.handleSelectPipelineLogNode({ ...message, loadToken: 0 });
+    expect(selectPipelineLogTarget).not.toHaveBeenCalled();
+    actions.handleSelectPipelineLogNode(message);
+    expect(selectPipelineLogTarget).toHaveBeenCalledWith(message.target);
+    state.rejectStatus();
+    actions.handleSelectPipelineLogNode(message);
+    expect(selectPipelineLogTarget).toHaveBeenCalledTimes(1);
+  });
   beforeEach(() => {
     warningPrompts.length = 0;
     errorMessages.length = 0;

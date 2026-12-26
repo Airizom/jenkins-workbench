@@ -72,6 +72,7 @@ function PipelineSectionHeader({
 }
 
 type PipelineSectionProps = {
+  runChanged?: boolean;
   stages: PipelineStageViewModel[];
   pipelineNodeLog: PipelineNodeLogViewModel;
   pipelineNodeLogHtmlModel?: ConsoleHtmlModel;
@@ -145,6 +146,7 @@ export function PipelineSection(props: PipelineSectionProps) {
     [requestReveal]
   );
   const state = usePipelineSectionState({
+    runChanged: props.runChanged,
     stages,
     currentTarget: pipelineNodeLog.target,
     loading,
@@ -161,8 +163,11 @@ export function PipelineSection(props: PipelineSectionProps) {
     requestReveal(target.key);
   };
 
+  const notice = state.linkedLogUnavailable ? (
+    <PipelineFallbackNotice notice="The requested pipeline node could not be verified in this build. Its log is unavailable." />
+  ) : null;
   if (state.view.hidden) {
-    return null;
+    return notice;
   }
 
   return (
@@ -172,6 +177,7 @@ export function PipelineSection(props: PipelineSectionProps) {
         onPresentationChange={state.changePresentation}
       />
 
+      {notice}
       {state.fallbackNotice ? <PipelineFallbackNotice notice={state.fallbackNotice} /> : null}
 
       {state.view.showLoadingBanner ? <LoadingBanner /> : null}
@@ -188,7 +194,15 @@ export function PipelineSection(props: PipelineSectionProps) {
             onGraphError={state.fallBackToList}
           />
         </div>
-        <PipelineSectionLogPane {...props} paneRef={paneRef} headingRef={headingRef} />
+        <PipelineSectionLogPane
+          {...props}
+          paneRef={paneRef}
+          headingRef={headingRef}
+          onClearPipelineLog={() => {
+            state.closeLink();
+            props.onClearPipelineLog();
+          }}
+        />
       </div>
     </section>
   );

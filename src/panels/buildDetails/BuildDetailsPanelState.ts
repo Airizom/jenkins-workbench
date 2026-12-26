@@ -24,6 +24,7 @@ import { areStringArraysEqual } from "../../shared/arrays";
 import {
   buildResultsCompatible,
   isBuildQueueId,
+  isBuildTimestamp,
   observeBuildSource,
   requestStartedAfterNotice
 } from "../../shared/build/BuildCompletionEvidence";
@@ -47,6 +48,7 @@ import {
   resolvePanelRunTarget
 } from "./BuildDetailsRunIdentity";
 import type { PipelineNodeLogViewModel } from "./shared/BuildDetailsContracts";
+import { pipelineLogRun } from "./shared/PipelineLogTargetResolution";
 
 export type PipelineRestartAvailability = "unknown" | "supported" | "unsupported";
 
@@ -63,6 +65,17 @@ const requestOrders = new WeakMap<JenkinsBuildDetails, number>();
 
 export function getPanelBuildRequestOrder(details: JenkinsBuildDetails): number | undefined {
   return requestOrders.get(details);
+}
+
+function verifyPanelRunUrl(
+  environment: JenkinsEnvironmentRef | undefined,
+  url: string | undefined,
+  details: JenkinsBuildDetails
+): void {
+  if (!environment) return;
+  const pinned = resolvePanelRunTarget(environment, url, details);
+  if (pinned && !corroboratesPanelUrl(environment.url, pinned, details.url))
+    throw new BuildRunConflictError();
 }
 
 export async function readPanelBuildDetails(
@@ -97,6 +110,11 @@ export function resolveDisplayedFollowTarget(
 const managementFields = ["description", "keepLog", "displayName", "fullDisplayName"] as const;
 
 export class BuildDetailsPanelState {
+  constructor(
+    private readonly onStatusRejected?: () => void,
+    private readonly onLinkedRunChanged?: () => void
+  ) {}
+
   getInspection?: () => import("./inspection/InspectionCoordinator").Preview | undefined;
   get inspectionPreview() {
     if (!this.getInspection) return undefined;
@@ -138,6 +156,43 @@ export class BuildDetailsPanelState {
     inspectionRevoked?: boolean;
   };
   private initialSelection?: PanelRunSelection;
+  // Confirmation releases initialSelection. A linked log must still corroborate
+  // its originating run on subsequent status reads, including panel reveal.
+  private linkedRun?: PanelRunSelection;
+  private incomingPipelineLink = false;
+
+  get hasPipelineLink() {
+    return this.incomingPipelineLink || !!this.linkedRun;
+  }
+
+  get linkedPipelineRun() {
+    return this.linkedRun;
+  }
+
+  private retainLinkedIdentity(): void {
+    const linked = this.linkedRun;
+    const action = this.actionRunValue;
+    if (!action || !this.hasPipelineLink) return;
+    if (!linked) {
+      // Workbench URIs can arrive before the host has a numbered run.
+      this.linkedRun = pipelineLogRun({
+        buildNumber: action.buildNumber,
+        queueId: action.queueId,
+        timestamp: action.timestamp,
+        completion: action.completed ? { result: action.result } : undefined
+      });
+      if (this.linkedRun) this.onLinkedRunChanged?.();
+      return;
+    }
+    if (action.buildNumber !== linked.buildNumber) return;
+    const queueId = linked.queueId ?? (isBuildQueueId(action.queueId) ? action.queueId : undefined);
+    const timestamp =
+      linked.timestamp ?? (isBuildTimestamp(action.timestamp) ? action.timestamp : undefined);
+    if (queueId === linked.queueId && timestamp === linked.timestamp) return;
+    this.linkedRun = { ...linked, queueId, timestamp, requireQueueId: queueId !== undefined };
+    this.onLinkedRunChanged?.();
+  }
+
   private statusConflict = false;
   private lastConflictOrder = 0;
 
@@ -156,6 +211,7 @@ export class BuildDetailsPanelState {
     this.statusConflict = true;
     this.revokeInspection();
     this.setPendingInputs([]);
+    this.onStatusRejected?.();
   }
   private followTargetTokenValue = 1;
   private followTargetUrl?: string;
@@ -174,6 +230,7 @@ export class BuildDetailsPanelState {
   private currentErrorsValue: string[] = [];
   private baseErrorsValue: string[] = [];
   private pipelineErrorValue: string | undefined;
+  private linkedLogError?: string;
   private inputRevisionValue = 1;
   private currentPendingInputsValue: PendingInputAction[] = [];
   private testReportFetchedValue = false;
@@ -242,7 +299,10 @@ export class BuildDetailsPanelState {
   /** The current action can identify a queue before the next poll does.
    * This constraint is deliberately separate from completion observations. */
   retainActionQueueId(queueId: number): void {
-    if (this.actionRunValue && isBuildQueueId(queueId)) this.actionRunValue.queueId ??= queueId;
+    if (this.actionRunValue && isBuildQueueId(queueId)) {
+      this.actionRunValue.queueId ??= queueId;
+      this.retainLinkedIdentity();
+    }
   }
 
   revokeInspection(): void {
@@ -250,13 +310,10 @@ export class BuildDetailsPanelState {
   }
 
   retainActionTimestamp(stamp: number | undefined) {
-    if (
-      this.actionRunValue &&
-      typeof stamp === "number" &&
-      Number.isSafeInteger(stamp) &&
-      stamp > 0
-    )
+    if (this.actionRunValue && isBuildTimestamp(stamp)) {
       this.actionRunValue.timestamp ??= stamp;
+      this.retainLinkedIdentity();
+    }
   }
 
   private confirmSelection(run: PanelRunTarget | undefined) {
@@ -270,6 +327,7 @@ export class BuildDetailsPanelState {
       result: run.result ?? this.initialSelection?.completion?.result
     };
     if (run) this.initialSelection = undefined;
+    this.retainLinkedIdentity();
   }
 
   get actionTargetToken(): number {
@@ -372,11 +430,15 @@ export class BuildDetailsPanelState {
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     nonce: string,
-    selectedRun?: PanelRunSelection
+    selectedRun?: PanelRunSelection,
+    incomingPipelineLink = false
   ): void {
+    this.incomingPipelineLink = incomingPipelineLink;
     this.statusConflict = false;
     this.lastConflictOrder = 0;
     this.initialSelection = selectedRun;
+    this.linkedRun =
+      selectedRun?.requireQueueId || selectedRun?.requireTimestamp ? selectedRun : undefined;
     this.environmentValue = environment;
     this.currentBuildUrlValue = buildUrl;
     this.summaryKey = {};
@@ -387,6 +449,7 @@ export class BuildDetailsPanelState {
     this.resetTerminalData();
     this.currentPipelineRunValue = undefined;
     this.currentErrorsValue = [];
+    this.linkedLogError = undefined;
     this.baseErrorsValue = [];
     this.pipelineErrorValue = undefined;
     this.currentPendingInputsValue = [];
@@ -434,7 +497,11 @@ export class BuildDetailsPanelState {
     this.pipelineErrorValue = pipelineError;
     this.setPendingInputs(initialState.pendingInputs ?? []);
     this.pipelineLoadingValue = false;
-    this.currentErrorsValue = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
+    this.currentErrorsValue = composeErrors(
+      this.baseErrorsValue,
+      this.pipelineErrorValue,
+      this.linkedLogError
+    );
     return true;
   }
 
@@ -764,7 +831,11 @@ export class BuildDetailsPanelState {
       this.currentPipelineRunValue = undefined;
       this.pipelineLoadingValue = false;
       this.pipelineErrorValue = undefined;
-      this.currentErrorsValue = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
+      this.currentErrorsValue = composeErrors(
+        this.baseErrorsValue,
+        this.pipelineErrorValue,
+        this.linkedLogError
+      );
     }
   }
 
@@ -792,6 +863,7 @@ export class BuildDetailsPanelState {
       // Running results are provisional, including UNSTABLE during a Pipeline.
       actionRun.result = observed.result ?? (actionRun.completed ? actionRun.result : undefined);
       actionRun.completed ||= this.currentDetailsValue?.building === false;
+      this.retainLinkedIdentity();
     } else if (targetChanged || actionRun) {
       this.setPendingInputs([]);
       this.actionTargetTokenValue++;
@@ -837,6 +909,20 @@ export class BuildDetailsPanelState {
     return previousKey === this.completionKey(current);
   }
 
+  private verifyLinkedRun(linked: PanelRunSelection, details: JenkinsBuildDetails): void {
+    // Linked log batches bypass summary publication. Check the link AND
+    // any stronger identity acquired since it was opened.
+    const queueId = this.actionRunValue?.queueId;
+    if (
+      !matchesPanelSelection(linked, details) ||
+      !this.matchesActionSelection(details) ||
+      (isBuildQueueId(queueId) && queueId !== details.queueId)
+    )
+      throw new BuildRunConflictError();
+    this.retainActionTimestamp(details.timestamp);
+    if (isBuildQueueId(details.queueId)) this.retainActionQueueId(details.queueId);
+  }
+
   /** Only a running response requested after a notice can disprove that run's completion. */
   async readBuildDetails(
     read: () => Promise<JenkinsBuildDetails>,
@@ -846,19 +932,21 @@ export class BuildDetailsPanelState {
     const environment = this.environmentValue;
     const url = this.currentBuildUrlValue;
     const selection = this.initialSelection;
+    const linked = selection ? undefined : this.linkedRun;
     // A numbered hydration belongs to the observation that selected the
     // run. It must not advance a permalink past a later selection.
     const requestOrder = (origin && requestOrders.get(origin)) ?? nextBuildObservationOrder();
     let details: JenkinsBuildDetails;
     try {
       details = await readPanelBuildDetails(read, requestOrder);
-      const pinned = environment && resolvePanelRunTarget(environment, url, details);
-      if (pinned && environment && !corroboratesPanelUrl(environment.url, pinned, details.url))
-        throw new BuildRunConflictError();
+      if (linked && nonce === this.currentNonceValue) {
+        this.verifyLinkedRun(linked, details);
+      }
+      verifyPanelRunUrl(environment, url, details);
     } catch (error) {
       // Both a contradictory URL and failed live/summary reconciliation
       // share the same ordering as successful status reads.
-      if (error instanceof BuildRunConflictError && nonce === this.currentNonceValue)
+      if ((error instanceof BuildRunConflictError || linked) && nonce === this.currentNonceValue)
         this.rejectStatus(requestOrder);
       throw error;
     }
@@ -1022,7 +1110,14 @@ export class BuildDetailsPanelState {
     this.pipelineLoadingValue = false;
   }
 
+  setLinkedLogError(error?: string): string[] | undefined {
+    if (this.linkedLogError === error) return undefined;
+    this.linkedLogError = error;
+    return this.updateErrors();
+  }
+
   setPipelineError(pipelineError: string | undefined): void {
+    if (this.linkedRun && pipelineError) this.currentPipelineRunValue = undefined;
     this.pipelineErrorValue = pipelineError;
     this.pipelineLoadingValue = false;
   }
@@ -1387,7 +1482,11 @@ export class BuildDetailsPanelState {
   }
 
   updateErrors(): string[] | undefined {
-    const nextErrors = composeErrors(this.baseErrorsValue, this.pipelineErrorValue);
+    const nextErrors = composeErrors(
+      this.baseErrorsValue,
+      this.pipelineErrorValue,
+      this.linkedLogError
+    );
     if (!areStringArraysEqual(nextErrors, this.currentErrorsValue)) {
       this.currentErrorsValue = nextErrors;
       return nextErrors;
@@ -1400,10 +1499,10 @@ function positiveQueueId(id: number | undefined): number | undefined {
   return isBuildQueueId(id) ? id : undefined;
 }
 
-function composeErrors(baseErrors: string[], pipelineError?: string): string[] {
+function composeErrors(baseErrors: string[], ...errors: (string | undefined)[]): string[] {
   const nextErrors = [...baseErrors];
-  if (pipelineError && !nextErrors.includes(pipelineError)) {
-    nextErrors.push(pipelineError);
+  for (const error of errors) {
+    if (error && !nextErrors.includes(error)) nextErrors.push(error);
   }
   return nextErrors;
 }

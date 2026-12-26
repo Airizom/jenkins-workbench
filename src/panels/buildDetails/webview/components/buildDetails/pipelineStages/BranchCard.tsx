@@ -20,14 +20,16 @@ import { StepsList } from "./StepsList";
 const { useState } = React;
 export function BranchCard({
   branch,
+  expandedPath,
   showAll,
   onSelectPipelineLog
 }: {
   branch: PipelineStageViewModel;
+  expandedPath?: PipelineStageViewModel[];
   showAll: boolean;
   onSelectPipelineLog?: (target: PipelineLogTargetViewModel) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => expandedPath?.includes(branch) ?? false);
   const hasBranches = branch.parallelBranches.length > 0;
   const hasDirectSteps = branch.stepsAll.length > 0;
   const steps = showAll ? branch.stepsAll : branch.stepsFailedOnly;
@@ -38,7 +40,12 @@ export function BranchCard({
   const branchLogLabel = `Open log for ${branch.name.trim() || "branch"}`;
 
   return (
-    <Collapsible open={expanded} onOpenChange={setExpanded} className="group/branch">
+    <Collapsible
+      data-stage-key={branch.key}
+      open={expanded}
+      onOpenChange={setExpanded}
+      className="group/branch"
+    >
       <div className="border-l-2 border-border transition-colors group-data-[state=open]/branch:border-border-strong">
         <div className="flex items-center gap-1.5 px-2.5 py-2 hover:bg-accent-soft">
           <CollapsibleTrigger asChild>
@@ -92,6 +99,7 @@ export function BranchCard({
                   <BranchCard
                     key={nestedBranch.key}
                     branch={nestedBranch}
+                    expandedPath={expandedPath}
                     showAll={showAll}
                     onSelectPipelineLog={onSelectPipelineLog}
                   />

@@ -105,3 +105,51 @@ describe("buildStagesSection", () => {
     }
   });
 });
+
+it("does not classify ambiguous sibling reordering as a regression or new failure", async () => {
+  const { isNewUnsuccessfulStage, isStageStatusRegression } = await import(
+    "../src/panels/buildCompare/webview/components/buildCompare/stageDiffModel"
+  );
+  const run = (...statuses: string[]) =>
+    availableWorkflowRun({ stages: statuses.map((status) => ({ name: "Test", status })) });
+  const section = buildStagesSection(
+    run("SUCCESS", "FAILURE"),
+    run("FAILURE", "SUCCESS", "FAILURE")
+  );
+  const { resolveCompareSectionNavChip } = await import(
+    "../src/panels/buildCompare/webview/components/buildCompare/compareSectionNavModel"
+  );
+  assert.equal(section.summaryLabel, "0 stage paths compared · 3 ambiguous");
+  assert.equal(
+    resolveCompareSectionNavChip("stages", { stages: section } as Parameters<
+      typeof resolveCompareSectionNavChip
+    >[1]).text,
+    "3 ambiguous"
+  );
+  const { items } = section;
+  assert.equal(items.length, 3);
+  assert.ok(
+    items.every(
+      (item) => item.ambiguous && !isNewUnsuccessfulStage(item) && !isStageStatusRegression(item)
+    )
+  );
+});
+
+it("suppresses new failures when a duplicate ancestor disappears or returns", async () => {
+  const { isNewUnsuccessfulStage } = await import(
+    "../src/panels/buildCompare/webview/components/buildCompare/stageDiffModel"
+  );
+  const retry = (name: string) => ({ name: "Retry", children: [{ name, status: "FAILURE" }] });
+  const duplicate = availableWorkflowRun({ stages: [retry("Prepare"), retry("Test")] });
+  const unique = availableWorkflowRun({ stages: [retry("Test")] });
+  for (const [baseline, target] of [
+    [duplicate, unique],
+    [unique, duplicate]
+  ]) {
+    const children = buildStagesSection(baseline, target).items.filter(
+      (item) => item.name === "Retry / Test"
+    );
+    assert.equal(children.length, 2);
+    assert.ok(children.every((item) => item.ambiguous && !isNewUnsuccessfulStage(item)));
+  }
+});

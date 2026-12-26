@@ -1,3 +1,4 @@
+import { isBuildTimestamp } from "../../../shared/build/BuildCompletionEvidence";
 import { asRecord, parseSetLoadingOutgoingMessage } from "../../../shared/runtimeGuards";
 import {
   type BuildActionRequest,
@@ -31,6 +32,13 @@ export type BuildDetailsOutgoingMessage =
       buildNumber: number | null;
       queueId?: number;
       following: boolean;
+    }
+  | {
+      type: "retainPipelineRun";
+      loadToken: number;
+      buildNumber: number;
+      queueId?: number;
+      timestamp?: number;
     }
   | { type: "setBuildNavigation"; navigation: BuildNavigationViewModel }
   | BuildDetailsUpdateMessage
@@ -91,6 +99,22 @@ export function parseBuildDetailsOutgoingMessage(
             following
           }
         : undefined;
+    }
+    case "retainPipelineRun": {
+      const { loadToken, buildNumber, queueId, timestamp } = record;
+      if (
+        typeof loadToken !== "number" ||
+        !Number.isSafeInteger(loadToken) ||
+        loadToken < 1 ||
+        typeof buildNumber !== "number" ||
+        !Number.isSafeInteger(buildNumber) ||
+        buildNumber < 0 ||
+        (queueId !== undefined && !isBuildQueueId(queueId)) ||
+        (timestamp !== undefined && !isBuildTimestamp(timestamp)) ||
+        (timestamp === undefined && queueId === undefined)
+      )
+        return undefined;
+      return { type: "retainPipelineRun", loadToken, buildNumber, queueId, timestamp };
     }
     case "setBuildNavigation": {
       const navigation = asRecord(record.navigation);
@@ -286,6 +310,10 @@ function isPipelineStagePayload(value: unknown): boolean {
     typeof record.name === "string" &&
     Array.isArray(record.stepsFailedOnly) &&
     Array.isArray(record.stepsAll) &&
+    record.stepsAll.every((step) => {
+      const ids = asRecord(step)?.descendantNodeIds;
+      return ids === undefined || (Array.isArray(ids) && ids.every((id) => typeof id === "string"));
+    }) &&
     Array.isArray(record.parallelBranches) &&
     record.parallelBranches.every(isPipelineStagePayload)
   );

@@ -22,12 +22,12 @@ import { MAX_CONSOLE_CHARS } from "./BuildDetailsConfig";
 import type { BuildDetailsPanelControllerAccess } from "./BuildDetailsPanelController";
 import { resolveDisplayedRun } from "./BuildDetailsRunIdentity";
 import { isPipelineRestartEligible } from "./PipelineRestartEligibility";
-import type { PipelineLogTargetViewModel } from "./shared/BuildDetailsContracts";
 import type {
   ApproveInputMessage,
   RejectInputMessage,
   RestartPipelineFromStageMessage,
   RunBuildActionMessage,
+  SelectPipelineLogNodeMessage,
   SetBuildFollowingMessage
 } from "./shared/BuildDetailsPanelMessages";
 
@@ -499,7 +499,13 @@ export class BuildDetailsPanelActions {
     return true;
   }
 
-  handleSelectPipelineLogNode(message: { target: PipelineLogTargetViewModel }): void {
+  handleSelectPipelineLogNode(message: SelectPipelineLogNodeMessage): void {
+    if (
+      message.loadToken !== this.controller.getLoadToken() ||
+      message.targetToken !== this.controller.getActionTargetToken() ||
+      this.controller.hasPendingSelection()
+    )
+      return;
     this.controller.selectPipelineLogTarget(message.target);
   }
 

@@ -320,7 +320,7 @@ interface TestPanel {
   navigateToBuild(
     buildUrl: string,
     label?: string,
-    target?: undefined,
+    target?: { index: number; entry: BuildDetailsNavigationEntry },
     selectedRun?: BuildDetailsNavigationEntry["selectedRun"]
   ): Promise<void>;
   navigationGeneration: number;
@@ -398,6 +398,57 @@ describe("BuildDetailsPanel navigation preflight", () => {
       assert.equal(panel.load.mock.calls.length, count);
     }
   });
+  it.each([
+    { direction: "back", acquired: false },
+    { direction: "forward", acquired: false },
+    { direction: "back", acquired: true },
+    { direction: "forward", acquired: true }
+  ] as const)(
+    "rechecks original and acquired queue evidence before restoring a linked stage %o",
+    async ({ direction, acquired }) => {
+      const navigation = new BuildDetailsNavigation();
+      const linked = {
+        ...entry(2),
+        selectedRun: acquired ? { buildNumber: 2, timestamp: 1000, queueId: 17 } : undefined,
+        panelState: {
+          ...state(2),
+          pipelineRun: acquired
+            ? { buildNumber: 2, timestamp: 1000 }
+            : { buildNumber: 2, queueId: 17 },
+          buildDetailsUi: {
+            selectedPipelineLogTarget: toPipelineLogTargetViewModel({
+              kind: "stage",
+              nodeId: "10",
+              name: "Test"
+            })
+          }
+        }
+      };
+      navigation.record(direction === "back" ? linked : entry(1));
+      navigation.record(direction === "back" ? entry(1) : linked);
+      const back = navigation.target("back");
+      if (direction === "forward" && back) navigation.commit(back, entry(1));
+      const target = navigation.target(direction);
+      assert.ok(target);
+      const details = {
+        number: 2,
+        url: entry(2).buildUrl,
+        building: false,
+        result: "SUCCESS",
+        timestamp: 1000
+      };
+      const panel = navigationPanel(
+        vi
+          .fn()
+          .mockResolvedValueOnce(details)
+          .mockResolvedValueOnce({ ...details, queueId: 17 })
+      );
+      await panel.navigateToBuild(details.url, undefined, target);
+      assert.equal(panel.load.mock.calls.length, 0);
+      await panel.navigateToBuild(details.url, undefined, target);
+      assert.equal(panel.load.mock.calls[0][6].verifiedSelection.requireQueueId, true);
+    }
+  );
   it("keeps the selected run evidence after the single access check", async () => {
     const selectedRun = { buildNumber: 2, queueId: 54, completion: { result: "SUCCESS" } };
     const details = { number: 2, url: entry(2).buildUrl, building: false, result: "SUCCESS" };
@@ -653,6 +704,178 @@ describe("BuildDetailsPanel navigation load integration", () => {
 });
 
 describe("BuildDetailsPanel pipeline node selection mapping", () => {
+  it("opens the pipeline tab with the requested node even when revisiting a build", async () => {
+    const panel = loadablePanel();
+    panel.serializedState = state(1);
+    const selection = { kind: "stage" as const, nodeId: "16", name: "Integration" };
+    await panel.load({}, {}, environment, entry(1).buildUrl, undefined, selection);
+    assert.deepEqual(panel.serializedState?.buildDetailsUi, {
+      selectedTab: "pipeline",
+      selectedGraphStageKey: undefined,
+      pipelinePresentation: undefined,
+      selectedPipelineLogTarget: {
+        ...toPipelineLogTargetViewModel(selection),
+        childNodeIds: undefined
+      }
+    });
+  });
+
+  it("navigates back to a pasted link without restoring an unverifiable node", async () => {
+    const panel = loadablePanel();
+    const url = entry(2).buildUrl;
+    const selectedRun = { buildNumber: 2, completion: { result: "SUCCESS" } };
+    await panel.load(
+      {},
+      {},
+      environment,
+      url,
+      undefined,
+      { kind: "stage", nodeId: "16", name: "Test" },
+      { selectedRun }
+    );
+    await panel.load({}, {}, environment, entry(3).buildUrl);
+    const target = panel.navigation.target("back");
+    assert.ok(target);
+    const check = navigationPanel(
+      vi.fn(async () => ({ number: 2, url, building: false, result: "SUCCESS" }))
+    );
+    await check.navigateToBuild(url, undefined, target, selectedRun);
+    assert.equal(check.load.mock.calls.length, 1);
+    await panel.load({}, {}, environment, url, undefined, undefined, {
+      target,
+      verifiedSelection: selectedRun
+    });
+    assert.ok(panel.serializedState);
+    assert.equal(panel.serializedState.pipelineRun, undefined);
+    assert.equal(
+      (panel.serializedState.buildDetailsUi as { selectedPipelineLogTarget?: unknown })
+        .selectedPipelineLogTarget,
+      undefined
+    );
+  });
+
+  it("discards an unverified URI target on revival or independent reopen", async () => {
+    const panel = loadablePanel();
+    const url = entry(1).buildUrl;
+    await panel.load(
+      {},
+      {},
+      environment,
+      url,
+      undefined,
+      { kind: "stage", nodeId: "16", name: "Test" },
+      {}
+    );
+    for (const navigation of [undefined, {}]) {
+      const revived = loadablePanel();
+      revived.serializedState = structuredClone(panel.serializedState);
+      await revived.load({}, {}, environment, url, undefined, undefined, navigation);
+      assert.ok(revived.serializedState);
+      assert.equal(
+        (revived.serializedState.buildDetailsUi as { selectedPipelineLogTarget?: unknown })
+          .selectedPipelineLogTarget,
+        undefined
+      );
+      assert.ok(revived.navigation);
+    }
+  });
+
+  it.each([true, false])(
+    "binds revival to queue evidence learned on the initial summary (%s) or later verification",
+    async (initial) => {
+      const { BuildDetailsPanelState } = await import(
+        "../src/panels/buildDetails/BuildDetailsPanelState"
+      );
+      const { withPipelineRunEvidence } = await import(
+        "../src/panels/buildDetails/shared/BuildDetailsPanelWebviewState"
+      );
+      const { matchesPanelSelection } = await import(
+        "../src/panels/buildDetails/BuildDetailsRunIdentity"
+      );
+      const panel = loadablePanel();
+      const url = entry(1).buildUrl;
+      const selectedRun = { buildNumber: 1, timestamp: 1000, requireTimestamp: true };
+      await panel.load(
+        {},
+        {},
+        environment,
+        url,
+        undefined,
+        { kind: "stage", nodeId: "16", name: "Test" },
+        { selectedRun }
+      );
+      const saved = panel.serializedState;
+      assert.ok(saved);
+      const publish = vi.fn();
+      const host = new BuildDetailsPanelState(undefined, publish);
+      host.resetForLoad(environment, url, "load", selectedRun);
+      const details = { number: 1, timestamp: 1000, url, building: false };
+      host.updateDetails(initial ? { ...details, queueId: 17 } : details);
+      if (!initial) await host.readBuildDetails(async () => ({ ...details, queueId: 17 }));
+      assert.equal(publish.mock.calls.length, 1);
+      assert.ok(host.linkedPipelineRun);
+      const revived = loadablePanel();
+      revived.serializedState = withPipelineRunEvidence(saved, host.linkedPipelineRun);
+      await revived.load({}, {}, environment, url);
+      const load = (revived as unknown as { controller: { load: ReturnType<typeof vi.fn> } })
+        .controller.load;
+      const evidence = load.mock.calls[0][3].selectedRun;
+      assert.ok(matchesPanelSelection(evidence, { ...details, queueId: 17 }));
+      assert.ok(!matchesPanelSelection(evidence, { ...details, queueId: 18 }));
+      assert.ok(!matchesPanelSelection(evidence, details));
+    }
+  );
+
+  it("revalidates the original run after a failed initial stage link and panel revival", async () => {
+    const { matchesPanelSelection } = await import(
+      "../src/panels/buildDetails/BuildDetailsRunIdentity"
+    );
+    const { isBuildDetailsPanelState } = await import(
+      "../src/panels/buildDetails/shared/BuildDetailsPanelWebviewState"
+    );
+    const panel = loadablePanel(true);
+    const selection = { kind: "stage", name: "Tests", nodeId: "16" };
+    const url = entry(1).buildUrl;
+    const selectedRun = {
+      buildNumber: 1,
+      queueId: 17,
+      timestamp: 1000,
+      completion: { result: "SUCCESS" }
+    };
+    await panel.load({}, {}, environment, url, undefined, selection, { selectedRun });
+    const saved = structuredClone(panel.serializedState);
+    assert.ok(isBuildDetailsPanelState(saved));
+    assert.equal(
+      isBuildDetailsPanelState({ ...saved, pipelineRun: { ...selectedRun, queueId: "17" } }),
+      false
+    );
+    const revived = loadablePanel();
+    revived.serializedState = saved;
+    await revived.load({}, {}, environment, url);
+    const load = (revived as unknown as { controller: { load: ReturnType<typeof vi.fn> } })
+      .controller.load;
+    const evidence = load.mock.calls[0][3].selectedRun;
+    const original = {
+      url,
+      number: 1,
+      queueId: 17,
+      timestamp: 1000,
+      building: false,
+      result: "SUCCESS"
+    };
+    assert.ok(matchesPanelSelection(evidence, original));
+    assert.ok(!matchesPanelSelection(evidence, { ...original, queueId: 18 }));
+    assert.ok(!matchesPanelSelection(evidence, { ...original, timestamp: 2000 }));
+    assert.ok(!matchesPanelSelection(evidence, { ...original, queueId: undefined }));
+    revived.serializedState = { ...saved, pipelineRun: { buildNumber: 1 } };
+    await revived.load({}, {}, environment, url);
+    assert.equal(
+      (revived.serializedState.buildDetailsUi as { selectedPipelineLogTarget?: unknown })
+        .selectedPipelineLogTarget,
+      undefined
+    );
+  });
+
   it("round-trips a deep-link selection through the log target view model", () => {
     for (const selection of [
       { kind: "stage" as const, nodeId: "12", name: "Build" },

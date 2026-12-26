@@ -1,5 +1,6 @@
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
-import type { JenkinsWorkflowStage, JenkinsWorkflowStep } from "../../jenkins/types";
+import { workflowChildNodeIds } from "../../jenkins/pipeline/JenkinsPipelineAdapter";
+import type { JenkinsWorkflowStage } from "../../jenkins/types";
 import { uniqueNonEmptyStrings } from "../../shared/arrays";
 import { escapeHtml } from "../../shared/html";
 import type { BuildDetailsConsoleBackend } from "./BuildDetailsBackend";
@@ -29,6 +30,8 @@ interface StageChildNodeSnapshot {
 }
 
 export interface PipelineStageLogAggregatorOptions {
+  signal?: AbortSignal;
+  validateStageNodes?: (target: PipelineLogTargetViewModel, childIds: string[]) => boolean;
   backend: BuildDetailsConsoleBackend;
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
@@ -56,6 +59,7 @@ export class PipelineStageLogAggregator {
     initial: boolean
   ): Promise<PipelineNodeLogViewModel> {
     const nodeIds = await this.resolveStageNodeIds(target);
+    this.options.signal?.throwIfAborted();
     const selectedNodeIds =
       nodeIds.length > MAX_AGGREGATED_NODE_COUNT
         ? nodeIds.slice(0, MAX_AGGREGATED_NODE_COUNT)
@@ -200,16 +204,17 @@ export class PipelineStageLogAggregator {
 
   private async resolveStageNodeIds(target: PipelineLogTargetViewModel): Promise<string[]> {
     const explicitChildNodeIds = uniqueNonEmptyStrings(target.childNodeIds ?? []);
-    if (!target.nodeId) {
-      return explicitChildNodeIds;
-    }
-
-    const discoveredChildNodeIds = await this.discoverChildNodeIds(target.nodeId);
+    const discoveredChildNodeIds = target.nodeId
+      ? await this.discoverChildNodeIds(target.nodeId)
+      : [];
     const childNodeIds = uniqueNonEmptyStrings([
       ...explicitChildNodeIds,
       ...discoveredChildNodeIds
     ]);
-    if (childNodeIds.length > 0) {
+    if (this.options.validateStageNodes && !this.options.validateStageNodes(target, childNodeIds)) {
+      throw new Error("Stage log unavailable. Jenkins reported conflicting pipeline nodes.");
+    }
+    if (childNodeIds.length > 0 || !target.nodeId) {
       return childNodeIds;
     }
 
@@ -227,7 +232,11 @@ export class PipelineStageLogAggregator {
       this.options.buildUrl,
       nodeId
     );
-    const childNodeIds = details ? collectFlowNodeChildIds(details) : [];
+    if (this.options.validateStageNodes && details?.id && details.id.trim() !== nodeId)
+      throw new Error("Stage log unavailable. Jenkins returned a different pipeline node.");
+    const childNodeIds = details ? workflowChildNodeIds(details) : [];
+    if (this.options.validateStageNodes && new Set(childNodeIds).size !== childNodeIds.length)
+      throw new Error("Stage log unavailable. Jenkins reported conflicting pipeline nodes.");
     const mergedChildNodeIds = uniqueNonEmptyStrings([...(cached?.nodeIds ?? []), ...childNodeIds]);
     this.childNodeIdsCache.set(nodeId, {
       nodeIds: mergedChildNodeIds,
@@ -262,70 +271,4 @@ function renderLogDivider(text: string): string {
 function isWorkflowNodeComplete(node: JenkinsWorkflowStage | undefined): boolean {
   const status = node?.status?.trim().toUpperCase();
   return Boolean(status && !isWorkflowNodeActive(status));
-}
-
-function collectFlowNodeChildIds(node: JenkinsWorkflowStage | JenkinsWorkflowStep): string[] {
-  const ids: string[] = [];
-  const seen = new Set<string>();
-
-  for (const child of collectFlowNodeChildren(node)) {
-    collectFlowNodeChildIdsFromChild(child, ids, seen);
-  }
-
-  return ids;
-}
-
-function collectFlowNodeChildIdsFromChild(
-  node: JenkinsWorkflowStage | JenkinsWorkflowStep,
-  ids: string[],
-  seen: Set<string>
-): void {
-  addFlowNodeId(node.id, ids, seen);
-
-  for (const child of collectFlowNodeChildren(node)) {
-    collectFlowNodeChildIdsFromChild(child, ids, seen);
-  }
-}
-
-function addFlowNodeId(id: string | undefined, ids: string[], seen: Set<string>): void {
-  const trimmed = id?.trim();
-  if (!trimmed || seen.has(trimmed)) {
-    return;
-  }
-  seen.add(trimmed);
-  ids.push(trimmed);
-}
-
-function collectFlowNodeSteps(
-  node: JenkinsWorkflowStage | JenkinsWorkflowStep
-): JenkinsWorkflowStep[] {
-  if (Array.isArray(node.stageFlowNodes)) {
-    return node.stageFlowNodes;
-  }
-  if (Array.isArray(node.steps)) {
-    return node.steps;
-  }
-  return [];
-}
-
-function collectFlowNodeBranches(
-  node: JenkinsWorkflowStage | JenkinsWorkflowStep
-): JenkinsWorkflowStage[] {
-  if (Array.isArray(node.parallelStages)) {
-    return node.parallelStages;
-  }
-  if (Array.isArray(node.branches)) {
-    return node.branches;
-  }
-  if (Array.isArray(node.children)) {
-    return node.children;
-  }
-  return [];
-}
-
-function* collectFlowNodeChildren(
-  node: JenkinsWorkflowStage | JenkinsWorkflowStep
-): Iterable<JenkinsWorkflowStage | JenkinsWorkflowStep> {
-  yield* collectFlowNodeSteps(node);
-  yield* collectFlowNodeBranches(node);
 }

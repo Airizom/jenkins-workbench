@@ -200,8 +200,12 @@ export class JenkinsDataService
     this.runtimeContext.setCacheTtlMs(cacheTtlMs);
   }
 
-  async getJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<JenkinsJob> {
-    return this.jobOperations.getJob(environment, jobUrl);
+  async getJob(
+    environment: JenkinsEnvironmentRef,
+    jobUrl: string,
+    signal?: AbortSignal
+  ): Promise<JenkinsJob> {
+    return this.jobOperations.getJob(environment, jobUrl, signal);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through BuildFollowUpDependencies.dataService
@@ -209,8 +213,12 @@ export class JenkinsDataService
     return this.jobOperations.getNextBuildNumber(environment, jobUrl);
   }
 
-  async getJobInfo(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<JenkinsJobInfo> {
-    return this.jobOperations.getJobInfo(environment, jobUrl);
+  async getJobInfo(
+    environment: JenkinsEnvironmentRef,
+    jobUrl: string,
+    signal?: AbortSignal
+  ): Promise<JenkinsJobInfo> {
+    return this.jobOperations.getJobInfo(environment, jobUrl, signal);
   }
 
   async getJobsForFolder(
@@ -303,9 +311,10 @@ export class JenkinsDataService
   async getWorkflowRun(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    run?: Pick<JenkinsBuildDetails, "queueId" | "result">
+    run?: Pick<JenkinsBuildDetails, "queueId" | "result">,
+    options?: { signal?: AbortSignal; bypassCache?: boolean }
   ): Promise<JenkinsWorkflowRun | undefined> {
-    return this.buildOperations.getWorkflowRun(environment, buildUrl, run);
+    return this.buildOperations.getWorkflowRun(environment, buildUrl, run, options);
   }
 
   async discoverCoverageActionPath(

@@ -30,6 +30,10 @@ export function relationshipSelection(target: BuildRelationship): PanelRunSelect
 
 export function matchesPanelSelection(selection: PanelRunSelection, details: JenkinsBuildDetails) {
   return (
+    (!selection.requireQueueId ||
+      (isBuildQueueId(selection.queueId) && selection.queueId === details.queueId)) &&
+    (!selection.requireTimestamp ||
+      (selection.timestamp !== undefined && selection.timestamp === details.timestamp)) &&
     matchesSelectedRun(selection, details) &&
     (selection.timestamp === undefined ||
       details.timestamp === undefined ||

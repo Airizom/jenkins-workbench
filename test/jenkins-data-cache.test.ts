@@ -3,6 +3,43 @@ import { describe, it } from "vitest";
 import { JenkinsDataCache } from "../src/jenkins/data/JenkinsDataCache";
 
 describe("JenkinsDataCache", () => {
+  it.each(["tree", "history"] as const)(
+    "keeps a shared read for a second %s consumer",
+    async (consumer) => {
+      const cache = new JenkinsDataCache();
+      let finish!: (value: string) => void;
+      let shared!: AbortSignal;
+      const loader = (signal?: AbortSignal) =>
+        new Promise<string>((resolve) => {
+          assert.ok(signal);
+          shared = signal;
+          finish = resolve;
+        });
+      const a = new AbortController();
+      const b = new AbortController();
+      const first = cache.getOrLoad("jobs", loader, 60000, a.signal);
+      const second = cache.getOrLoad(
+        "jobs",
+        loader,
+        60000,
+        consumer === "history" ? b.signal : undefined
+      );
+      a.abort();
+      await assert.rejects(first, /aborted/);
+      assert.equal(shared.aborted, false);
+      if (consumer === "history") {
+        b.abort();
+        await assert.rejects(second, /aborted/);
+        assert.equal(shared.aborted, true);
+        assert.equal(await cache.getOrLoad("jobs", async () => "replacement"), "replacement");
+      }
+      finish("fresh");
+      await new Promise((resolve) => setImmediate(resolve));
+      if (consumer === "tree") assert.equal(await second, "fresh");
+      assert.equal(cache.get("jobs"), consumer === "tree" ? "fresh" : "replacement");
+    }
+  );
+
   it("promotes getOrLoad hits before evicting the oldest entry", async () => {
     const cache = new JenkinsDataCache(undefined, 2);
     cache.set("hot", 1);

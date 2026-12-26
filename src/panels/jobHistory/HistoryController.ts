@@ -2,32 +2,37 @@ import * as vscode from "vscode";
 import { formatError } from "../../formatters/ErrorFormatters";
 import { analyzeTests, failureEvidence, type HistoryBuild } from "../../history/HistoryAnalysis";
 import type { HistoryBaselineResolver } from "../../history/HistoryBaseline";
-import type { HistoryRequest, HistoryService } from "../../history/HistoryService";
+import { verifiedHistoryRun } from "../../history/HistoryBuildRoute";
+import type { HistoryRequest, HistoryService, StageWindow } from "../../history/HistoryService";
+import { analyzeStages, type StageWorkflow } from "../../history/StageAnalysis";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { reportedBuildDetailsUrl } from "../../jenkins/ReportedBuildUrl";
 import type { JenkinsBuild } from "../../jenkins/types";
 import {
-  comparisonJobIdentity,
-  normalizeJenkinsUrlForComparison,
-  resolveBuildMutationTarget
-} from "../../jenkins/urls";
-import {
   type BuildRunExpectation,
+  isBuildTimestamp,
   selectedBuildRun
 } from "../../shared/build/BuildCompletionEvidence";
 import type { JenkinsEnvironmentStore } from "../../storage/JenkinsEnvironmentStore";
 import { openJenkinsWorkbenchUrl } from "../../ui/OpenExternalUrl";
+import type { PipelineNodeSelection } from "../BuildDetailsPanelLauncher";
+import { pipelineLogRun } from "../buildDetails/shared/PipelineLogTargetResolution";
 import { resolveEnvironmentRef } from "../shared/webview/WebviewPanelState";
 import { chooseHistoryBaseline } from "./HistoryBaselinePicker";
 import {
   emptyHistory,
+  type HistoryAction,
   type HistorySelectionUpdate,
   type HistoryUiState,
   type HistoryViewModel,
   isHistoryAction,
   isHistoryWindowSize
 } from "./shared/HistoryContracts";
+
+function stageRun(build: JenkinsBuild) {
+  return pipelineLogRun({ ...selectedBuildRun(build), timestamp: build.timestamp });
+}
 
 export interface HistoryDependencies {
   environments: JenkinsEnvironmentStore;
@@ -37,7 +42,8 @@ export interface HistoryDependencies {
   openBuild: (
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    expectedRun?: BuildRunExpectation
+    selectedRun?: BuildRunExpectation,
+    pipelineNodeSelection?: PipelineNodeSelection
   ) => Promise<void>;
   compare: (
     environment: JenkinsEnvironmentRef,
@@ -49,13 +55,29 @@ export interface HistoryDependencies {
   openJob: (environment: JenkinsEnvironmentRef, jobUrl: string) => Promise<void>;
 }
 
+interface HistoryContext {
+  environment: JenkinsEnvironmentRef;
+  jobUrl: string;
+  anchor?: JenkinsBuild;
+}
+
 /** Shared visible-panel coordinator; webview actions resolve only server-held builds. */
 export class HistoryController {
   private generation = 0;
+  private stagesActive = false;
+  private stageRefresh?: WeakSet<StageWorkflow>;
+  private loadAbort?: AbortController;
+  private stageRows: StageWindow["builds"] = [];
+
+  private cancelLoad(): void {
+    this.generation++;
+    this.loadAbort?.abort();
+    this.loadAbort = undefined;
+  }
   private pendingEnvironmentRebind?: symbol;
   private disposed = false;
   private automatic = true;
-  private context?: { environment: JenkinsEnvironmentRef; jobUrl: string; anchor?: JenkinsBuild };
+  private context?: HistoryContext;
   private model = emptyHistory();
   private observations: HistoryBuild[] = [];
   private readonly subscriptions: vscode.Disposable[] = [];
@@ -77,7 +99,7 @@ export class HistoryController {
       panel.onDidChangeViewState(() => {
         if (wasVisible === panel.visible) return;
         wasVisible = panel.visible;
-        this.generation++;
+        this.cancelLoad();
         if (!panel.visible) this.pauseWhileHidden();
         // Work that hiding interrupted resumes on its own, so "paused" never sticks.
         else if (this.context && (this.automatic || this.model.pausedReason === "hidden"))
@@ -99,7 +121,7 @@ export class HistoryController {
   private async rebindEnvironment(): Promise<void> {
     const context = this.context;
     if (!context) return;
-    this.generation++;
+    this.cancelLoad();
     // Visibility cancels history work, but must not discard an environment update.
     const token = Symbol();
     this.pendingEnvironmentRebind = token;
@@ -125,10 +147,11 @@ export class HistoryController {
   }
   dispose(): void {
     this.disposed = true;
-    this.generation++;
+    this.cancelLoad();
     for (const item of this.subscriptions) item.dispose();
   }
   restore(state: HistoryUiState): void {
+    this.stagesActive = state.view === "stages";
     this.model.count = state.count;
     this.model.selectedBuild = state.selectedBuild;
   }
@@ -138,13 +161,17 @@ export class HistoryController {
     anchor?: JenkinsBuild,
     automatic = true
   ): void {
-    this.generation++;
+    this.cancelLoad();
     this.pendingEnvironmentRebind = undefined;
     this.context = { environment, jobUrl, anchor };
+    this.stageRefresh = undefined;
     this.observations = [];
+    this.stageRows = [];
     this.automatic = automatic;
+    if (anchor) this.stagesActive = false;
     this.model = {
       ...emptyHistory(),
+      stages: this.stagesActive ? { rows: [], columns: [] } : undefined,
       jobUrl,
       environmentUrl: environment.url,
       revision: this.generation,
@@ -158,8 +185,10 @@ export class HistoryController {
   clear(): void {
     this.pendingEnvironmentRebind = undefined;
     this.observations = [];
-    this.generation++;
+    this.stageRows = [];
+    this.cancelLoad();
     this.context = undefined;
+    this.stageRefresh = undefined;
     this.model = { ...emptyHistory(), revision: this.generation };
     this.post();
   }
@@ -169,13 +198,69 @@ export class HistoryController {
   private request(refresh: boolean): HistoryRequest | undefined {
     if (!this.context) return undefined;
     const generation = this.generation;
+    this.loadAbort ??= new AbortController();
     return this.dependencies.history.guard({
+      signal: this.loadAbort.signal,
       ...this.context,
       count: this.model.count,
       refresh,
       active: () => !this.disposed && this.panel.visible && generation === this.generation
     });
   }
+  private async loadStages(request: HistoryRequest): Promise<void> {
+    const abort = this.loadAbort;
+    if (!abort) return;
+    this.stageRows = [];
+    const publish = ({ builds, truncated, omitted }: StageWindow, done = false) => {
+      if (!request.active() || abort.signal.aborted) return;
+      this.stageRows = builds;
+      const rows = builds.map(({ build, workflow }) => ({
+        number: build.number,
+        result: typeof build.result === "string" ? build.result : undefined,
+        timestamp: isBuildTimestamp(build.timestamp) ? build.timestamp : undefined,
+        status: workflow.status,
+        message: workflow.message
+      }));
+      const columns = analyzeStages(builds.map((item) => item.workflow));
+      builds.forEach(({ build }, index) => {
+        if (!stageRun(build) && builds[index].workflow.stages.length) {
+          rows[index].message = [
+            rows[index].message,
+            "Stage logs unavailable. Jenkins supplied neither a queue ID nor a build timestamp."
+          ]
+            .filter(Boolean)
+            .join(" ");
+          for (const column of columns) column.cells[index].canOpen = false;
+        }
+      });
+      const status = !done
+        ? "loading"
+        : !columns.length
+          ? rows.length && rows.every((row) => row.status === "error")
+            ? "error"
+            : "unavailable"
+          : omitted || truncated || rows.some((row) => row.status !== "available")
+            ? "partial"
+            : "available";
+      this.model = {
+        ...this.model,
+        stages: { rows, columns },
+        status,
+        truncated,
+        message: omitted
+          ? "Some build summaries had invalid build numbers and were omitted."
+          : undefined
+      };
+      this.post();
+    };
+    const result = await this.dependencies.history.loadStages(
+      { ...request, signal: abort.signal, refreshed: this.stageRefresh },
+      publish
+    );
+    if (request.active()) this.stageRefresh = undefined;
+    publish(result, true);
+  }
+
   async load(refresh = false): Promise<void> {
     if (
       !this.context ||
@@ -185,9 +270,24 @@ export class HistoryController {
     )
       return;
     this.automatic = true;
-    this.generation++;
-    const request = this.request(refresh);
+    this.cancelLoad();
+    // Hiding interrupts workers before all rows can bypass negative caches.
+    // Resume that refresh without retaining workflows beyond the shared LRU.
+    if (this.stagesActive && refresh) this.stageRefresh = new WeakSet();
+    const request = this.request(refresh || (this.stagesActive && !!this.stageRefresh));
     if (!request) return;
+    if (this.stagesActive || this.model.stages) {
+      this.observations = [];
+      this.stageRows = [];
+      this.model = {
+        ...emptyHistory(),
+        jobUrl: request.jobUrl,
+        environmentUrl: request.environment.url,
+        selectedBuild: this.model.selectedBuild,
+        count: request.count,
+        stages: this.stagesActive ? { rows: [], columns: [] } : undefined
+      };
+    }
     this.model = {
       ...this.model,
       status: "loading",
@@ -198,43 +298,8 @@ export class HistoryController {
     };
     this.post();
     try {
-      const result = await this.dependencies.history.load(request);
-      if (!request.active()) return;
-      this.observations = result.builds;
-      const tests = analyzeTests(result.builds);
-      const testsTruncated =
-        result.builds.some((item) => item.report.truncated) ||
-        new Set(result.builds.flatMap((item) => item.report.cases.map((test) => test.key))).size >
-          tests.length;
-      this.model = {
-        ...this.model,
-        builds: result.builds.map(({ build, report }) => ({
-          build: {
-            number: build.number,
-            url: build.url,
-            result: build.result,
-            building: build.building,
-            timestamp: build.timestamp,
-            duration: build.duration
-          },
-          report: { status: report.status, message: report.message, truncated: report.truncated }
-        })),
-        truncated: result.truncated,
-        testsTruncated,
-        status: result.builds.length
-          ? result.truncated ||
-            testsTruncated ||
-            result.builds.some((build) => build.report.status !== "available")
-            ? "partial"
-            : "available"
-          : "unavailable",
-        tests,
-        selectedBuild: result.builds.some((item) => item.build.number === this.model.selectedBuild)
-          ? this.model.selectedBuild
-          : result.builds[0]?.build.number
-      };
-      if (this.model.selectedBuild === undefined) this.post();
-      else await this.select(request, true);
+      if (this.stagesActive) return await this.loadStages(request);
+      await this.loadTests(request);
     } catch (error) {
       if (request.active()) {
         this.model = { ...this.model, status: "error", message: formatError(error) };
@@ -242,6 +307,46 @@ export class HistoryController {
       }
     }
   }
+  private async loadTests(request: HistoryRequest): Promise<void> {
+    const result = await this.dependencies.history.load(request);
+    if (!request.active()) return;
+    this.observations = result.builds;
+    const tests = analyzeTests(result.builds);
+    const testsTruncated =
+      result.builds.some((item) => item.report.truncated) ||
+      new Set(result.builds.flatMap((item) => item.report.cases.map((test) => test.key))).size >
+        tests.length;
+    this.model = {
+      ...this.model,
+      builds: result.builds.map(({ build, report }) => ({
+        build: {
+          number: build.number,
+          url: build.url,
+          result: build.result,
+          building: build.building,
+          timestamp: build.timestamp,
+          duration: build.duration
+        },
+        report: { status: report.status, message: report.message, truncated: report.truncated }
+      })),
+      truncated: result.truncated,
+      testsTruncated,
+      status: result.builds.length
+        ? result.truncated ||
+          testsTruncated ||
+          result.builds.some((build) => build.report.status !== "available")
+          ? "partial"
+          : "available"
+        : "unavailable",
+      tests,
+      selectedBuild: result.builds.some((item) => item.build.number === this.model.selectedBuild)
+        ? this.model.selectedBuild
+        : result.builds[0]?.build.number
+    };
+    if (this.model.selectedBuild === undefined) this.post();
+    else await this.select(request, true);
+  }
+
   private postSelection(): void {
     const { jobUrl, revision, selectedBuild, evidence, baseline, baselineOutcomes } = this.model;
     const message: HistorySelectionUpdate = {
@@ -298,100 +403,133 @@ export class HistoryController {
       this.post();
       return;
     }
-    if (message.revision !== this.model.revision || !this.context || !this.panel.visible) return;
+    if (
+      this.disposed ||
+      this.pendingEnvironmentRebind ||
+      message.revision !== this.model.revision ||
+      !this.context ||
+      !this.panel.visible
+    )
+      return;
     if (this.model.status === "loading" && message.action === "selectBuild") return;
-    const { environment, jobUrl } = this.context;
-    if (message.action === "refresh") {
-      this.automatic = true;
+    const context = this.context;
+    switch (message.action) {
+      case "view":
+        if (context.anchor || this.stagesActive === (message.view === "stages")) return;
+        this.stagesActive = message.view === "stages";
+        return this.load();
+      case "refresh":
+        this.automatic = true;
+        return this.load(true);
+      case "window":
+        if (!isHistoryWindowSize(message.value)) return;
+        this.model.count = message.value;
+        return this.load();
+      case "openJob":
+        return this.dependencies.openJob(context.environment, context.jobUrl);
+      case "openJobInJenkins":
+        await openJenkinsWorkbenchUrl(context.jobUrl, "Job History");
+        return;
+      case "baseline":
+      case "resetBaseline":
+        if (!this.stagesActive) await this.changeBaseline(message.action === "resetBaseline");
+        return;
+      default:
+        return this.handleBuildAction(context, message);
+    }
+  }
+
+  private async changeBaseline(reset: boolean): Promise<void> {
+    const request = this.request(false);
+    if (request && (await chooseHistoryBaseline(this.panel, this.dependencies, request, reset)))
       await this.load(true);
-      return;
+  }
+
+  private async handleBuildAction(
+    context: HistoryContext,
+    message: Exclude<HistoryAction, { action: "view" }>
+  ): Promise<void> {
+    const { environment, jobUrl } = context;
+    if (message.action !== "openBuild") {
+      const stageAction = message.action === "openStage" || message.action === "compareStages";
+      if (stageAction !== this.stagesActive) return;
     }
-    if (message.action === "window" && isHistoryWindowSize(message.value)) {
-      this.model.count = message.value;
-      await this.load();
-      return;
-    }
-    if (message.action === "openJob") {
-      await this.dependencies.openJob(environment, jobUrl);
-      return;
-    }
-    if (message.action === "openJobInJenkins") {
-      await openJenkinsWorkbenchUrl(jobUrl, "Job History");
-      return;
-    }
-    if (message.action === "baseline" || message.action === "resetBaseline") {
-      const request = this.request(false);
-      if (
-        request &&
-        (await chooseHistoryBaseline(
-          this.panel,
-          this.dependencies,
-          request,
-          message.action === "resetBaseline"
-        ))
-      )
-        await this.load(true);
-      return;
-    }
-    const build = this.observations.find((item) => item.build.number === message.value)?.build;
+    const rows = this.stagesActive ? this.stageRows : this.observations;
+    const index = rows.findIndex((item) => item.build.number === message.value);
+    const build = rows[index]?.build;
     if (!build) return;
-    if (message.action === "selectBuild") {
-      this.generation++;
-      this.model = { ...this.model, revision: this.generation, selectedBuild: build.number };
-      const request = this.request(false);
-      if (request) await this.select(request);
-    } else if (message.action === "openBuild") {
-      const target = reportedBuildDetailsUrl(environment.url, build.url, build.number);
-      if (target) await this.dependencies.openBuild(environment, target, selectedBuildRun(build));
-    } else if (message.action === "compare") {
-      const selected = this.observations.find(
-        (item) => item.build.number === this.model.selectedBuild
-      )?.build;
-      const verifiedRun = (run: JenkinsBuild, owner: string) => {
-        const route = resolveBuildMutationTarget(environment.url, run.url, run.number);
-        const job = comparisonJobIdentity(environment.url, owner);
-        if (route) {
-          const parent = new URL("../", route.identity).href;
-          if (job === parent) return { ...route, job };
-          // Some plugins provide no classic route. Require the exact trusted
-          // Job History parent and its literal numbered endpoint on this server.
-          const literal = normalizeJenkinsUrlForComparison(owner, environment.url);
-          if (
-            !job &&
-            literal === parent &&
-            route.url === route.identity &&
-            route.url === normalizeJenkinsUrlForComparison(run.url, environment.url)
-          )
-            return { ...route, job: literal };
-        }
-        throw new Error(
-          "Jenkins could not verify the build belongs to the selected Job History job."
-        );
-      };
-      const compare = (older: JenkinsBuild, newer: JenkinsBuild, baselineJob?: string) => {
-        const first = verifiedRun(older, baselineJob ?? jobUrl);
-        const second = verifiedRun(newer, jobUrl);
-        if (first.identity === second.identity) throw new Error("Select two distinct builds.");
-        const sameJob = first.job === second.job;
-        const reverse = sameJob && older.number > newer.number;
-        return this.dependencies.compare(
-          environment,
-          reverse ? second.url : first.url,
-          reverse ? first.url : second.url,
-          new Map([
-            [first.url, selectedBuildRun(older)],
-            [second.url, selectedBuildRun(newer)]
-          ]),
-          sameJob ? undefined : jobUrl
-        );
-      };
-      // Within one job the older build is always the baseline, whichever row was clicked.
-      if (selected && selected.url !== build.url) {
-        const [older, newer] =
-          build.number < selected.number ? [build, selected] : [selected, build];
-        await compare(older, newer);
-      } else if (selected && this.model.baseline?.build && this.model.baseline.jobUrl)
-        await compare(this.model.baseline.build, selected, this.model.baseline.jobUrl);
+    switch (message.action) {
+      case "openStage":
+        return this.openStage(context, build, index, message.key);
+      case "selectBuild": {
+        this.cancelLoad();
+        this.model = { ...this.model, revision: this.generation, selectedBuild: build.number };
+        const request = this.request(false);
+        if (request) await this.select(request);
+        return;
+      }
+      case "openBuild": {
+        const target = this.stagesActive
+          ? verifiedHistoryRun(environment.url, build, jobUrl).url
+          : reportedBuildDetailsUrl(environment.url, build.url, build.number);
+        if (target) await this.dependencies.openBuild(environment, target, selectedBuildRun(build));
+        return;
+      }
+      case "compare":
+      case "compareStages": {
+        const selectedNumber =
+          message.action === "compareStages" ? message.other : this.model.selectedBuild;
+        const selected = rows.find((item) => item.build.number === selectedNumber)?.build;
+        return this.compareBuilds(context, build, selected);
+      }
     }
+  }
+
+  private async openStage(
+    { environment, jobUrl }: HistoryContext,
+    build: JenkinsBuild,
+    index: number,
+    key: string
+  ): Promise<void> {
+    const column = this.model.stages?.columns.find((item) => item.key === key);
+    const stage = this.stageRows[index].workflow.stages.find((item) => item.key === key);
+    const selectedRun = stageRun(build);
+    if (!selectedRun || !stage?.nodeId || !column?.cells[index]?.canOpen) return;
+    const target = verifiedHistoryRun(environment.url, build, jobUrl);
+    await this.dependencies.openBuild(environment, target.url, selectedRun, {
+      kind: "stage",
+      nodeId: stage.nodeId,
+      name: stage.name
+    });
+  }
+
+  private async compareBuilds(
+    { environment, jobUrl }: HistoryContext,
+    build: JenkinsBuild,
+    selected?: JenkinsBuild
+  ): Promise<void> {
+    const compare = (older: JenkinsBuild, newer: JenkinsBuild, baselineJob?: string) => {
+      const first = verifiedHistoryRun(environment.url, older, baselineJob ?? jobUrl);
+      const second = verifiedHistoryRun(environment.url, newer, jobUrl);
+      if (first.identity === second.identity) throw new Error("Select two distinct builds.");
+      const sameJob = first.job === second.job;
+      const reverse = sameJob && older.number > newer.number;
+      return this.dependencies.compare(
+        environment,
+        reverse ? second.url : first.url,
+        reverse ? first.url : second.url,
+        new Map([
+          [first.url, selectedBuildRun(older)],
+          [second.url, selectedBuildRun(newer)]
+        ]),
+        sameJob ? undefined : jobUrl
+      );
+    };
+    // Within one job the older build is always the baseline, whichever row was clicked.
+    if (selected && selected.url !== build.url) {
+      const [older, newer] = build.number < selected.number ? [build, selected] : [selected, build];
+      await compare(older, newer);
+    } else if (selected && this.model.baseline?.build && this.model.baseline.jobUrl)
+      await compare(this.model.baseline.build, selected, this.model.baseline.jobUrl);
   }
 }

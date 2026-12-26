@@ -9,9 +9,12 @@ export interface PipelineRun extends PipelineTiming {
   durationMillis?: number;
   status?: string;
   stages: PipelineStage[];
+  /** A malformed stage list may have omitted observations. */
+  incomplete?: boolean;
 }
 
 export interface PipelineStage extends PipelineTiming {
+  missingName?: boolean;
   key: string;
   nodeId?: string;
   execNode?: string;
@@ -23,6 +26,8 @@ export interface PipelineStage extends PipelineTiming {
 }
 
 export interface PipelineStep extends PipelineTiming {
+  /** Execution endpoints reported below this step, including repeated IDs. */
+  descendantNodeIds?: string[];
   key: string;
   nodeId?: string;
   execNode?: string;

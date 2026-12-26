@@ -17,12 +17,14 @@ import {
   SelectTrigger,
   SelectValue
 } from "../../shared/webview/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../shared/webview/components/ui/tabs";
 import { ExternalLinkIcon, RefreshIcon } from "../../shared/webview/icons";
 import {
   getVsCodeState,
   postVsCodeMessage,
   setVsCodeState
 } from "../../shared/webview/lib/vscodeApi";
+import type { HistoryAction } from "../shared/HistoryContracts";
 import {
   HISTORY_WINDOW_SIZES,
   type HistoryUiState,
@@ -31,12 +33,14 @@ import {
   isHistoryWindowSize,
   normalizeHistoryUi
 } from "../shared/HistoryContracts";
+import type { StageUiState } from "../shared/StageHistoryContracts";
 import { HistoryBaselineSection } from "./HistoryBaselineSection";
 import { HistoryBuildsTable } from "./HistoryBuildsTable";
 import { type HistorySend, useHistoryAction } from "./HistoryOutcomes";
 import { HistoryTestsSection } from "./HistoryTestsSection";
 import { HistoryContext } from "./historyModel";
 import { failureHistorySummary, historyAnnouncement } from "./historyPresentation";
+import { StageHistoryView } from "./StageHistoryView";
 
 function LoadingState({ label }: { label: string }) {
   return (
@@ -245,11 +249,15 @@ export function HistoryView({
   const [ui, setUi] = React.useState(() =>
     normalizeHistoryUi(getVsCodeState<{ historyUi?: unknown }>()?.historyUi)
   );
+  const changeStageUi = React.useCallback((changes: Partial<StageUiState>) => {
+    setUi((previous) => ({ ...previous, stages: { ...previous.stages, ...changes } }));
+  }, []);
+  const view = model.jobUrl ? (model.stages ? "stages" : "tests") : ui.view;
   React.useEffect(() => {
     const saved = getVsCodeState();
-    setVsCodeState({ ...(isPlainRecord(saved) ? saved : {}), historyUi: ui });
-    postVsCodeMessage({ type: "persistHistoryUi", uiState: ui });
-  }, [ui]);
+    setVsCodeState({ ...(isPlainRecord(saved) ? saved : {}), historyUi: { ...ui, view } });
+    if (embedded) postVsCodeMessage({ type: "persistHistoryUi", uiState: ui });
+  }, [ui, view, embedded]);
   // A collapsed embedded disclosure stays quiet; its summary line already shows the state.
   const announcement =
     embedded && !ui.open
@@ -324,9 +332,52 @@ export function HistoryView({
           </Button>
         }
       />
-      <main className="mx-auto w-full max-w-6xl px-4 py-4" aria-label="Cross-build failure history">
-        {liveRegion}
-        {body}
+      <main className="mx-auto w-full min-w-0 max-w-6xl px-3 py-2 sm:px-4" aria-label="Job history">
+        <Tabs
+          value={view}
+          activationMode="manual"
+          onValueChange={(next) => {
+            if (next === "stages" || next === "tests")
+              postVsCodeMessage({
+                type: "historyAction",
+                revision: model.revision,
+                action: "view",
+                view: next
+              } satisfies HistoryAction);
+          }}
+        >
+          <TabsList aria-label="History view">
+            <TabsTrigger value="tests">Builds &amp; Tests</TabsTrigger>
+            <TabsTrigger value="stages" disabled={!model.jobUrl}>
+              Stages
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="tests">
+            {liveRegion}
+            {body}
+          </TabsContent>
+          <TabsContent value="stages" className="mt-3 min-w-0">
+            {model.stages ? (
+              <StageHistoryView
+                model={model}
+                matrix={model.stages}
+                ui={ui.stages}
+                onChange={changeStageUi}
+                toolbar={
+                  <HistoryToolbar
+                    model={model}
+                    embedded={false}
+                    ui={ui}
+                    setUi={setUi}
+                    send={send}
+                  />
+                }
+              />
+            ) : (
+              <LoadingState label="Loading stages…" />
+            )}
+          </TabsContent>
+        </Tabs>
       </main>
     </div>
   );

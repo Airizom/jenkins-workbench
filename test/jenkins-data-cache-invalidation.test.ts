@@ -80,6 +80,46 @@ const cases = [
 ];
 
 describe("asynchronous data cache invalidation", () => {
+  it("reuses completed history pages and keeps refresh and aborted reads independent", async () => {
+    const getBuilds = vi
+      .fn()
+      .mockResolvedValueOnce([{ number: 1 }])
+      .mockResolvedValueOnce([{ number: 2 }])
+      .mockResolvedValue([{ number: 3 }]);
+    const context = new JenkinsDataRuntimeContext(
+      {
+        getClient: async () => ({ getBuilds }),
+        getAuthSignature: async () => "auth"
+      } as unknown as JenkinsClientProvider,
+      {
+        cacheTtlMs: 10000,
+        buildParameterRequestPreparer: {
+          prepareBuildParameters: async () => ({ hasParameters: false })
+        }
+      }
+    );
+    const builds = new JenkinsBuildDataOperations(context);
+    const read = (bypassCache = false, signal = new AbortController().signal) =>
+      builds.getBuildsForJob(environment, url, 100, {
+        offset: 0,
+        cacheHistoryPage: true,
+        signal,
+        bypassCache
+      });
+    assert.deepEqual(await read(), [{ number: 1 }]);
+    assert.deepEqual(await read(), [{ number: 1 }]);
+    assert.equal(getBuilds.mock.calls.length, 1);
+    assert.deepEqual(await read(true), [{ number: 2 }]);
+    assert.deepEqual(await read(), [{ number: 2 }]);
+    const controller = new AbortController();
+    getBuilds.mockImplementationOnce(async () => {
+      controller.abort();
+      return [{ number: 99 }];
+    });
+    await assert.rejects(read(true, controller.signal));
+    assert.deepEqual(await read(), [{ number: 3 }]);
+    assert.equal(getBuilds.mock.calls.length, 4);
+  });
   it("does not inherit an earlier run's unsupported workflow at the same numbered URL", async () => {
     const buildUrl = `${url}7/`;
     const workflow = { stages: [{ name: "replacement" }] };
@@ -114,6 +154,26 @@ describe("asynchronous data cache invalidation", () => {
       workflow
     );
     assert.equal(getWorkflowRun.mock.calls.length, 4);
+    // Manual stage refresh retries a previously missing workflow. A successful
+    // retry clears the negative entry for all subsequent callers of this run.
+    const controller = new AbortController();
+    assert.deepEqual(
+      await builds.getWorkflowRun(environment, buildUrl, previous, {
+        bypassCache: true,
+        signal: controller.signal
+      }),
+      workflow
+    );
+    assert.equal(getWorkflowRun.mock.calls[4][1], controller.signal);
+    assert.deepEqual(await builds.getWorkflowRun(environment, buildUrl, previous), workflow);
+    controller.abort();
+    await assert.rejects(
+      builds.getWorkflowRun(environment, buildUrl, previous, {
+        signal: controller.signal
+      }),
+      { name: "AbortError" }
+    );
+    assert.equal(getWorkflowRun.mock.calls.length, 6);
   });
 
   it.each([true, false])(

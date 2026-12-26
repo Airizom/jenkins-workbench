@@ -8,6 +8,7 @@ interface CacheEntry<T> {
 interface PendingLoad {
   isValid: boolean;
   promise?: Promise<unknown>;
+  shared?: { controller: AbortController; consumers: number };
 }
 
 const DEFAULT_MAX_ENTRIES = 1000;
@@ -108,7 +109,13 @@ export class JenkinsDataCache {
     return Boolean(this.getEntry(key));
   }
 
-  getOrLoad<T>(key: string, loader: () => Promise<T>, ttlMs?: number): Promise<T> {
+  getOrLoad<T>(
+    key: string,
+    loader: (signal?: AbortSignal) => Promise<T>,
+    ttlMs?: number,
+    signal?: AbortSignal
+  ): Promise<T> {
+    signal?.throwIfAborted();
     const entry = this.getEntry<T>(key);
     if (entry) {
       this.promote(key, entry);
@@ -116,23 +123,53 @@ export class JenkinsDataCache {
     }
 
     const existing = this.pendingLoads.get(key);
-    const existingLoad = existing?.isValid ? existing.promise : undefined;
-    if (existingLoad) {
-      return existingLoad as Promise<T>;
+    if (existing?.isValid && existing.promise) {
+      return this.subscribe(key, existing, existing.promise as Promise<T>, signal);
     }
 
-    const pendingLoad: PendingLoad = { isValid: true };
+    const controller = signal ? new AbortController() : undefined;
+    const pendingLoad: PendingLoad = {
+      isValid: true,
+      shared: controller && { controller, consumers: 0 }
+    };
     const promise = this.runWithWriteGuard(
       [key],
       async (cache) => {
-        const result = await loader();
+        const result = await (controller ? loader(controller.signal) : loader());
+        controller?.signal.throwIfAborted();
         cache.set(key, result, ttlMs);
         return result;
       },
       pendingLoad
     );
     pendingLoad.promise = promise;
-    return promise;
+    return this.subscribe(key, pendingLoad, promise, signal);
+  }
+
+  // A tree read without a signal owns the request to completion. History
+  // consumers may leave independently, releasing their scheduler slots.
+  private subscribe<T>(
+    key: string,
+    pending: PendingLoad,
+    promise: Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const { shared } = pending;
+    if (shared) shared.consumers++;
+    if (!signal) return promise;
+    return new Promise<T>((resolve, reject) => {
+      const cancel = () => {
+        if (shared && --shared.consumers === 0) {
+          this.unregisterPendingLoad(key, pending);
+          pending.isValid = false;
+          shared.controller.abort();
+        }
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) cancel();
+      promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+    });
   }
 
   // Keep asynchronous writes scoped to the load that started them, including refreshes

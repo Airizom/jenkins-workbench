@@ -51,9 +51,9 @@ export class JenkinsJobsApi {
     return this.fetchViews(url);
   }
 
-  async getFolderJobs(folderUrl: string): Promise<JenkinsJob[]> {
+  async getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
     const url = buildApiUrlFromItem(folderUrl, JOB_LIST_TREE);
-    return this.fetchJobs(url);
+    return this.fetchJobs(url, signal);
   }
 
   async getFolderJobsInView(folderUrl: string, viewUrl: string): Promise<JenkinsJob[]> {
@@ -65,9 +65,9 @@ export class JenkinsJobsApi {
     return this.fetchJobs(url);
   }
 
-  async getJob(jobUrl: string): Promise<JenkinsJob> {
+  async getJob(jobUrl: string, signal?: AbortSignal): Promise<JenkinsJob> {
     const url = buildApiUrlFromItem(jobUrl, JOB_DETAIL_TREE);
-    return this.context.requestJson<JenkinsJob>(url);
+    return this.context.requestJson<JenkinsJob>(url, { signal });
   }
 
   async getNextBuildNumber(jobUrl: string): Promise<number> {
@@ -190,8 +190,8 @@ export class JenkinsJobsApi {
     return { newUrl: resolveCreatedItemUrl(parentUrl, newName, response.location) };
   }
 
-  private async fetchJobs(url: string): Promise<JenkinsJob[]> {
-    const response = await this.context.requestJson<{ jobs?: JenkinsJob[] }>(url);
+  private async fetchJobs(url: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
+    const response = await this.context.requestJson<{ jobs?: JenkinsJob[] }>(url, { signal });
     return Array.isArray(response.jobs) ? response.jobs : [];
   }
 

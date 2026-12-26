@@ -140,7 +140,7 @@ export function TestOutcomeTimeline({
 }
 
 export type HistorySend = (
-  action: Exclude<HistoryAction["action"], "ready">,
+  action: Exclude<HistoryAction["action"], "ready" | "view" | "openStage" | "compareStages">,
   value?: number
 ) => void;
 

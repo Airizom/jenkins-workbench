@@ -32,6 +32,8 @@ export type BuildDetailsState = Omit<BuildDetailsViewModel, "diagnostics"> & {
   consoleHtmlModel?: ConsoleHtmlModel;
   pipelineNodeLogHtmlModel?: ConsoleHtmlModel;
   hasLoaded: boolean;
+  /** Bind incoming stage links on the first successful status, including retries. */
+  initialRunToken?: number;
   /** Session state supplied by the extension for this load. */
   followState?: Pick<
     Extract<BuildDetailsStateMessage, { type: "buildFollowingChanged" }>,
@@ -130,6 +132,7 @@ export function buildInitialState(initialState: BuildDetailsViewModel): BuildDet
   const consoleHtmlModel = parsed && trimConsoleHtmlModelToTail(parsed, merged.consoleMaxChars);
   return {
     ...merged,
+    initialRunToken: merged.buildNumber !== undefined ? merged.actionMenu?.targetToken : undefined,
     pipelineNodeLogHtmlModel: parsePipelineNodeLogHtml(merged.pipelineNodeLog),
     consoleHtml: undefined,
     consoleHtmlModel,
@@ -333,6 +336,9 @@ export function buildDetailsReducer(
       return {
         ...state,
         actionMenu: payload.actionMenu,
+        initialRunToken:
+          state.initialRunToken ??
+          (payload.buildNumber !== undefined ? payload.actionMenu?.targetToken : undefined),
         activeRequestId:
           state.actionMenu?.targetToken === payload.actionMenu?.targetToken
             ? state.activeRequestId

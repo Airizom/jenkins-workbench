@@ -449,6 +449,34 @@ describe("PipelineStageLogAggregator", () => {
 });
 
 describe("PipelineNodeLogManager", () => {
+  it.each(["step", "stage"] as const)(
+    "does not issue follow-up %s log reads after disposal",
+    async (kind) => {
+      const getFlowNodeLog = vi.fn();
+      const manager = new PipelineNodeLogManager({
+        backend: {
+          getFlowNodeDetails: async () => ({ id: "1", stageFlowNodes: [{ id: "2" }] }),
+          getFlowNodeLogHtmlProgressive: async () => undefined,
+          getFlowNodeLog
+        } as unknown as BuildDetailsConsoleBackend,
+        environment: { environmentId: "env-1", scope: "global", url: "https://jenkins.example/" },
+        buildUrl: "https://jenkins.example/job/example/1/",
+        getRefreshIntervalMs: () => 1000,
+        formatError: String,
+        callbacks: {
+          onSetLog: vi.fn(),
+          onAppendHtml: vi.fn(),
+          onLoading: vi.fn(),
+          onError: vi.fn()
+        }
+      });
+      manager.selectTarget({ ...buildTarget("1"), kind });
+      manager.dispose();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(getFlowNodeLog.mock.calls.length, 0);
+    }
+  );
+
   it.each(["transient", "persistent"])(
     "schedules bounded retries for a %s partial stage-log failure",
     async (failure) => {

@@ -191,3 +191,22 @@ describe("bounded history service", () => {
     expect(getTestReport).toHaveBeenCalledTimes(202);
   });
 });
+
+it("aborts test report IO only when the final history consumer leaves", async () => {
+  const getTestReport = vi.fn(
+    (_env, _url, { signal }) =>
+      new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
+  );
+  const service = new HistoryService(dataService({ getTestReport }));
+  const a = new AbortController();
+  const b = new AbortController();
+
+  const shared = service.report(service.guard(request({ signal: b.signal })), build(2));
+  const other = service.report(service.guard(request({ signal: a.signal })), build(2));
+  const signal = getTestReport.mock.calls[0][2].signal;
+  a.abort();
+  expect(signal.aborted).toBe(false);
+  b.abort();
+  expect(signal.aborted).toBe(true);
+  await Promise.all([shared, other]);
+});

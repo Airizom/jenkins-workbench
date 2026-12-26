@@ -135,6 +135,7 @@ export interface JenkinsJobCollectionRequest {
 }
 
 export interface JenkinsJobFetchOptions {
+  signal?: AbortSignal;
   mode?: "cached" | "refresh";
 }
 

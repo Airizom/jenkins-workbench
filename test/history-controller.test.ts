@@ -1,3 +1,6 @@
+import { normalizeStageWorkflow } from "../src/history/StageAnalysis";
+import { HistoryBaselineResolver } from "../src/history/HistoryBaseline";
+import { HistoryService, type StageWindow } from "../src/history/HistoryService";
 import { describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
 import {
@@ -7,6 +10,8 @@ import {
 import { historyReducer } from "../src/panels/jobHistory/webview/historyModel";
 import {
   emptyHistory,
+  normalizeHistoryUi,
+  isHistoryAction,
   type HistoryViewModel,
   type HistorySelectionUpdate
 } from "../src/panels/jobHistory/shared/HistoryContracts";
@@ -49,11 +54,12 @@ function harness() {
     onDidChangeViewState: visibility.event
   };
   const load = vi.fn().mockResolvedValue(window);
+  const loadStages = vi.fn();
   const openBuild = vi.fn();
   const compare = vi.fn();
   const getEnvironments = vi.fn().mockResolvedValue([{ id: "e", url: environment.url }]);
   const dependencies = {
-    history: { guard: (request: unknown) => request, load },
+    history: { guard: (request: unknown) => request, load, loadStages },
     baseline: { resolve: vi.fn().mockResolvedValue({ status: "unavailable" }) },
     environments: {
       onDidChange: environmentChange.event,
@@ -72,6 +78,7 @@ function harness() {
     getEnvironments,
     panel,
     load,
+    loadStages,
     openBuild,
     compare,
     posted,
@@ -488,5 +495,356 @@ describe("history panel coordination", () => {
     expect(h.load).not.toHaveBeenCalled();
     expect(h.latest()).toMatchObject({ status: "paused", pausedReason: "building" });
     h.controller.dispose();
+  });
+});
+
+describe("Job History stages", () => {
+  const jobUrl = `${environment.url}job/a/`;
+  const stages: StageWindow = {
+    truncated: false,
+    builds: [3, 2].map((number) => ({
+      build: {
+        number,
+        url: `${jobUrl + number}/`,
+        result: "SUCCESS",
+        building: false,
+        timestamp: number === 3 ? 123456 : (null as unknown as number),
+        queueId: number + 20
+      },
+      workflow: normalizeStageWorkflow({
+        stages: [
+          {
+            id: `branch-${number}`,
+            name: "Linux",
+            children: [{ name: "Test", status: "SUCCESS", id: `test-${number}` }]
+          }
+        ]
+      })
+    }))
+  };
+  it.each(["parent", "siblings"])(
+    "cancels multibranch %s discovery on tab switch",
+    async (phase) => {
+      const { JenkinsJobDataOperations } = await import(
+        "../src/jenkins/data/JenkinsJobDataOperations"
+      );
+      const { JenkinsDataRuntimeContext } = await import(
+        "../src/jenkins/data/JenkinsDataRuntimeContext"
+      );
+      const h = harness();
+      const aborted = vi.fn();
+      const stalled = vi.fn(
+        (_url: string, signal: AbortSignal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => {
+              aborted();
+              reject(signal.reason);
+            });
+          })
+      );
+      const jobs = new JenkinsJobDataOperations(
+        new JenkinsDataRuntimeContext(
+          {
+            getAuthSignature: async () => "auth",
+            getClient: async () => ({
+              getJob: phase === "parent" ? stalled : async () => ({ name: "project", url: jobUrl }),
+              classifyJob: () => "multibranch",
+              getFolderJobs: stalled
+            })
+          } as never,
+          {
+            buildParameterRequestPreparer: {
+              prepareBuildParameters: async () => ({ hasParameters: false })
+            }
+          }
+        )
+      );
+      const data = Object.assign(jobs, {
+        getBuildsForJob: async () => []
+      }) as unknown as HistoryDependencies["data"];
+      const history = new HistoryService(data);
+      vi.spyOn(history, "load").mockResolvedValue(
+        window as Awaited<ReturnType<HistoryService["load"]>>
+      );
+      h.dependencies.history = history;
+      h.dependencies.baseline = new HistoryBaselineResolver(data, history, {
+        get: () => undefined
+      } as never);
+      h.controller.setContext(environment, `${jobUrl}job/feature/`);
+      await vi.waitFor(() => expect(stalled).toHaveBeenCalledTimes(1));
+      h.messages.fire({
+        type: "historyAction",
+        revision: h.latest().revision,
+        action: "view",
+        view: "stages"
+      });
+      expect(aborted).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(h.latest().status).toBe("unavailable"));
+      h.controller.dispose();
+    }
+  );
+
+  it("aborts an abandoned baseline and posts partial stages despite malformed build numbers", async () => {
+    const h = harness();
+    const aborted = vi.fn();
+    const getJob = vi.fn(
+      (_env, _job, signal: AbortSignal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => {
+            aborted();
+            reject(signal.reason);
+          })
+        )
+    );
+    const getWorkflowRun = vi.fn(async () => ({
+      stages: [{ name: "Test", status: "SUCCESS", id: "1" }]
+    }));
+    const data = {
+      getJob,
+      getBuildsForJob: async () =>
+        [null, "bad", -1, 2.5, 3].map((number) => ({ ...stages.builds[0].build, number })),
+      getWorkflowRun
+    } as unknown as HistoryDependencies["data"];
+    const history = new HistoryService(data);
+    vi.spyOn(history, "load").mockResolvedValue(
+      window as Awaited<ReturnType<HistoryService["load"]>>
+    );
+    h.dependencies.history = history;
+    h.dependencies.baseline = new HistoryBaselineResolver(data, history, {
+      get: () => `${environment.url}job/base/`
+    } as never);
+    h.controller.setContext(environment, jobUrl);
+    await vi.waitFor(() => expect(getJob).toHaveBeenCalledTimes(1));
+    h.messages.fire({
+      type: "historyAction",
+      revision: h.latest().revision,
+      action: "view",
+      view: "stages"
+    });
+    expect(aborted).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(h.latest().status).toBe("partial"));
+    expect(h.latest().message).toMatch(/invalid build numbers/);
+    expect(h.latest().stages?.rows.map((row) => row.number)).toEqual([3]);
+    expect(getWorkflowRun).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it("requires positive run evidence for linked logs, with timestamp fallback", async () => {
+    const { matchesPanelSelection } = await import(
+      "../src/panels/buildDetails/BuildDetailsRunIdentity"
+    );
+    const h = harness();
+    h.loadStages.mockResolvedValue({
+      ...stages,
+      builds: stages.builds.map(({ build, workflow }) => ({
+        build: { ...build, queueId: undefined },
+        workflow
+      }))
+    });
+    h.controller.restore(normalizeHistoryUi({ view: "stages" }));
+    h.controller.setContext(environment, jobUrl);
+    await vi.waitFor(() => expect(h.latest().stages?.columns).toHaveLength(2));
+    const column = h.latest().stages?.columns[0];
+    expect(column?.cells.map((cell) => cell.canOpen)).toEqual([true, false]);
+    expect(h.latest().stages?.rows[1].message).toMatch(/queue ID/);
+    for (const value of [2, 3])
+      h.messages.fire({
+        type: "historyAction",
+        revision: h.latest().revision,
+        action: "openStage",
+        value,
+        key: column?.key
+      });
+    expect(h.openBuild).toHaveBeenCalledTimes(1);
+    const run = h.openBuild.mock.calls[0][2];
+    expect(run.requireTimestamp).toBe(true);
+    expect(
+      matchesPanelSelection(run, {
+        ...stages.builds[0].build,
+        queueId: undefined,
+        timestamp: undefined
+      })
+    ).toBe(false);
+    expect(matchesPanelSelection(run, stages.builds[0].build)).toBe(true);
+    h.controller.dispose();
+  });
+
+  it("resolves live cells, builds and comparisons exclusively from the active window", async () => {
+    const h = harness();
+    h.loadStages.mockResolvedValue(stages);
+    h.controller.setContext(environment, jobUrl);
+    await vi.waitFor(() => expect(h.latest().baseline).toBeDefined());
+    expect(h.loadStages).not.toHaveBeenCalled();
+    const send = (fields: Record<string, unknown>) =>
+      h.messages.fire({ type: "historyAction", revision: h.latest().revision, ...fields });
+    send({ action: "view", view: "stages" });
+    await vi.waitFor(() => expect(h.latest().stages?.columns).toHaveLength(2));
+    expect(h.latest().tests).toEqual([]);
+    expect(h.latest().stages?.rows[1].timestamp).toBeUndefined();
+    expect(JSON.stringify(h.latest())).not.toContain("test-3");
+    const key = h.latest().stages?.columns[1].key;
+    send({ action: "openStage", value: 3, key: "test-3" });
+    send({ action: "openStage", value: 999, key });
+    send({ action: "openStage", value: 3, key, revision: 0 });
+    send({ action: "compareStages", value: 3, other: 999 });
+    expect(h.openBuild).not.toHaveBeenCalled();
+    expect(h.compare).not.toHaveBeenCalled();
+    send({ action: "openStage", value: 3, key, nodeId: "forged" });
+    expect(h.openBuild).toHaveBeenCalledWith(
+      environment,
+      `${jobUrl}3/`,
+      {
+        buildNumber: 3,
+        timestamp: 123456,
+        queueId: 23,
+        requireQueueId: true,
+        completion: { result: "SUCCESS" }
+      },
+      { kind: "stage", nodeId: "test-3", name: "Test" }
+    );
+    const { matchesPanelSelection } = await import(
+      "../src/panels/buildDetails/BuildDetailsRunIdentity"
+    );
+    expect(
+      matchesPanelSelection(h.openBuild.mock.calls[0][2], {
+        ...stages.builds[0].build,
+        queueId: undefined,
+        timestamp: undefined
+      })
+    ).toBe(false);
+    send({ action: "openBuild", value: 2 });
+    expect(h.openBuild).toHaveBeenLastCalledWith(
+      environment,
+      `${jobUrl}2/`,
+      expect.objectContaining({ queueId: 22 })
+    );
+    send({ action: "compareStages", value: 3, other: 2 });
+    expect(h.compare).toHaveBeenCalledWith(
+      environment,
+      `${jobUrl}2/`,
+      `${jobUrl}3/`,
+      expect.any(Map),
+      undefined
+    );
+    h.controller.dispose();
+  });
+  it("resumes manual workflow refresh through both cache layers after hiding", async () => {
+    const h = harness();
+    const builds = Array.from({ length: 6 }, (_, index) => ({
+      number: index + 1,
+      url: `${jobUrl}${index + 1}/`,
+      queueId: index + 11,
+      building: false,
+      result: "SUCCESS"
+    }));
+    let phase = "old";
+    const calls: number[] = [];
+    const getWorkflowRun = vi.fn(async (_env, _url, build, { signal, bypassCache }) => {
+      if (phase === "old")
+        return build.number === 1 ? undefined : { stages: [{ name: "Old", status: "SUCCESS" }] };
+      if (!bypassCache) return undefined;
+      calls.push(build.number);
+      if (phase === "busy" && build.number !== 6)
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      return { stages: [{ name: "New", status: "SUCCESS" }] };
+    });
+    h.dependencies.history = new HistoryService({
+      getBuildsForJob: async () => builds,
+      getWorkflowRun
+    } as never);
+    h.controller.restore(normalizeHistoryUi({ view: "stages", count: 10 }));
+    h.controller.setContext(environment, jobUrl);
+    await vi.waitFor(() => expect(h.latest().status).toBe("partial"));
+    phase = "busy";
+    h.messages.fire({ type: "historyAction", revision: h.latest().revision, action: "refresh" });
+    await vi.waitFor(() => expect(calls).toHaveLength(4));
+    h.panel.visible = false;
+    h.visibility.fire();
+    expect(h.latest().status).toBe("paused");
+    phase = "resumed";
+    h.panel.visible = true;
+    h.visibility.fire();
+    await vi.waitFor(() => expect(h.latest().status).toBe("available"));
+    expect(h.latest().stages?.columns.map((column) => column.path)).toEqual(["New"]);
+    expect(calls.filter((number) => number === 6)).toEqual([6]);
+    expect(calls.slice(4).sort()).toEqual([1, 2, 3, 4, 5]);
+    h.panel.visible = false;
+    h.visibility.fire();
+    h.panel.visible = true;
+    h.visibility.fire();
+    await vi.waitFor(() => expect(h.latest().status).toBe("available"));
+    expect(calls).toHaveLength(9);
+    h.controller.dispose();
+  });
+
+  it("restores only standalone stage loads and rejects stale progress across view changes", async () => {
+    const h = harness();
+    const ui = normalizeHistoryUi({ view: "stages", count: 10 });
+    h.controller.restore(ui);
+    h.loadStages.mockImplementation(async (_request, progress) => {
+      progress(stages);
+      return new Promise(() => {});
+    });
+    h.controller.setContext(environment, jobUrl);
+    expect(h.latest().stages?.rows.length).toBe(2);
+    expect(h.load).not.toHaveBeenCalled();
+    expect(h.dependencies.baseline.resolve).not.toHaveBeenCalled();
+    const [request, progress] = h.loadStages.mock.calls[0];
+    expect(request.count).toBe(10);
+    h.panel.visible = false;
+    h.visibility.fire();
+    expect(request.signal.aborted).toBe(true);
+    h.panel.visible = true;
+    h.visibility.fire();
+    expect(h.loadStages).toHaveBeenCalledTimes(2);
+    h.messages.fire({
+      type: "historyAction",
+      action: "view",
+      view: "tests",
+      revision: h.latest().revision
+    });
+    expect(h.loadStages.mock.calls[1][0].signal.aborted).toBe(true);
+    progress(stages);
+    await vi.waitFor(() => expect(h.latest().baseline).toBeDefined());
+    expect(h.latest().stages).toBeUndefined();
+    h.controller.restore(ui);
+    h.controller.setContext(environment, jobUrl, stages.builds[0].build, false);
+    h.messages.fire({
+      type: "historyAction",
+      action: "view",
+      view: "stages",
+      revision: h.latest().revision
+    });
+    expect(h.loadStages).toHaveBeenCalledTimes(2);
+    h.controller.dispose();
+  });
+  it("validates stage actions, matrices and persisted UI", () => {
+    for (const invalid of [
+      { action: "view", view: "unknown" },
+      { action: "openStage", key: 1, value: 3 },
+      { action: "compareStages", value: 3, other: 3 },
+      { action: "openStage", value: 2.5, key: "a" }
+    ]) {
+      expect(isHistoryAction({ type: "historyAction", revision: 1, ...invalid })).toBe(false);
+    }
+    const state = emptyHistory();
+    expect(historyReducer(state, { ...state, stages: { columns: [{}], rows: [] } })).toBe(state);
+    expect(
+      normalizeHistoryUi({
+        view: "unknown",
+        stages: {
+          compare: [3, 3, 2, 1],
+          scrollTop: -1,
+          failures: "true",
+          search: "unit",
+          regressions: true
+        }
+      })
+    ).toMatchObject({
+      view: "tests",
+      stages: { compare: [3, 2], scrollTop: 0, failures: false, search: "unit", regressions: true }
+    });
   });
 });

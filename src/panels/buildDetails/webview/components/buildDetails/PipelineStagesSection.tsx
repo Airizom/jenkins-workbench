@@ -4,6 +4,7 @@ import type {
   PipelineLogTargetViewModel,
   PipelineStageViewModel
 } from "../../../shared/BuildDetailsContracts";
+import { findStagePath } from "./pipelineSectionModel";
 import type { PipelineStageRequest } from "./pipelineSectionState";
 import {
   defaultShowAllSteps,
@@ -38,8 +39,11 @@ export function PipelineStagesSection({
     setShowAllStages(pruneStageFlags(showAllStages, stageIdSet));
   }
 
-  const expandedStageId =
-    expandRequest && stageIdSet.has(expandRequest.stageKey) ? expandRequest.stageKey : undefined;
+  const expandedPath = useMemo(
+    () => expandRequest && findStagePath(stages, expandRequest.stageKey),
+    [stages, expandRequest]
+  );
+  const expandedStageId = expandedPath?.[0].key;
   const requestId = expandRequest?.id;
   const [previousRequest, setPreviousRequest] = useState<{ stageId?: string; id?: number }>({});
   if (previousRequest.stageId !== expandedStageId || previousRequest.id !== requestId) {
@@ -59,6 +63,7 @@ export function PipelineStagesSection({
           <StageNode
             key={stageId}
             stageId={stageId}
+            expandedPath={expandedPath}
             stage={stage}
             showAll={showAll}
             isLast={isLast}

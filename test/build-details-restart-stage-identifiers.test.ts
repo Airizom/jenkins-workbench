@@ -13,6 +13,33 @@ describe("build details restart stage identifiers", () => {
     assert.deepEqual(state.pipelineRestartableStages, ["Build", " Build "]);
   });
 
+  it("never restarts a placeholder with the name of a real stage", async () => {
+    const { toPipelineRun } = await import("../src/jenkins/pipeline/JenkinsPipelineAdapter");
+    const stages = buildPipelineStagesViewModel(
+      toPipelineRun({
+        stages: [
+          { id: "1", name: "   " },
+          { id: "2", name: "Stage" }
+        ]
+      }),
+      {
+        details: {
+          number: 1,
+          url: "https://jenkins.example/job/example/1/",
+          building: false,
+          result: "FAILURE"
+        },
+        restartEnabled: true,
+        restartableStages: ["Stage"]
+      }
+    );
+    assert.deepEqual(
+      stages.map((s) => s.canRestartFromStage),
+      [false, true]
+    );
+    assert.equal(stages[0].logTarget?.nodeId, "1");
+  });
+
   it("matches restartable pipeline stages by their exact identifier", () => {
     const pipelineRun: PipelineRun = {
       stages: [createStage("Build", "build"), createStage(" Build ", "spaced-build")]

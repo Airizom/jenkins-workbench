@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- feat(history): trace Pipeline stage failures and slowdowns across recent builds in **Job History → Stages**. Open a stage log in Build Details or compare two runs.
+
 ## [1.77.0] - 2026-12-26
 
 ### Added

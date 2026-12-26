@@ -152,6 +152,7 @@ type BuildDetailsTabsProps = {
   pipelineNodeLog: PipelineNodeLogViewModel;
   pipelineNodeLogHtmlModel?: ConsoleHtmlModel;
   pipelineStagesLoading: boolean;
+  pipelineRunChanged?: boolean;
   stripFailedCount: number;
   /** Stage to open in the Pipeline tab, from the hero stage strip. */
   stageRequest?: PipelineStageRequest;
@@ -204,6 +205,7 @@ export function BuildDetailsTabs({
   pipelineNodeLog,
   pipelineNodeLogHtmlModel,
   pipelineStagesLoading,
+  pipelineRunChanged,
   stripFailedCount,
   stageRequest,
   buildUrl,
@@ -415,6 +417,7 @@ export function BuildDetailsTabs({
             stages={pipelineStages}
             pipelineNodeLog={pipelineNodeLog}
             pipelineNodeLogHtmlModel={pipelineNodeLogHtmlModel}
+            runChanged={pipelineRunChanged}
             loading={pipelineStagesLoading}
             onRestartStage={onRestartStage}
             onSelectPipelineLog={onSelectPipelineLog}

@@ -1,9 +1,29 @@
-import type { Dispatch } from "react";
+import { type Dispatch, useCallback } from "react";
 import { usePanelMessages } from "../../../shared/webview/hooks/usePanelMessages";
+import { getVsCodeState, setVsCodeState } from "../../../shared/webview/lib/vscodeApi";
 import { parseBuildDetailsOutgoingMessage } from "../../shared/BuildDetailsPanelMessages";
+import {
+  isBuildDetailsPanelState,
+  withPipelineRunEvidence
+} from "../../shared/BuildDetailsPanelWebviewState";
 import type { BuildDetailsAction } from "../state/buildDetailsState";
-export function useBuildDetailsMessages(dispatch: Dispatch<BuildDetailsAction>): void {
-  usePanelMessages(parseBuildDetailsOutgoingMessage, dispatch, reduceBuildDetailsMessage);
+export function useBuildDetailsMessages(
+  dispatch: Dispatch<BuildDetailsAction>,
+  loadToken?: number
+): void {
+  const receive = useCallback(
+    (message: NonNullable<ReturnType<typeof parseBuildDetailsOutgoingMessage>>) => {
+      if (message.type === "retainPipelineRun") {
+        const state = getVsCodeState();
+        if (loadToken === message.loadToken && isBuildDetailsPanelState(state))
+          setVsCodeState(withPipelineRunEvidence(state, message));
+        return;
+      }
+      reduceBuildDetailsMessage(message, dispatch);
+    },
+    [dispatch, loadToken]
+  );
+  usePanelMessages(parseBuildDetailsOutgoingMessage, receive);
 }
 
 function reduceBuildDetailsMessage(

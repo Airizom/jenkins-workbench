@@ -7,8 +7,22 @@ import {
   type HistoryViewModel,
   isHistoryWindowSize
 } from "../shared/HistoryContracts";
+import { isStageMatrix } from "../shared/StageHistoryContracts";
 
 export const HistoryContext = React.createContext<HistoryViewModel>(emptyHistory());
+
+function applySelection(state: HistoryViewModel, value: Record<string, unknown>): HistoryViewModel {
+  if (
+    value.jobUrl !== state.jobUrl ||
+    !state.builds.some((item) => item.build.number === value.selectedBuild) ||
+    (value.baseline !== undefined && !isPlainRecord(value.baseline)) ||
+    (value.baselineOutcomes !== undefined && !isPlainRecord(value.baselineOutcomes))
+  )
+    return state;
+  const { revision, selectedBuild, evidence, baseline, baselineOutcomes } =
+    value as unknown as HistorySelectionUpdate;
+  return { ...state, revision, selectedBuild, evidence, baseline, baselineOutcomes };
+}
 
 export function historyReducer(state: HistoryViewModel, value: unknown): HistoryViewModel {
   if (
@@ -20,16 +34,7 @@ export function historyReducer(state: HistoryViewModel, value: unknown): History
   )
     return state;
   if (value.type === "historySelection") {
-    if (
-      value.jobUrl !== state.jobUrl ||
-      !state.builds.some((item) => item.build.number === value.selectedBuild) ||
-      (value.baseline !== undefined && !isPlainRecord(value.baseline)) ||
-      (value.baselineOutcomes !== undefined && !isPlainRecord(value.baselineOutcomes))
-    )
-      return state;
-    const { revision, selectedBuild, evidence, baseline, baselineOutcomes } =
-      value as unknown as HistorySelectionUpdate;
-    return { ...state, revision, selectedBuild, evidence, baseline, baselineOutcomes };
+    return applySelection(state, value);
   }
   if (
     value.type !== "historyUpdate" ||
@@ -37,6 +42,7 @@ export function historyReducer(state: HistoryViewModel, value: unknown): History
     !isHistoryWindowSize(value.count) ||
     !(HISTORY_STATUSES as readonly string[]).includes(String(value.status)) ||
     !Array.isArray(value.builds) ||
+    (value.stages !== undefined && !isStageMatrix(value.stages, value.count)) ||
     !Array.isArray(value.tests)
   )
     return state;

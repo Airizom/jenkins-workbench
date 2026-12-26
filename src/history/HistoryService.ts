@@ -10,6 +10,9 @@ import {
   limitHistoryReport,
   normalizeHistoryReport
 } from "./HistoryAnalysis";
+import { StageHistory, type StageHistoryRequest, type StageWindow } from "./StageHistory";
+
+export type { StageWindow } from "./StageHistory";
 
 export const HISTORY_PAGE_SIZE = 100;
 export const HISTORY_SEARCH_LIMIT = 500;
@@ -20,10 +23,11 @@ export interface HistoryRequest {
   count: 10 | 20 | 50;
   anchor?: JenkinsBuild;
   refresh?: boolean;
+  signal?: AbortSignal;
   active: () => boolean;
 }
 
-export type HistoryTask = Pick<HistoryRequest, "environment" | "active">;
+export type HistoryTask = Pick<HistoryRequest, "environment" | "active" | "signal">;
 
 export interface HistoryWindow {
   builds: HistoryBuild[];
@@ -36,21 +40,50 @@ interface CachedReport {
   caseLimit?: number;
 }
 
+function isCompletedBeforeAnchor(build: JenkinsBuild, anchor?: JenkinsBuild): boolean {
+  if (build.building || !build.result) return false;
+  if (!anchor) return true;
+  const completed = completionTime(build);
+  return (
+    build.number < anchor.number &&
+    completed !== undefined &&
+    anchor.timestamp !== undefined &&
+    Number.isFinite(anchor.timestamp) &&
+    completed <= anchor.timestamp
+  );
+}
+
 /** One shared scheduler/cache for all history consumers. */
 export class HistoryService implements vscode.Disposable {
   private cache = new Map<string, CachedReport>();
   private pending = new Map<
     string,
-    { promise: Promise<HistoryReport | undefined>; subscribers: (() => boolean)[] }
+    {
+      promise: Promise<HistoryReport | undefined>;
+      controller: AbortController;
+      subscribers: (() => boolean)[];
+    }
   >();
   private queues = new Map<string, { running: number; waiting: (() => void)[] }>();
   private generation = 0;
-  constructor(private readonly data: JenkinsDataService) {}
+  private readonly stages: StageHistory;
+  constructor(private readonly data: JenkinsDataService) {
+    this.stages = new StageHistory(data);
+  }
+
+  loadStages(
+    request: StageHistoryRequest,
+    progress: (window: StageWindow) => void
+  ): Promise<StageWindow> {
+    return this.stages.load(this, request, progress);
+  }
 
   invalidate(): void {
     this.generation++;
     this.cache.clear();
+    for (const entry of this.pending.values()) entry.controller.abort();
     this.pending.clear();
+    this.stages.invalidate();
   }
   dispose(): void {
     this.invalidate();
@@ -58,16 +91,23 @@ export class HistoryService implements vscode.Disposable {
 
   guard<T extends HistoryTask>(request: T): T {
     const generation = this.generation;
-    return { ...request, active: () => generation === this.generation && request.active() };
+    return {
+      ...request,
+      active: () => generation === this.generation && !request.signal?.aborted && request.active()
+    };
   }
   async run<T>(input: HistoryTask, operation: () => Promise<T>): Promise<T> {
     const request = this.guard(input);
-    return this.schedule(request.environment, async () => {
-      if (!request.active()) throw new Error("History request cancelled");
-      const result = await operation();
-      if (!request.active()) throw new Error("History request cancelled");
-      return result;
-    });
+    return this.schedule(
+      request.environment,
+      async () => {
+        if (!request.active()) throw new Error("History request cancelled");
+        const result = await operation();
+        if (!request.active()) throw new Error("History request cancelled");
+        return result;
+      },
+      request.signal
+    );
   }
 
   private environmentKey(environment: JenkinsEnvironmentRef): string {
@@ -76,16 +116,31 @@ export class HistoryService implements vscode.Disposable {
 
   private async schedule<T>(
     environment: JenkinsEnvironmentRef,
-    operation: () => Promise<T>
+    operation: () => Promise<T>,
+    signal?: AbortSignal
   ): Promise<T> {
+    signal?.throwIfAborted();
     const key = this.environmentKey(environment);
     let queue = this.queues.get(key);
     if (!queue) {
       queue = { running: 0, waiting: [] };
       this.queues.set(key, queue);
     }
-    if (queue.running >= 3) await new Promise<void>((resolve) => queue.waiting.push(resolve));
-    else queue.running++;
+    if (queue.running >= 3) {
+      const waiting = queue.waiting;
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal?.removeEventListener("abort", cancel);
+          resolve();
+        };
+        const cancel = () => {
+          waiting.splice(waiting.indexOf(start), 1);
+          reject(new Error("History request cancelled"));
+        };
+        waiting.push(start);
+        signal?.addEventListener("abort", cancel, { once: true });
+      });
+    } else queue.running++;
     try {
       return await operation();
     } finally {
@@ -101,46 +156,47 @@ export class HistoryService implements vscode.Disposable {
   async summaries(
     input: HistoryRequest,
     all = false
-  ): Promise<{ builds: JenkinsBuild[]; truncated: boolean }> {
+  ): Promise<{ builds: JenkinsBuild[]; truncated: boolean; omitted?: boolean }> {
     const request = this.guard(input);
     const found = new Map<number, JenkinsBuild>();
+    let omitted = false;
+    const result = (truncated: boolean) => ({
+      builds: [...found.values()].sort((a, b) => b.number - a.number),
+      truncated,
+      ...(omitted && { omitted })
+    });
     for (let offset = 0; offset < HISTORY_SEARCH_LIMIT; offset += HISTORY_PAGE_SIZE) {
       if (!request.active()) break;
-      const page = await this.schedule(request.environment, async () => {
-        if (!request.active()) return [];
-        return this.data.getBuildsForJob(request.environment, request.jobUrl, HISTORY_PAGE_SIZE, {
-          offset,
-          bypassCache: request.refresh
-        });
-      });
+      const page = await this.schedule(
+        request.environment,
+        async () => {
+          if (!request.active()) return [];
+          return this.data.getBuildsForJob(request.environment, request.jobUrl, HISTORY_PAGE_SIZE, {
+            offset,
+            bypassCache: request.refresh,
+            cacheHistoryPage: true,
+            ...(request.signal && { signal: request.signal })
+          });
+        },
+        request.signal
+      );
       if (!request.active()) throw new Error("History request cancelled");
       for (const build of page) {
-        if (build.building || !build.result) continue;
-        if (request.anchor) {
-          const completed = completionTime(build);
-          const anchorTime = request.anchor.timestamp;
-          if (
-            build.number >= request.anchor.number ||
-            completed === undefined ||
-            anchorTime === undefined ||
-            !Number.isFinite(anchorTime) ||
-            completed > anchorTime
-          )
-            continue;
+        if (!build || !Number.isSafeInteger(build.number) || build.number < 0) {
+          omitted = true;
+          continue;
         }
+        if (!isCompletedBeforeAnchor(build, request.anchor)) continue;
         found.set(build.number, build);
       }
       if (page.length < HISTORY_PAGE_SIZE || (!all && found.size >= request.count))
-        return {
-          builds: [...found.values()].sort((a, b) => b.number - a.number),
-          truncated: false
-        };
+        return result(false);
     }
-    return { builds: [...found.values()].sort((a, b) => b.number - a.number), truncated: true };
+    return result(true);
   }
 
   report(request: HistoryRequest, build: JenkinsBuild): Promise<HistoryReport> {
-    return this.readReport(request, build);
+    return this.readReport(this.guard(request), build);
   }
 
   private getCachedReport(key: string, caseLimit?: number): HistoryReport | undefined {
@@ -191,30 +247,54 @@ export class HistoryService implements vscode.Disposable {
         : generation === this.generation && request.active()
           ? this.readReport(request, build, caseLimit)
           : { status: "unavailable", cases: [] };
+    const subscribe = (controller: AbortController, subscribers: (() => boolean)[]) => {
+      const cancel = () => {
+        if (!subscribers.some((active) => active())) controller.abort();
+      };
+      request.signal?.addEventListener("abort", cancel, { once: true });
+      return () => request.signal?.removeEventListener("abort", cancel);
+    };
     const pending = this.pending.get(key);
-    if (pending) {
+    if (pending && !pending.controller.signal.aborted) {
       pending.subscribers.push(request.active);
-      return settle(await pending.promise);
+      const unsubscribe = subscribe(pending.controller, pending.subscribers);
+      try {
+        return settle(await pending.promise);
+      } finally {
+        unsubscribe();
+      }
     }
     const subscribers = [request.active];
-    const operation = this.schedule<HistoryReport | undefined>(request.environment, async () => {
-      // Once shared, a request belongs to every subscriber, not the first panel.
-      // Cancellation is not a fetched unavailable report and must not be cached.
-      if (generation !== this.generation || !subscribers.some((active) => active()))
-        return undefined;
-      try {
-        return normalizeHistoryReport(
-          await this.data.getTestReport(request.environment, build.url, { projection: "history" })
-        );
-      } catch (error) {
-        return {
-          status: "error",
-          cases: [],
-          message: error instanceof Error ? error.message : "Report request failed"
-        };
-      }
+    const controller = new AbortController();
+    const unsubscribe = subscribe(controller, subscribers);
+    const operation = this.schedule<HistoryReport | undefined>(
+      request.environment,
+      async () => {
+        // Once shared, a request belongs to every subscriber, not the first panel.
+        // Cancellation is not a fetched unavailable report and must not be cached.
+        if (generation !== this.generation || !subscribers.some((active) => active()))
+          return undefined;
+        try {
+          return normalizeHistoryReport(
+            await this.data.getTestReport(request.environment, build.url, {
+              projection: "history",
+              signal: controller.signal
+            })
+          );
+        } catch (error) {
+          return {
+            status: "error",
+            cases: [],
+            message: error instanceof Error ? error.message : "Report request failed"
+          };
+        }
+      },
+      controller.signal
+    ).catch((error) => {
+      if (controller.signal.aborted) return undefined;
+      throw error;
     });
-    this.pending.set(key, { promise: operation, subscribers });
+    this.pending.set(key, { promise: operation, subscribers, controller });
     let report: HistoryReport | undefined;
     try {
       report = await operation;
@@ -230,6 +310,7 @@ export class HistoryService implements vscode.Disposable {
         return report;
       }
     } finally {
+      unsubscribe();
       if (this.pending.get(key)?.promise === operation) this.pending.delete(key);
     }
     return settle(report);

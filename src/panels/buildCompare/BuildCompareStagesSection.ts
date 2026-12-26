@@ -2,10 +2,12 @@ import { normalizePipelineStatus } from "../../formatters/BuildStatusFormatters"
 import { formatNumber } from "../../formatters/DisplayFormatters";
 import { formatDurationMs } from "../../formatters/DurationFormatters";
 import { toPipelineRun } from "../../jenkins/pipeline/JenkinsPipelineAdapter";
-import type { PipelineRun, PipelineStage } from "../../jenkins/pipeline/PipelineTypes";
+import {
+  isSignificantStageDelta,
+  pipelineStageEntries
+} from "../../jenkins/pipeline/PipelineStageComparison";
+import type { PipelineRun } from "../../jenkins/pipeline/PipelineTypes";
 import type { JenkinsWorkflowRun } from "../../jenkins/types";
-import { trimToUndefined } from "../../shared/stringValues";
-import { buildOccurrenceKey } from "../shared/TestCaseViewModel";
 import { forEachKeyedDiff } from "./BuildCompareDiff";
 import type { BuildCompareOptionalResult } from "./BuildCompareLoadState";
 import { evaluateStandardCompareSection } from "./BuildCompareSectionShared";
@@ -16,6 +18,8 @@ import type {
 } from "./shared/BuildCompareContracts";
 
 interface StageEntry {
+  ambiguous: boolean;
+  namePathKey: string;
   path: string;
   statusLabel: string;
   statusClass: string;
@@ -43,8 +47,11 @@ function buildAvailableStagesSection(
   baselineValue: JenkinsWorkflowRun,
   targetValue: JenkinsWorkflowRun
 ): BuildCompareStagesSectionViewModel {
-  const baselineStages = buildStageMap(toPipelineRun(baselineValue));
-  const targetStages = buildStageMap(toPipelineRun(targetValue));
+  // A descendant may move from occurrence two to one when duplicate
+  // ancestors disappear. Its name path remains ambiguous across this pair.
+  const ambiguousPaths = new Set<string>();
+  const baselineStages = buildStageMap(toPipelineRun(baselineValue), ambiguousPaths);
+  const targetStages = buildStageMap(toPipelineRun(targetValue), ambiguousPaths);
   const items: BuildCompareStageDiffItem[] = [];
 
   forEachKeyedDiff(baselineStages, targetStages, {
@@ -53,6 +60,7 @@ function buildAvailableStagesSection(
         key: stageKey,
         name: target.path,
         changeType: "added",
+        ambiguous: ambiguousPaths.has(target.namePathKey),
         targetStatusLabel: target.statusLabel,
         targetStatusClass: target.statusClass,
         targetDurationLabel: target.durationLabel
@@ -63,6 +71,7 @@ function buildAvailableStagesSection(
         key: stageKey,
         name: baseline.path,
         changeType: "removed",
+        ambiguous: ambiguousPaths.has(baseline.namePathKey),
         baselineStatusLabel: baseline.statusLabel,
         baselineStatusClass: baseline.statusClass,
         baselineDurationLabel: baseline.durationLabel
@@ -74,6 +83,7 @@ function buildAvailableStagesSection(
         key: stageKey,
         name: baseline.path,
         changeType: "matched",
+        ambiguous: baseline.ambiguous || target.ambiguous,
         baselineStatusLabel: baseline.statusLabel,
         baselineStatusClass: baseline.statusClass,
         targetStatusLabel: target.statusLabel,
@@ -95,9 +105,10 @@ function buildAvailableStagesSection(
 }
 
 function formatStagesSummary(items: BuildCompareStageDiffItem[]): string {
-  const parts = [
-    `${formatNumber(items.length)} stage path${items.length === 1 ? "" : "s"} compared`
-  ];
+  const ambiguous = items.filter((item) => item.ambiguous).length;
+  const compared = items.length - ambiguous;
+  const parts = [`${formatNumber(compared)} stage path${compared === 1 ? "" : "s"} compared`];
+  if (ambiguous) parts.push(`${formatNumber(ambiguous)} ambiguous`);
   const slowerCount = countSignificantDeltas(items, "slower");
   const fasterCount = countSignificantDeltas(items, "faster");
   if (slowerCount > 0) {
@@ -116,56 +127,25 @@ function countSignificantDeltas(
   return items.filter((item) => item.deltaSignificant && item.deltaDirection === direction).length;
 }
 
-function buildStageMap(run: PipelineRun | undefined): Map<string, StageEntry> {
+function buildStageMap(
+  run: PipelineRun | undefined,
+  ambiguousPaths: Set<string>
+): Map<string, StageEntry> {
   const result = new Map<string, StageEntry>();
-  if (!run) {
-    return result;
-  }
-  const occurrenceCounts = new Map<string, number>();
-  for (const stage of run.stages) {
-    collectStageEntries(stage, [], result, occurrenceCounts);
+  for (const { key, path, stage, ambiguous, namePathKey } of pipelineStageEntries(run)) {
+    if (ambiguous) ambiguousPaths.add(namePathKey);
+    const status = normalizePipelineStatus(stage.status);
+    result.set(key, {
+      path,
+      namePathKey,
+      ambiguous,
+      statusLabel: status.label,
+      statusClass: status.className,
+      durationLabel: formatDurationMs(stage.durationMillis),
+      durationMs: ambiguous ? undefined : stage.durationMillis
+    });
   }
   return result;
-}
-
-function collectStageEntries(
-  stage: PipelineStage,
-  parentPath: string[],
-  target: Map<string, StageEntry>,
-  occurrenceCounts: Map<string, number>
-): void {
-  const name = trimToUndefined(stage.name) ?? "Stage";
-  const path = [...parentPath, name];
-  const pathLabel = path.join(" / ");
-  const occurrence = occurrenceCounts.get(pathLabel) ?? 0;
-  occurrenceCounts.set(pathLabel, occurrence + 1);
-  const pathKey = buildOccurrenceKey(pathLabel, occurrence);
-  const status = normalizePipelineStatus(stage.status);
-  target.set(pathKey, {
-    path: pathLabel,
-    statusLabel: status.label,
-    statusClass: status.className,
-    durationLabel: formatDurationMs(stage.durationMillis),
-    durationMs: stage.durationMillis
-  });
-  for (const branch of stage.parallelBranches) {
-    collectStageEntries(branch, path, target, occurrenceCounts);
-  }
-}
-
-/**
- * A timing delta only counts as a slowdown/speedup when it is large in both
- * absolute and relative terms; smaller swings are ordinary run-to-run noise.
- */
-const STAGE_DELTA_MIN_MS = 15_000;
-const STAGE_DELTA_MIN_RATIO = 0.1;
-
-function isSignificantStageDelta(baselineDuration: number, deltaMs: number): boolean {
-  const magnitude = Math.abs(deltaMs);
-  if (magnitude < STAGE_DELTA_MIN_MS) {
-    return false;
-  }
-  return baselineDuration <= 0 || magnitude / baselineDuration >= STAGE_DELTA_MIN_RATIO;
 }
 
 function formatDurationDelta(

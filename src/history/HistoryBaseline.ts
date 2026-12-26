@@ -223,7 +223,9 @@ export class HistoryBaselineResolver {
   ): Promise<{ url: string; multibranch: boolean }> {
     const parent = parseJobUrl(jobUrl, environment.url)?.parentUrl;
     if (parent && parseJobUrl(parent, environment.url)) {
-      const info = await this.history.run(request, () => this.data.getJobInfo(environment, parent));
+      const info = await this.history.run(request, () =>
+        this.data.getJobInfo(environment, parent, request.signal)
+      );
       if (info.kind === "multibranch") return { url: parent, multibranch: true };
     }
     return { url: jobUrl, multibranch: false };
@@ -344,7 +346,7 @@ export class HistoryBaselineResolver {
   ) {
     if (!project.multibranch || !request.active()) return undefined;
     const jobs = await this.history.run(request, () =>
-      this.data.getJobsForFolder(request.environment, project.url)
+      this.data.getJobsForFolder(request.environment, project.url, { signal: request.signal })
     );
     return defaultBranchJobUrl(jobs);
   }
@@ -356,7 +358,7 @@ export class HistoryBaselineResolver {
     origin: BaselineOrigin
   ): Promise<BaselineEvidence> {
     const job = await this.history.run(request, () =>
-      this.data.getJob(request.environment, jobUrl)
+      this.data.getJob(request.environment, jobUrl, request.signal)
     );
     const label = decodeJenkinsJobName(job.name);
     const timestamp = target.timestamp;

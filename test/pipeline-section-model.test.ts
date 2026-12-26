@@ -4,14 +4,21 @@ import type {
   PipelineLogTargetViewModel,
   PipelineStageViewModel
 } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
+import {
+  pipelineLogRun,
+  resolvePipelineLogTarget
+} from "../src/panels/buildDetails/shared/PipelineLogTargetResolution";
 import { isPipelinePresentation } from "../src/panels/buildDetails/shared/BuildDetailsPanelWebviewState";
 import {
   derivePipelineSectionView,
   findDefaultPipelineStage,
   findStageByKey,
+  findStagePath,
   findStageLogTarget,
   planRestoredLogTarget,
-  resolvePersistedPipelineLogTarget
+  resolveInitialPipelineLog,
+  resolvePersistedPipelineLogTarget,
+  retainPipelineLink
 } from "../src/panels/buildDetails/webview/components/buildDetails/pipelineSectionModel";
 
 function makeStage(overrides: Partial<PipelineStageViewModel> = {}): PipelineStageViewModel {
@@ -105,6 +112,29 @@ describe("isPipelinePresentation", () => {
 });
 
 describe("resolvePersistedPipelineLogTarget", () => {
+  it("retains an explicit link after resolution even when only a different failure is restored", async () => {
+    const { isLinkedPipelineTarget } = await import(
+      "../src/panels/buildDetails/shared/PipelineLogTargetResolution"
+    );
+    const link = makeTarget({ key: "deeplink::stage::10" });
+    const resolved = resolvePipelineLogTarget([makeStage({ logTarget: makeTarget() })], link);
+    assert.ok(resolved);
+    assert.equal(retainPipelineLink(link, undefined, false), link);
+    const persisted = retainPipelineLink(link, resolved, false);
+    assert.ok(persisted && isLinkedPipelineTarget(persisted));
+    const other = makeTarget({ key: "compile", name: "Compile", nodeId: "20" });
+    assert.equal(
+      resolvePipelineLogTarget(
+        [makeStage({ statusClass: "failure", logTarget: other })],
+        persisted
+      ),
+      undefined
+    );
+    const unavailable = retainPipelineLink(persisted, undefined, false);
+    assert.ok(unavailable && isLinkedPipelineTarget(unavailable));
+    assert.equal(retainPipelineLink(persisted, undefined, true), undefined);
+    assert.equal(retainPipelineLink(persisted, other, true), undefined);
+  });
   it("keeps the current target when validation is not possible yet", () => {
     const currentTarget = makeTarget();
     const resolved = resolvePersistedPipelineLogTarget({
@@ -156,6 +186,90 @@ describe("resolvePersistedPipelineLogTarget", () => {
       stages: [makeStage()]
     });
     assert.equal(resolved, undefined);
+  });
+});
+
+describe("linked pipeline selection", () => {
+  const request = makeTarget({ key: "deeplink::stage::10", childNodeIds: ["untrusted"] });
+  const target = makeTarget({ key: "actual-run-key", childNodeIds: ["11"] });
+  const branch = makeStage({ key: target.key, logTarget: target });
+  const parent = makeStage({ key: "parent", parallelBranches: [branch] });
+  const stages = [makeStage({ statusClass: "failure" }), parent];
+  it("keeps a pending link but never restores it against a replacement run", () => {
+    assert.equal(resolveInitialPipelineLog(request, []).restoredLogTarget, request);
+    assert.equal(resolveInitialPipelineLog(request, stages).restoredLogTarget, target);
+    assert.equal(resolveInitialPipelineLog(request, [makeStage()]).restoredLogTarget, undefined);
+    assert.deepEqual(resolveInitialPipelineLog(request, stages, true), {
+      explicitLink: request,
+      unresolvedLink: true,
+      restoredLogTarget: undefined
+    });
+    assert.equal(resolveInitialPipelineLog(target, stages).restoredLogTarget, target);
+    assert.equal(resolveInitialPipelineLog(target, stages, true).restoredLogTarget, undefined);
+  });
+  it("replaces the link with the actual build's nested target and reveals its full path", () => {
+    const restoredTarget = resolvePipelineLogTarget(stages, request);
+    assert.equal(restoredTarget, target);
+    const plan = planRestoredLogTarget({
+      alreadyConsumed: false,
+      restoredTarget,
+      currentTarget: undefined,
+      canValidateLogTarget: true,
+      stages
+    });
+    assert.equal(plan.targetToRestore, target);
+    assert.deepEqual(findStagePath(stages, target.key), [parent, branch]);
+    assert.equal(
+      resolvePipelineLogTarget(stages, { ...target, childNodeIds: ["untrusted"] }),
+      target
+    );
+  });
+  it("retains acquired queue evidence alongside the link timestamp on retry", () => {
+    const saved = { buildNumber: 1, timestamp: 1000 };
+    assert.deepEqual(pipelineLogRun(saved, { buildNumber: 1, queueId: 17 }), {
+      ...saved,
+      completion: undefined,
+      queueId: 17,
+      requireQueueId: true,
+      requireTimestamp: true
+    });
+  });
+  it("rejects IDs shared by a stage and another stage's step on arrival and refresh", () => {
+    const step = makeTarget({ key: "step", kind: "step" });
+    const aggregate = makeTarget({ key: "deploy", nodeId: "12", childNodeIds: ["10"] });
+    const other = makeStage({
+      logTarget: aggregate,
+      stepsAll: [
+        {
+          ...step,
+          statusLabel: "Success",
+          statusClass: "success",
+          durationLabel: "2s",
+          canOpenLog: true,
+          logTarget: step
+        }
+      ]
+    });
+    for (const selection of [request, target, step, aggregate])
+      assert.equal(resolvePipelineLogTarget([...stages, other], selection), undefined);
+  });
+  it("rejects duplicate, missing and conflicting node evidence", () => {
+    assert.equal(resolvePipelineLogTarget([...stages, branch], request), undefined);
+    const reused = makeStage({ logTarget: makeTarget({ key: "other", name: "Other" }) });
+    assert.equal(resolvePipelineLogTarget([...stages, reused], target), undefined);
+    assert.equal(resolvePipelineLogTarget([...stages, reused], request), undefined);
+    assert.equal(resolvePipelineLogTarget([], request), undefined);
+    assert.equal(resolvePipelineLogTarget(stages, { ...request, name: "Stage" }), undefined);
+    assert.equal(
+      resolvePipelineLogTarget(stages, { ...request, key: "unnamed::stage::10", name: "Stage" }),
+      target
+    );
+    assert.equal(resolvePipelineLogTarget(stages, { ...request, name: "Wrong" }), undefined);
+    assert.equal(
+      resolvePipelineLogTarget(stages, { ...request, kind: "step", key: "deeplink::step::10" }),
+      undefined
+    );
+    assert.equal(resolvePipelineLogTarget(stages, { ...request, key: "stale" }), undefined);
   });
 });
 

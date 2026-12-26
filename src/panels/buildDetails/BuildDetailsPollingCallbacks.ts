@@ -30,6 +30,7 @@ export function createBuildDetailsPollingCallbacks(
 ): BuildDetailsPollingCallbacks {
   return {
     hasPendingSelection: () => state.awaitingVerification,
+    hasLinkedPipelineRun: () => !!state.linkedPipelineRun,
     getBuilding: () => state.currentDetails?.building,
     mergeLiveDetails: (live, fallback) => state.mergeLiveDetails(live, fallback),
     getActionRun: () => state.actionRun,

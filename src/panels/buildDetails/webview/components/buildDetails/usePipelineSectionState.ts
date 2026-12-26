@@ -13,9 +13,12 @@ import {
 } from "../../lib/buildDetailsPanelState";
 import {
   derivePipelineSectionView,
+  findStageByKey,
   findStageLogTarget,
   planRestoredLogTarget,
-  resolvePersistedPipelineLogTarget
+  resolveInitialPipelineLog,
+  resolvePersistedPipelineLogTarget,
+  retainPipelineLink
 } from "./pipelineSectionModel";
 import {
   isDefaultStageSelectionDue,
@@ -46,6 +49,7 @@ function readInitialPipelineState() {
 }
 
 function usePersistPipelineUiState({
+  explicitLink,
   restoredLogTarget,
   canValidateLogTarget,
   currentTarget,
@@ -53,21 +57,29 @@ function usePersistPipelineUiState({
   presentation,
   selectedStageKey
 }: PipelineLogContext & {
+  explicitLink?: PipelineLogTargetViewModel;
   presentation: PipelinePresentation;
   selectedStageKey?: string;
-}): void {
+}) {
   const lastPersistedUiStateRef = useRef<PersistedPipelineUiState | undefined>(undefined);
 
+  const link = useRef(explicitLink);
+  // A host-side verification failure clears the displayed log too. Only
+  // the explicit close action should release the requested link.
+  const userClosed = useRef(false);
   useEffect(() => {
+    link.current = retainPipelineLink(link.current, currentTarget, userClosed.current);
     const nextUiState: PersistedPipelineUiState = {
       pipelinePresentation: presentation,
       selectedGraphStageKey: selectedStageKey,
-      selectedPipelineLogTarget: resolvePersistedPipelineLogTarget({
-        currentTarget,
-        restoredTarget: restoredLogTarget,
-        canValidateLogTarget,
-        stages
-      })
+      selectedPipelineLogTarget:
+        link.current ??
+        resolvePersistedPipelineLogTarget({
+          currentTarget,
+          restoredTarget: explicitLink ? undefined : restoredLogTarget,
+          canValidateLogTarget,
+          stages
+        })
     };
     // Polling replaces stages/target identities on every update; skip the
     // vscode setState + host postMessage when the payload is unchanged.
@@ -77,6 +89,7 @@ function usePersistPipelineUiState({
     lastPersistedUiStateRef.current = nextUiState;
     setBuildDetailsPanelUiState(nextUiState);
   }, [
+    explicitLink,
     canValidateLogTarget,
     presentation,
     restoredLogTarget,
@@ -84,6 +97,10 @@ function usePersistPipelineUiState({
     stages,
     currentTarget
   ]);
+  return () => {
+    userClosed.current = true;
+    setBuildDetailsPanelUiState({ selectedPipelineLogTarget: undefined });
+  };
 }
 
 interface RestoredLogSelection {
@@ -240,8 +257,7 @@ function usePipelineStageSelection(
 function useExternalStageRequest(
   stageRequest: PipelineStageRequest | undefined,
   stages: PipelineStageViewModel[],
-  { doneRef, openStage }: Pick<PipelineStageSelection, "doneRef" | "openStage">,
-  onStageRequestOpened: ((stage: PipelineStageViewModel) => void) | undefined
+  { doneRef, openStage }: Pick<PipelineStageSelection, "doneRef" | "openStage">
 ): void {
   // Requests made before this mount are stale (the strip only exists once the
   // stages, and so this section, do), so they are never replayed.
@@ -263,9 +279,7 @@ function useExternalStageRequest(
     doneRef.current = true;
     // eslint-disable-next-line react-doctor/no-pass-data-to-parent -- Handle the external stage request, which can fetch its log from the extension host.
     openStage(plan.stage);
-    // eslint-disable-next-line react-doctor/no-pass-data-to-parent -- Reveal the requested stage or log pane in the browser after commit.
-    onStageRequestOpened?.(plan.stage);
-  }, [stageRequest, stages, doneRef, openStage, onStageRequestOpened]);
+  }, [stageRequest, stages, doneRef, openStage]);
 }
 
 type PipelineStageSelection = ReturnType<typeof usePipelineStageSelection>;
@@ -275,6 +289,7 @@ type PipelineStageSelection = ReturnType<typeof usePipelineStageSelection>;
  * one-time restore of the persisted log target and the default stage pick.
  */
 export function usePipelineSectionState({
+  runChanged,
   stages,
   currentTarget,
   loading,
@@ -284,6 +299,7 @@ export function usePipelineSectionState({
   onSelectPipelineLog,
   onStageRequestOpened
 }: {
+  runChanged?: boolean;
   stages: PipelineStageViewModel[];
   currentTarget?: PipelineLogTargetViewModel;
   loading: boolean;
@@ -302,27 +318,56 @@ export function usePipelineSectionState({
     stages,
     onSelectPipelineLog
   );
-  useExternalStageRequest(stageRequest, stages, { doneRef, openStage }, onStageRequestOpened);
+  const revealStage = useCallback(
+    (stage: PipelineStageViewModel) => {
+      openStage(stage);
+      onStageRequestOpened?.(stage);
+    },
+    [openStage, onStageRequestOpened]
+  );
+  useExternalStageRequest(stageRequest, stages, { doneRef, openStage: revealStage });
   const view = derivePipelineSectionView(loading, stages.length, presentationState.presentation);
+  const { explicitLink, unresolvedLink, restoredLogTarget } = React.useMemo(
+    () => resolveInitialPipelineLog(initial.restoredLogTarget, stages, runChanged),
+    [initial.restoredLogTarget, stages, runChanged]
+  );
+  const linked = !!explicitLink;
   const logContext: PipelineLogContext = {
-    restoredLogTarget: initial.restoredLogTarget,
+    restoredLogTarget,
     canValidateLogTarget: view.canValidateLogTarget,
     currentTarget,
     stages
   };
 
-  usePersistPipelineUiState({
+  const closeLink = usePersistPipelineUiState({
     ...logContext,
+    explicitLink,
     presentation: presentationState.presentation,
     selectedStageKey: selection.selectedStageKey
   });
-  const restored = useRestoredPipelineLogSelection({ ...logContext, onSelectPipelineLog });
+  const restoreLog = useCallback(
+    (target: PipelineLogTargetViewModel) => {
+      const stage =
+        linked && target.kind === "stage" ? findStageByKey(stages, target.key) : undefined;
+      if (stage) {
+        revealStage(stage);
+      } else {
+        onSelectPipelineLog(target);
+      }
+    },
+    [linked, stages, revealStage, onSelectPipelineLog]
+  );
+  const restored = useRestoredPipelineLogSelection({
+    ...logContext,
+    onSelectPipelineLog: restoreLog
+  });
   useDefaultPipelineStageSelection(
     logContext,
     restored,
-    { isActive, isRunning },
+    { isActive: isActive && !linked, isRunning },
     { doneRef, openStage }
   );
 
-  return { ...presentationState, ...selection, view };
+  const linkedLogUnavailable = unresolvedLink && !loading && !currentTarget;
+  return { ...presentationState, ...selection, view, linkedLogUnavailable, closeLink };
 }

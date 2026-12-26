@@ -3,6 +3,10 @@ import type {
   PipelineStageViewModel
 } from "../../../shared/BuildDetailsContracts";
 import type { PipelinePresentation } from "../../../shared/BuildDetailsPanelWebviewState";
+import {
+  isLinkedPipelineTarget,
+  resolvePipelineLogTarget
+} from "../../../shared/PipelineLogTargetResolution";
 import { hasPipelineLogTarget } from "./pipelineLogTargets";
 
 export type PipelineSectionBodyKind = "placeholder" | "graph" | "list";
@@ -33,6 +37,35 @@ export function derivePipelineSectionView(
     showLoadingBanner: loading && hasStages,
     body
   };
+}
+
+/** Keep a requested link for retries, but only restore it against the original run. */
+export function resolveInitialPipelineLog(
+  saved: PipelineLogTargetViewModel | undefined,
+  stages: PipelineStageViewModel[],
+  runChanged = false
+) {
+  const explicitLink = isLinkedPipelineTarget(saved) ? saved : undefined;
+  const linkedTarget =
+    explicitLink && !runChanged ? resolvePipelineLogTarget(stages, explicitLink) : undefined;
+  const restoredLogTarget = runChanged
+    ? undefined
+    : explicitLink && stages.length
+      ? linkedTarget
+      : saved;
+  return { explicitLink, unresolvedLink: !!explicitLink && !linkedTarget, restoredLogTarget };
+}
+
+/** Keep the incoming link through validation and local key resolution. A user
+ * close or a switch to another node releases it for the rest of this mount. */
+export function retainPipelineLink(
+  link: PipelineLogTargetViewModel | undefined,
+  current: PipelineLogTargetViewModel | undefined,
+  userClosed: boolean
+) {
+  if (!link || userClosed) return undefined;
+  if (current && (link.kind !== current.kind || link.nodeId !== current.nodeId)) return undefined;
+  return link;
 }
 
 export function resolvePersistedPipelineLogTarget({
@@ -78,20 +111,23 @@ export function planRestoredLogTarget({
   return { consume: true, targetToRestore: shouldRestore ? restoredTarget : undefined };
 }
 
+export function findStagePath(
+  stages: PipelineStageViewModel[],
+  key: string
+): PipelineStageViewModel[] | undefined {
+  for (const stage of stages) {
+    if (stage.key === key) return [stage];
+    const branch = findStagePath(stage.parallelBranches, key);
+    if (branch) return [stage, ...branch];
+  }
+  return undefined;
+}
+
 export function findStageByKey(
   stages: PipelineStageViewModel[],
   key: string
 ): PipelineStageViewModel | undefined {
-  for (const stage of stages) {
-    if (stage.key === key) {
-      return stage;
-    }
-    const branch = findStageByKey(stage.parallelBranches, key);
-    if (branch) {
-      return branch;
-    }
-  }
-  return undefined;
+  return findStagePath(stages, key)?.at(-1);
 }
 
 export function findStageLogTarget(

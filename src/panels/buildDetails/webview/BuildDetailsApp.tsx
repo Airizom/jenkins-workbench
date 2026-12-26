@@ -13,6 +13,7 @@ import type {
 } from "../shared/BuildDetailsContracts";
 import { EMPTY_BUILD_NAVIGATION, EMPTY_BUILD_RELATIONSHIPS } from "../shared/BuildDetailsContracts";
 import type { BuildDetailsIncomingMessage } from "../shared/BuildDetailsPanelMessages";
+import { isLinkedPipelineTarget } from "../shared/PipelineLogTargetResolution";
 import { buildActionControls, buildFollowActionMessage } from "./buildDetailsWebviewMessages";
 import { BuildDetailsErrors } from "./components/buildDetails/BuildDetailsErrors";
 import { BuildDetailsScrollToTopButton } from "./components/buildDetails/BuildDetailsScrollToTopButton";
@@ -33,6 +34,7 @@ import { type BuildDetailsTab, useBuildDetailsTabs } from "./hooks/useBuildDetai
 import { usePendingInputActions } from "./hooks/usePendingInputActions";
 import { useScrollToTopButton } from "./hooks/useScrollToTopButton";
 import { collectionTabs, useInspection } from "./Inspection";
+import { getBuildDetailsPanelUiState } from "./lib/buildDetailsPanelState";
 import {
   type BuildDetailsState,
   buildDetailsReducer,
@@ -45,7 +47,11 @@ const { useCallback, useMemo, useReducer, useState } = React;
 
 function usePanelTabs(state: BuildDetailsState, showCoverage: boolean) {
   const hasPendingInputs = state.pendingInputs.length > 0;
-  const hasPipelineStages = state.pipelineStages.length > 0 || state.pipelineStagesLoading;
+  const [linkedNode] = useState(() =>
+    isLinkedPipelineTarget(getBuildDetailsPanelUiState().selectedPipelineLogTarget)
+  );
+  const hasPipelineStages =
+    linkedNode || state.pipelineStages.length > 0 || state.pipelineStagesLoading;
   const hasTests = state.testState.summary.hasAnyResults || showCoverage;
   const pendingInputIds = useMemo(
     () => state.pendingInputs.map((input) => input.id),
@@ -82,7 +88,7 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   const [state, dispatch] = useReducer(buildDetailsReducer, initialState, buildInitialState);
   const postMessage: (message: BuildDetailsIncomingMessage) => void = postVsCodeMessage;
   const handleOpenExternal = useOpenExternalMessage(postMessage);
-  useBuildDetailsMessages(dispatch);
+  useBuildDetailsMessages(dispatch, initialState.loadToken);
   const [documentId] = useState(() => crypto.randomUUID());
   // The new document must install its message listener before the host republishes
   // transient navigation and relationship state after replacing the webview HTML.
@@ -160,9 +166,15 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
   // Stable identity: PipelineSection uses this callback in effect dependencies.
   const handleSelectPipelineLog = useCallback(
     (target: PipelineLogTargetViewModel) => {
-      postMessage({ type: "selectPipelineLogNode", target });
+      if (state.loadToken !== undefined && controls.actionTargetToken !== undefined)
+        postMessage({
+          type: "selectPipelineLogNode",
+          target,
+          loadToken: state.loadToken,
+          targetToken: controls.actionTargetToken
+        });
     },
-    [postMessage]
+    [postMessage, state.loadToken, controls.actionTargetToken]
   );
 
   const isAwaitingInput = awaitingInput !== undefined;
@@ -284,6 +296,10 @@ export function BuildDetailsApp({ initialState }: { initialState: BuildDetailsVi
               pipelineNodeLog={state.pipelineNodeLog}
               pipelineNodeLogHtmlModel={state.pipelineNodeLogHtmlModel}
               pipelineStagesLoading={state.pipelineStagesLoading}
+              pipelineRunChanged={
+                state.initialRunToken !== undefined &&
+                state.initialRunToken !== controls.actionTargetToken
+              }
               stripFailedCount={stripFailedCount}
               stageRequest={stageRequest}
               buildUrl={buildUrl}

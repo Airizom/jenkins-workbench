@@ -173,12 +173,12 @@ export class JenkinsBuildsApi {
   ): Promise<JenkinsTestReport> {
     const url = new URL("testReport/api/json", ensureTrailingSlash(buildUrl));
     url.searchParams.set("tree", buildTestReportTree(options));
-    return this.context.requestJson<JenkinsTestReport>(url.toString());
+    return this.context.requestJson<JenkinsTestReport>(url.toString(), { signal: options?.signal });
   }
 
-  async getWorkflowRun(buildUrl: string): Promise<JenkinsWorkflowRun> {
+  async getWorkflowRun(buildUrl: string, signal?: AbortSignal): Promise<JenkinsWorkflowRun> {
     const url = buildActionUrl(buildUrl, "wfapi/describe");
-    return this.context.requestJson<JenkinsWorkflowRun>(url);
+    return this.context.requestJson<JenkinsWorkflowRun>(url, { signal });
   }
 
   async getPendingInputActions(buildUrl: string): Promise<JenkinsPendingInputAction[]> {
@@ -247,6 +247,13 @@ export class JenkinsBuildsApi {
   async getFlowNodeLog(buildUrl: string, nodeId: string): Promise<JenkinsFlowNodeLog> {
     const url = this.buildFlowNodeLogUrl(buildUrl, nodeId);
     const snapshot = await this.context.requestJson<JenkinsFlowNodeLog>(url);
+    // Both stage aggregation and progressive console discovery use this response.
+    // Reject conflicting ownership before consuming either text or consoleUrl.
+    if (
+      snapshot.nodeId !== undefined &&
+      (typeof snapshot.nodeId !== "string" || snapshot.nodeId.trim() !== nodeId.trim())
+    )
+      throw new JenkinsRequestError("Log unavailable. Jenkins returned a different pipeline node.");
     return {
       ...snapshot,
       consoleUrl: this.resolveTrustedFlowNodeConsoleUrl(buildUrl, snapshot.consoleUrl)

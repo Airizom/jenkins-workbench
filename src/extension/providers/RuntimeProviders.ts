@@ -195,8 +195,10 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
       history: container.get("historyService"),
       baseline: container.get("historyBaselineResolver"),
       data: container.get("dataService"),
-      openBuild: (environment, buildUrl, selectedRun) =>
-        container.get("buildDetailsPanelLauncher").show({ environment, buildUrl, selectedRun }),
+      openBuild: (environment, buildUrl, selectedRun, pipelineNodeSelection) =>
+        container
+          .get("buildDetailsPanelLauncher")
+          .show({ environment, buildUrl, selectedRun, pipelineNodeSelection }),
       compare: (environment, baselineBuildUrl, targetBuildUrl, expectedRuns, historyJobUrl) =>
         container
           .get("buildComparePanelLauncher")

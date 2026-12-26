@@ -500,3 +500,65 @@ function failingModel(): HistoryViewModel {
     }
   };
 }
+
+describe("Standalone Stages tab", () => {
+  it("combines path, failure and slowdown filters and keeps them out of embedded history", async () => {
+    const { filterStages } = await import("../src/panels/jobHistory/webview/StageHistoryView");
+    const { analyzeStages, normalizeStageWorkflow } = await import("../src/history/StageAnalysis");
+    const workflows = [4, 3, 2, 1].map((number) =>
+      normalizeStageWorkflow({
+        stages: [
+          {
+            name: "Linux",
+            status: "SUCCESS",
+            children: [
+              {
+                name: "Test",
+                status: number === 4 ? "FAILURE" : "SUCCESS",
+                durationMillis: number === 4 ? 50000 : 20000
+              }
+            ]
+          },
+          { name: "Other", status: "FAILURE", durationMillis: 1000 }
+        ]
+      })
+    );
+    const columns = analyzeStages(workflows);
+    const stages = {
+      columns,
+      rows: workflows.map(({ status }, index) => ({ number: 4 - index, status }))
+    };
+    expect(
+      filterStages(stages, { search: "LINUx", failures: true, regressions: true }).map(
+        (item) => item.path
+      )
+    ).toEqual(["Linux / Test"]);
+    expect(filterStages(stages, { search: "", failures: true, regressions: false })).toHaveLength(
+      2
+    );
+    vi.stubGlobal("window", {});
+    try {
+      const render = (model: HistoryViewModel, embedded = false) =>
+        renderToStaticMarkup(
+          createElement(
+            HistoryContext.Provider,
+            { value: model },
+            createElement(HistoryView, { embedded })
+          )
+        );
+      const html = render({ ...failingModel(), stages });
+      expect(html).toContain("Pipeline stage history");
+      expect(html).toContain("Slowdowns");
+      expect(html).toContain("Filter stages by name");
+      expect(html).toContain("4 builds");
+      expect(html).not.toContain("Still failing");
+      expect(
+        render({ ...failingModel(), stages: { columns: [], rows: [] }, status: "unavailable" })
+      ).toContain("No completed builds");
+      expect(render({ ...failingModel(), stages, status: "partial" })).toContain("Partial results");
+      expect(render(failingModel(), true)).not.toContain("History view");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

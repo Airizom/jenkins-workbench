@@ -118,7 +118,11 @@ export function StageDiffRow({ item }: { item: BuildCompareStageDiffItem }) {
           >
             {item.name}
           </span>
-          <CompareChangeBadge changeType={item.changeType} />
+          {item.ambiguous ? (
+            <span className="text-xs text-muted-foreground">Ambiguous</span>
+          ) : (
+            <CompareChangeBadge changeType={item.changeType} />
+          )}
           {alert ? <span className="sr-only">{alert}</span> : null}
         </div>
       </th>

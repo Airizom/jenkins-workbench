@@ -58,6 +58,7 @@ function createController(
       getBuilding: () => state.currentDetails?.building,
       mergeLiveDetails: (live, fallback) => state.mergeLiveDetails(live, fallback),
       hasPendingSelection: () => state.awaitingVerification,
+      hasLinkedPipelineRun: () => !!state.linkedPipelineRun,
       hasNewerDisplayedDetails: (details) => state.hasNewerDisplayedDetails(details),
       getActionRun: () => state.actionRun,
       getRunTarget: () => state.runTarget,
@@ -110,6 +111,39 @@ describe("BuildDetailsPollingController concurrent fetches", () => {
       vi.useRealTimers();
     }
   });
+  it.each([17, 18, undefined])(
+    "rechecks linked queue evidence before delayed workflow retry (%s)",
+    async (queueId) => {
+      vi.useFakeTimers();
+      const state = new BuildDetailsPanelState();
+      const fetchDetails = vi
+        .fn()
+        .mockResolvedValueOnce({ ...details, queueId: 17 })
+        .mockResolvedValue({ ...details, queueId });
+      const workflow = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("503"))
+        .mockResolvedValue({ id: "1", stages: [{ id: "2", name: "Test" }] });
+      const controller = createController(fetchDetails, workflow, undefined, undefined, state);
+      state.resetForLoad(
+        { environmentId: "env", scope: "global", url: "https://jenkins.example/" },
+        buildUrl,
+        "link",
+        { buildNumber: 1, queueId: 17, requireQueueId: true }
+      );
+      try {
+        state.applyInitialState(await controller.loadInitial(), undefined, undefined);
+        controller.start();
+        await vi.advanceTimersByTimeAsync(15000);
+        assert.equal(fetchDetails.mock.calls.length, 2);
+        assert.equal(state.awaitingVerification, queueId !== 17);
+        assert.equal(workflow.mock.calls.length, queueId === 17 ? 2 : 1);
+      } finally {
+        controller.dispose();
+        vi.useRealTimers();
+      }
+    }
+  );
   it("backs off terminal workflow failures without polling details or the console", async () => {
     vi.useFakeTimers();
     const state = new BuildDetailsPanelState();
@@ -995,4 +1029,16 @@ describe("BuildDetailsPollingController concurrent fetches", () => {
       controller.dispose();
     }
   });
+});
+
+it("discards a workflow identified as another numbered build", async () => {
+  const controller = createController(
+    async () => details,
+    async () => ({ id: "2", stages: [{ id: "10", name: "Wrong build" }] })
+  );
+  try {
+    assert.equal((await controller.loadInitial()).workflowRun, undefined);
+  } finally {
+    controller.dispose();
+  }
 });

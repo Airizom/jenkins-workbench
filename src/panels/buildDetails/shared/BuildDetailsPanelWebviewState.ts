@@ -1,4 +1,9 @@
 import type { JenkinsEnvironmentRef } from "../../../jenkins/JenkinsEnvironmentRef";
+import {
+  type BuildRunExpectation,
+  isBuildQueueId,
+  isBuildTimestamp
+} from "../../../shared/build/BuildCompletionEvidence";
 import { isPlainRecord } from "../../../shared/runtimeGuards";
 import { normalizeHistoryUi } from "../../jobHistory/shared/HistoryContracts";
 import type { SerializedEnvironmentState } from "../../shared/webview/WebviewPanelState";
@@ -12,6 +17,7 @@ import {
   normalizePipelineLogTarget,
   type PipelineLogTargetViewModel
 } from "./BuildDetailsContracts";
+import { isLinkedPipelineTarget, pipelineLogRun } from "./PipelineLogTargetResolution";
 
 export const PIPELINE_PRESENTATIONS = ["graph", "list"] as const;
 export type PipelinePresentation = (typeof PIPELINE_PRESENTATIONS)[number];
@@ -38,12 +44,47 @@ export interface BuildDetailsPanelUiState {
 
 export interface BuildDetailsPanelSerializedState extends SerializedEnvironmentState {
   historyUi?: unknown;
+  /** Run evidence for a stage link, including after it resolves to a local tree key. */
+  pipelineRun?: Pick<BuildRunExpectation, "buildNumber" | "queueId" | "timestamp" | "completion">;
   buildUrl: string;
   /**
    * Best-effort UI state restored from an earlier session, possibly written by
    * an older version. Read it through normalizeBuildDetailsPanelUiState.
    */
   buildDetailsUi?: unknown;
+}
+
+/** Only a fresh request may supply a node ID without positive run evidence. */
+export function hasSavedPipelineLink(state: BuildDetailsPanelSerializedState): boolean {
+  return (
+    !!state.pipelineRun ||
+    isLinkedPipelineTarget(
+      normalizeBuildDetailsPanelUiState(state.buildDetailsUi)?.selectedPipelineLogTarget
+    )
+  );
+}
+
+export function withoutPipelineLink(
+  state: BuildDetailsPanelSerializedState
+): BuildDetailsPanelSerializedState {
+  const next = withBuildDetailsPanelUiState(state, {
+    selectedTab: "overview",
+    selectedPipelineLogTarget: undefined,
+    selectedGraphStageKey: undefined
+  });
+  delete next.pipelineRun;
+  return next;
+}
+
+/** Keep the original link constraints. Only fill missing evidence from its verified load. */
+export function withPipelineRunEvidence(
+  state: BuildDetailsPanelSerializedState,
+  evidence: BuildRunExpectation
+): BuildDetailsPanelSerializedState {
+  if (!hasSavedPipelineLink(state)) return state;
+  const run =
+    (state.pipelineRun && pipelineLogRun(state.pipelineRun, evidence)) ?? pipelineLogRun(evidence);
+  return run ? { ...state, pipelineRun: run } : state;
 }
 
 function createBuildDetailsPanelState(
@@ -65,6 +106,20 @@ export function isBuildDetailsPanelState(
       return false;
     }
 
+    const run = record.pipelineRun;
+    if (
+      run !== undefined &&
+      (!isPlainRecord(run) ||
+        typeof run.buildNumber !== "number" ||
+        !Number.isSafeInteger(run.buildNumber) ||
+        run.buildNumber < 0 ||
+        (run.queueId !== undefined && !isBuildQueueId(run.queueId)) ||
+        (run.timestamp !== undefined && !isBuildTimestamp(run.timestamp)) ||
+        (run.completion !== undefined &&
+          (!isPlainRecord(run.completion) ||
+            (run.completion.result !== undefined && typeof run.completion.result !== "string"))))
+    )
+      return false;
     return typeof record.buildDetailsUi === "undefined" || isPlainRecord(record.buildDetailsUi);
   });
 }
@@ -137,6 +192,8 @@ export function mergeBuildDetailsPanelState(
         selectedTab: preserveTab ? previousUi?.selectedTab : undefined
       };
   const state = createBuildDetailsPanelState(environment, buildUrl, previousUiState);
+  if (samePanelTarget && previousState.pipelineRun && previousUi?.selectedPipelineLogTarget)
+    state.pipelineRun = previousState.pipelineRun;
   if (samePanelTarget && previousState?.historyUi)
     state.historyUi = normalizeHistoryUi(previousState.historyUi);
   return state;

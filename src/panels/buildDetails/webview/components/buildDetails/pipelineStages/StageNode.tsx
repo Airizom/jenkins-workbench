@@ -24,6 +24,7 @@ import { StepsVisibilityToggle } from "./StepsVisibilityToggle";
 import { describeStageMeta, isStageNotRun } from "./stageMeta";
 export function StageNode({
   stageId,
+  expandedPath,
   stage,
   showAll,
   isLast,
@@ -33,6 +34,7 @@ export function StageNode({
 }: {
   stageId: string;
   stage: PipelineStageViewModel;
+  expandedPath?: PipelineStageViewModel[];
   showAll: boolean;
   isLast: boolean;
   onRestartStage: (stageName: string) => void;
@@ -95,6 +97,7 @@ export function StageNode({
             <AccordionContent>
               <StageDetails
                 stage={stage}
+                expandedPath={expandedPath}
                 showAll={showAll}
                 onRestartStage={onRestartStage}
                 onSelectPipelineLog={onSelectPipelineLog}
@@ -110,6 +113,7 @@ export function StageNode({
 
 type StageDetailsProps = {
   stage: PipelineStageViewModel;
+  expandedPath?: PipelineStageViewModel[];
   showAll: boolean;
   onRestartStage: (stageName: string) => void;
   onSelectPipelineLog: (target: PipelineLogTargetViewModel) => void;
@@ -132,6 +136,7 @@ function StageDetails(props: StageDetailsProps) {
               <BranchCard
                 key={branch.key}
                 branch={branch}
+                expandedPath={props.expandedPath}
                 showAll={showAll}
                 onSelectPipelineLog={onSelectPipelineLog}
               />
