@@ -1,22 +1,35 @@
-export interface CompletionNotification {
-  jobLabel: string;
-  environmentUrl: string;
-  result?: string;
-  color?: string;
+import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import type { BuildRunExpectation } from "../shared/build/BuildCompletionEvidence";
+
+export interface WatchContext {
+  readonly jobLabel: string;
+  readonly jobUrl: string;
+  readonly environment: Readonly<
+    Pick<JenkinsEnvironmentRef, "scope" | "environmentId" | "url" | "name">
+  >;
 }
 
-export interface PendingInputNotification {
-  jobLabel: string;
-  environmentUrl: string;
-  buildUrl: string;
-  inputCount: number;
-  inputMessage?: string;
+export type WatchBuildTarget = Readonly<BuildRunExpectation & { buildUrl: string }>;
+
+export interface WatchBuildContext extends WatchContext {
+  /** A number can be reliable even when Jenkins omits the evidence needed for actions. */
+  readonly buildNumber?: number;
+  readonly target?: WatchBuildTarget;
 }
+
+export type WatchBuildNotification = WatchBuildContext &
+  (
+    | { kind: "failure" | "recovery" }
+    | { kind: "completion"; result?: string; color?: string }
+    | { kind: "pendingInput"; inputCount: number; inputMessage?: string }
+  );
+
+export type WatchNotification =
+  | WatchBuildNotification
+  | (WatchContext & {
+      kind: "watchError";
+    } & ({ reason: "missing" } | { reason: "polling"; attempts: number }));
 
 export interface StatusNotifier {
-  notifyFailure(message: string): void;
-  notifyRecovery(message: string): void;
-  notifyWatchError(message: string): void;
-  notifyCompletion(notification: CompletionNotification): void;
-  notifyPendingInput(notification: PendingInputNotification): void;
+  notify(notification: WatchNotification): void;
 }

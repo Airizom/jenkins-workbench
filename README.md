@@ -509,6 +509,15 @@ If Jenkins does not support progressive console retrieval, task output falls bac
 
 ### Watch Notifications
 
+| Notification | Available actions |
+|--------------|-------------------|
+| Failure, recovery, or completion | **View Build Details** in VS Code, **Preview Log** for console output, or **Open in Jenkins** in your browser. |
+| Pending input | **View Build Details** to review the prompt and respond in VS Code, or **Open in Jenkins**. Opening the build never approves or rejects an input. |
+| Repeated polling errors | **Test Connection** opens [Environment Diagnostics](#environment-diagnostics) for the affected environment. |
+| Missing job | Workbench removes the watch and shows a warning without buttons. |
+
+Actions stay with the original build. If #428 fails and #429 starts before you select **Preview Log**, you still get the log for #428. Workbench checks the build number and queue ID, using the build timestamp when Jenkins omits the queue ID. If Jenkins provides too little information to identify the run, the alert appears without build actions. If the environment changes controllers or Workbench can no longer verify the run, it stops without opening another build.
+
 These settings apply to ongoing job watches across the VS Code window. Configure them in User or Workspace settings; workspace values override user values. Changes apply to subsequent notifications immediately, without reloading. **Notify When Current Commit Finishes** notifications are controlled independently and are unaffected by these settings.
 
 | Setting | Default | Description |

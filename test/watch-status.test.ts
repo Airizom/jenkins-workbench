@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchNotificationOptions } from "../src/extension/ExtensionConfig";
 import { EnvironmentSignInRequiredError, JenkinsRequestError } from "../src/jenkins/errors";
 import type { JenkinsJob } from "../src/jenkins/types";
 import { JenkinsJobStatusEvaluator } from "../src/watch/JenkinsJobStatusEvaluator";
-import type { StatusNotifier } from "../src/watch/StatusNotifier";
+import type { StatusNotifier, WatchNotification } from "../src/watch/StatusNotifier";
 import type { WatchedJobEntry } from "../src/storage/JenkinsWatchStore";
 import { createEventEmitterVscodeMock } from "./helpers/vscodeMocks";
 
@@ -38,30 +38,20 @@ const { JenkinsStatusPoller } = (await import("../src/watch/JenkinsStatusPoller"
 };
 const { VscodeStatusNotifier } = await import("../src/extension/VscodeStatusNotifier");
 
-interface NotifierCalls {
-  failures: string[];
-  recoveries: string[];
-  watchErrors: string[];
-  completions: unknown[];
-  pendingInputs: unknown[];
-}
+type NotifierCalls = Record<WatchNotification["kind"], WatchNotification[]>;
 
 function createNotifier(): StatusNotifier & { calls: NotifierCalls } {
   const calls: NotifierCalls = {
-    failures: [],
-    recoveries: [],
-    watchErrors: [],
-    completions: [],
-    pendingInputs: []
+    failure: [],
+    recovery: [],
+    watchError: [],
+    completion: [],
+    pendingInput: []
   };
 
   return {
     calls,
-    notifyFailure: (message) => calls.failures.push(message),
-    notifyRecovery: (message) => calls.recoveries.push(message),
-    notifyWatchError: (message) => calls.watchErrors.push(message),
-    notifyCompletion: (notification) => calls.completions.push(notification),
-    notifyPendingInput: (notification) => calls.pendingInputs.push(notification)
+    notify: (notification) => calls[notification.kind].push(notification)
   };
 }
 
@@ -80,13 +70,10 @@ describe("JenkinsJobStatusEvaluator", () => {
   it("seeds first-poll status fields without sending transition notifications", () => {
     const evaluator = new JenkinsJobStatusEvaluator();
 
-    const result = evaluator.evaluate(
-      watchedEntry(),
-      "demo",
-      "blue",
-      { number: 7, result: "SUCCESS" },
-      "https://jenkins.example"
-    );
+    const result = evaluator.evaluate(watchedEntry(), {
+      color: "blue",
+      lastCompletedBuild: { number: 7, result: "SUCCESS" }
+    });
 
     assert.equal(result.nextStatus, "success");
     assert.equal(result.shouldUpdateStatus, true);
@@ -100,27 +87,15 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const failure = evaluator.evaluate(
       watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 7, lastIsBuilding: false }),
-      "demo",
-      "red",
-      { number: 8, result: "FAILURE" },
-      "https://jenkins.example"
+      { color: "red", lastCompletedBuild: { number: 8, result: "FAILURE" } }
     );
     const recovery = evaluator.evaluate(
       watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 8, lastIsBuilding: false }),
-      "demo",
-      "blue",
-      { number: 9, result: "SUCCESS" },
-      "https://jenkins.example"
+      { color: "blue", lastCompletedBuild: { number: 9, result: "SUCCESS" } }
     );
 
-    assert.deepEqual(failure.notification, {
-      kind: "failure",
-      message: "Job demo failed in https://jenkins.example."
-    });
-    assert.deepEqual(recovery.notification, {
-      kind: "recovery",
-      message: "Job demo recovered in https://jenkins.example."
-    });
+    assert.equal(failure.notification, "failure");
+    assert.equal(recovery.notification, "recovery");
   });
 
   it("returns a completion intent when a completed build changes without failure or recovery", () => {
@@ -128,23 +103,12 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const result = evaluator.evaluate(
       watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 7, lastIsBuilding: true }),
-      "demo",
-      "blue",
-      { number: 8, result: "SUCCESS" },
-      "https://jenkins.example"
+      { color: "blue", lastCompletedBuild: { number: 8, result: "SUCCESS" } }
     );
 
     assert.equal(result.shouldUpdateCompletion, true);
     assert.equal(result.shouldUpdateBuilding, true);
-    assert.deepEqual(result.notification, {
-      kind: "completion",
-      details: {
-        jobLabel: "Job demo",
-        environmentUrl: "https://jenkins.example",
-        result: "SUCCESS",
-        color: "blue"
-      }
-    });
+    assert.equal(result.notification, "completion");
   });
 
   it("keeps a running observation from overwriting a stored terminal status", () => {
@@ -152,10 +116,7 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const result = evaluator.evaluate(
       watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 8, lastIsBuilding: false }),
-      "demo",
-      "red_anime",
-      { number: 8, result: "FAILURE" },
-      "https://jenkins.example"
+      { color: "red_anime", lastCompletedBuild: { number: 8, result: "FAILURE" } }
     );
 
     assert.equal(result.nextStatus, "other");
@@ -169,26 +130,17 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const running = evaluator.evaluate(
       watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 8, lastIsBuilding: false }),
-      "demo",
-      "red_anime",
-      { number: 8, result: "FAILURE" },
-      "https://jenkins.example"
+      { color: "red_anime", lastCompletedBuild: { number: 8, result: "FAILURE" } }
     );
     // The running observation is not persisted, so the stored status stays "failure".
     assert.equal(running.shouldUpdateStatus, false);
     assert.equal(running.notification, undefined);
     const recovered = evaluator.evaluate(
       watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 8, lastIsBuilding: true }),
-      "demo",
-      "blue",
-      { number: 9, result: "SUCCESS" },
-      "https://jenkins.example"
+      { color: "blue", lastCompletedBuild: { number: 9, result: "SUCCESS" } }
     );
 
-    assert.deepEqual(recovered.notification, {
-      kind: "recovery",
-      message: "Job demo recovered in https://jenkins.example."
-    });
+    assert.equal(recovered.notification, "recovery");
   });
 
   it("still returns failure for success -> other -> failure", () => {
@@ -196,37 +148,25 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const running = evaluator.evaluate(
       watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 8, lastIsBuilding: false }),
-      "demo",
-      "blue_anime",
-      { number: 8, result: "SUCCESS" },
-      "https://jenkins.example"
+      { color: "blue_anime", lastCompletedBuild: { number: 8, result: "SUCCESS" } }
     );
     assert.equal(running.shouldUpdateStatus, false);
     assert.equal(running.notification, undefined);
     const failed = evaluator.evaluate(
       watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 8, lastIsBuilding: true }),
-      "demo",
-      "red",
-      { number: 9, result: "FAILURE" },
-      "https://jenkins.example"
+      { color: "red", lastCompletedBuild: { number: 9, result: "FAILURE" } }
     );
 
-    assert.deepEqual(failed.notification, {
-      kind: "failure",
-      message: "Job demo failed in https://jenkins.example."
-    });
+    assert.equal(failed.notification, "failure");
   });
 
   it("still seeds 'other' when no status was stored yet", () => {
     const evaluator = new JenkinsJobStatusEvaluator();
 
-    const result = evaluator.evaluate(
-      watchedEntry(),
-      "demo",
-      "aborted",
-      { number: 3, result: "ABORTED" },
-      "https://jenkins.example"
-    );
+    const result = evaluator.evaluate(watchedEntry(), {
+      color: "aborted",
+      lastCompletedBuild: { number: 3, result: "ABORTED" }
+    });
 
     assert.equal(result.nextStatus, "other");
     assert.equal(result.shouldUpdateStatus, true);
@@ -238,10 +178,7 @@ describe("JenkinsJobStatusEvaluator", () => {
 
     const result = evaluator.evaluate(
       watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 7, lastIsBuilding: false }),
-      "demo",
-      "mystery",
-      { number: 7, result: "SUCCESS" },
-      "https://jenkins.example"
+      { color: "mystery", lastCompletedBuild: { number: 7, result: "SUCCESS" } }
     );
 
     assert.equal(result.nextStatus, "unknown");
@@ -504,7 +441,7 @@ describe("JenkinsStatusPoller", () => {
       assert.deepEqual(fixture.refreshedEnvironmentIds, ["env-1"]);
       assert.equal(callsFor(healthy.jobUrl), 2);
       assert.equal(callsFor(slow.jobUrl), 1);
-      assert.equal(fixture.notifier.calls.failures.length, 1);
+      assert.equal(fixture.notifier.calls.failure.length, 1);
 
       fixture.fireTick();
       await vi.waitFor(() => assert.equal(callsFor(healthy.jobUrl), 3));
@@ -514,7 +451,7 @@ describe("JenkinsStatusPoller", () => {
       await vi.waitFor(() => assert.equal(callsFor(slow.jobUrl), 2));
       await fixture.poller.poll();
       assert.equal(fixture.hostRefreshes, 1);
-      assert.equal(fixture.notifier.calls.failures.length, 1);
+      assert.equal(fixture.notifier.calls.failure.length, 1);
     } finally {
       fixture.poller.dispose();
       slowResponse.resolve(job(slow.jobUrl));
@@ -557,7 +494,7 @@ describe("JenkinsStatusPoller", () => {
       await Promise.all([poll, queuedPoll, nextPoll]);
 
       assert.equal(getJob.mock.calls.length, 2);
-      assert.equal(fixture.notifier.calls.failures.length, 1);
+      assert.equal(fixture.notifier.calls.failure.length, 1);
       assert.equal(fixture.hostRefreshes, 1);
     } finally {
       fixture.poller.dispose();
@@ -581,7 +518,7 @@ describe("JenkinsStatusPoller", () => {
       }),
       updateWatchStatus: async () => {
         updateAttempts += 1;
-        assert.deepEqual(fixture.notifier.calls.failures, []);
+        assert.deepEqual(fixture.notifier.calls.failure, []);
         if (updateAttempts === 1) {
           throw new Error("persistence failed");
         }
@@ -591,16 +528,90 @@ describe("JenkinsStatusPoller", () => {
     });
 
     await fixture.poller.poll();
-    assert.deepEqual(fixture.notifier.calls.failures, []);
+    assert.deepEqual(fixture.notifier.calls.failure, []);
 
     await fixture.poller.poll();
     await fixture.poller.poll();
 
     assert.equal(updateAttempts, 2);
-    assert.deepEqual(fixture.notifier.calls.failures, [
-      "Job demo failed in https://jenkins.example."
+    expect(fixture.notifier.calls.failure).toMatchObject([
+      {
+        kind: "failure",
+        jobLabel: "Job demo",
+        buildNumber: 8,
+        jobUrl: "https://jenkins.example/job/demo/",
+        environment: { scope: "workspace", environmentId: "env-1", url: "https://jenkins.example" }
+      }
     ]);
-    assert.deepEqual(fixture.notifier.calls.completions, []);
+    assert.deepEqual(fixture.notifier.calls.completion, []);
+  });
+
+  it("keeps a repeated failure completion separate from the newer pending input", async () => {
+    const entry = watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 6 });
+    const getJob = vi.fn(async () => ({
+      ...runningJob(),
+      color: "red_anime",
+      lastCompletedBuild: { number: 7, result: "FAILURE", timestamp: 1700000000000 }
+    }));
+    const fixture = createPollerFixture({
+      watched: [entry],
+      getJob,
+      getPendingInputSummary: async () => ({
+        awaitingInput: true,
+        count: 1,
+        signature: "deploy",
+        message: "Deploy?",
+        fetchedAt: 1
+      })
+    });
+    await fixture.poller.poll();
+
+    expect(getJob).toHaveBeenCalledTimes(1);
+    expect(fixture.notifier.calls.failure).toHaveLength(0);
+    expect(fixture.notifier.calls.completion).toMatchObject([
+      {
+        kind: "completion",
+        result: "FAILURE",
+        color: "red_anime",
+        target: {
+          buildNumber: 7,
+          timestamp: 1700000000000,
+          requireTimestamp: true,
+          buildUrl: "https://jenkins.example/job/demo/7/",
+          completion: { result: "FAILURE" }
+        }
+      }
+    ]);
+    expect(fixture.notifier.calls.pendingInput).toMatchObject([
+      {
+        kind: "pendingInput",
+        inputMessage: "Deploy?",
+        inputCount: 1,
+        target: {
+          buildNumber: 8,
+          queueId: 108,
+          requireQueueId: true,
+          buildUrl: "https://jenkins.example/job/demo/8/"
+        }
+      }
+    ]);
+  });
+
+  it("keeps a transition alert without attaching a contradictory run", async () => {
+    const fixture = createPollerFixture({
+      watched: [watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 7 })],
+      getJob: async () => ({
+        name: "demo",
+        url: "job/demo/",
+        color: "blue",
+        lastCompletedBuild: { number: 8, result: "FAILURE", queueId: 108 }
+      })
+    });
+    await fixture.poller.poll();
+    expect(fixture.notifier.calls.recovery).toHaveLength(1);
+    expect(fixture.notifier.calls.recovery[0]).not.toHaveProperty("target");
+    expect(fixture.notifier.calls.completion).toHaveLength(0);
+    assert.equal(fixture.hostRefreshes, 1);
   });
 
   it("persists and refreshes when only the job name changes", async () => {
@@ -680,7 +691,9 @@ describe("JenkinsStatusPoller", () => {
     assert.deepEqual(fixture.watchStore.removedWatches, [
       { scope: "workspace", environmentId: "env-1", jobUrl: "job/demo/" }
     ]);
-    assert.equal(fixture.notifier.calls.watchErrors.length, 1);
+    expect(fixture.notifier.calls.watchError).toMatchObject([
+      { reason: "missing", jobLabel: "Job demo" }
+    ]);
     assert.equal(fixture.hostRefreshes, 1);
   });
 
@@ -698,7 +711,14 @@ describe("JenkinsStatusPoller", () => {
     await fixture.poller.poll();
     await fixture.poller.poll();
 
-    assert.equal(fixture.notifier.calls.watchErrors.length, 1);
+    expect(fixture.notifier.calls.watchError).toMatchObject([
+      {
+        reason: "polling",
+        attempts: 2,
+        jobLabel: "Job demo",
+        environment: { scope: "workspace", environmentId: "env-1", url: "https://jenkins.example" }
+      }
+    ]);
     assert.deepEqual(errorCounts, [1]);
 
     fixture.getJob = async () => ({
@@ -734,7 +754,7 @@ describe("JenkinsStatusPoller", () => {
     // The first job proves the environment is blocked; the rest are not attempted.
     assert.deepEqual(requested, ["job/demo/", "job/demo/", "job/demo/"]);
     assert.deepEqual(errorCounts, []);
-    assert.deepEqual(fixture.notifier.calls.watchErrors, []);
+    assert.deepEqual(fixture.notifier.calls.watchError, []);
     assert.deepEqual(fixture.watchStore.removedWatches, []);
     assert.equal(fixture.hostRefreshes, 0);
   });
@@ -768,7 +788,7 @@ describe("JenkinsStatusPoller", () => {
     // the watch after the sign-in stop is not attempted.
     assert.deepEqual(requested, ["job/demo/", "job/other/"]);
     assert.deepEqual(fixture.refreshedEnvironmentIds, ["env-1"]);
-    assert.deepEqual(fixture.notifier.calls.watchErrors, []);
+    assert.deepEqual(fixture.notifier.calls.watchError, []);
   });
 
   it("clears an existing watch error once the environment needs sign-in", async () => {
@@ -790,7 +810,7 @@ describe("JenkinsStatusPoller", () => {
     await fixture.poller.poll();
 
     assert.deepEqual(errorCounts, [1, 0]);
-    assert.equal(fixture.notifier.calls.watchErrors.length, 1);
+    assert.equal(fixture.notifier.calls.watchError.length, 1);
   });
 
   it.each([0, 1, 2, 3])(
@@ -904,7 +924,7 @@ describe("JenkinsStatusPoller", () => {
     await fixture.poller.poll();
 
     assert.deepEqual(errorCounts, [1, 0, 1]);
-    assert.equal(fixture.notifier.calls.watchErrors.length, 2);
+    assert.equal(fixture.notifier.calls.watchError.length, 2);
   });
 
   it("deduplicates pending input notifications by build signature", async () => {
@@ -931,7 +951,7 @@ describe("JenkinsStatusPoller", () => {
     });
     await fixture.poller.poll();
 
-    assert.equal(fixture.notifier.calls.pendingInputs.length, 2);
+    assert.equal(fixture.notifier.calls.pendingInput.length, 2);
   });
 
   it("retains only the current build pending input identity", async () => {
@@ -941,6 +961,7 @@ describe("JenkinsStatusPoller", () => {
         ...runningJob(),
         lastBuild: {
           number: buildNumber,
+          queueId: buildNumber + 100,
           url: `job/demo/${buildNumber}/`,
           building: true
         }
@@ -962,11 +983,14 @@ describe("JenkinsStatusPoller", () => {
     buildNumber = 8;
     await fixture.poller.poll();
 
-    assert.deepEqual(
-      fixture.notifier.calls.pendingInputs.map(
-        (notification) => (notification as { buildUrl: string }).buildUrl
-      ),
-      ["job/demo/8/", "job/demo/9/", "job/demo/10/", "job/demo/8/"]
+    expect(fixture.notifier.calls.pendingInput).toMatchObject(
+      [8, 9, 10, 8].map((buildNumber) => ({
+        target: {
+          buildNumber,
+          buildUrl: `https://jenkins.example/job/demo/${buildNumber}/`,
+          queueId: buildNumber + 100
+        }
+      }))
     );
   });
 
@@ -992,7 +1016,7 @@ describe("JenkinsStatusPoller", () => {
     watched.unshift(removedJob);
     await fixture.poller.poll();
 
-    assert.equal(fixture.notifier.calls.pendingInputs.length, 3);
+    assert.equal(fixture.notifier.calls.pendingInput.length, 3);
   });
 
   it("keeps notifications and error counts stable across a complete watch lifecycle", async () => {
@@ -1032,11 +1056,23 @@ describe("JenkinsStatusPoller", () => {
     watched.push(entry);
     await fixture.poller.poll();
 
-    assert.equal(fixture.notifier.calls.watchErrors.length, 1);
+    assert.equal(fixture.notifier.calls.watchError.length, 1);
     assert.deepEqual(errorCounts, [1, 0]);
-    assert.equal(fixture.notifier.calls.pendingInputs.length, 3);
+    assert.equal(fixture.notifier.calls.pendingInput.length, 3);
   });
 });
+
+function createVscodeNotifier(
+  getOptions: () => WatchNotificationOptions,
+  getBuildDetails = vi.fn()
+) {
+  return new VscodeStatusNotifier(getOptions, {
+    store: { getEnvironments: vi.fn(), isCurrentController: vi.fn() },
+    dataService: { getBuildDetails },
+    actions: { showBuildDetails: vi.fn(), previewLog: vi.fn() },
+    diagnostics: { show: vi.fn() }
+  });
+}
 
 function enabledWatchNotifications(): WatchNotificationOptions {
   return {
@@ -1064,6 +1100,54 @@ describe("watched job notification filtering", () => {
     notificationMessages.error.mockClear();
   });
 
+  it("continues polling and notifying without requesting build details while a selection is pending", async () => {
+    const selection = deferred<undefined>();
+    notificationMessages.error.mockReturnValueOnce(selection.promise);
+    const getBuildDetails = vi.fn();
+    const notifier = createVscodeNotifier(enabledWatchNotifications, getBuildDetails);
+    const entry = watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 7 });
+    const getJob = vi.fn(async () => {
+      const number = (entry.lastCompletedBuildNumber ?? 0) + 1;
+      return {
+        name: "demo",
+        url: entry.jobUrl,
+        color: "red",
+        lastCompletedBuild: { number, result: "FAILURE", queueId: number + 100 }
+      };
+    });
+    const fixture = createPollerFixture({
+      watched: [entry],
+      getJob,
+      notifier,
+      updateWatchStatus: async (_scope, _environmentId, _jobUrl, update) =>
+        persistWatchUpdate(entry, update)
+    });
+    try {
+      await fixture.poller.poll();
+      await fixture.poller.poll();
+      assert.equal(entry.lastCompletedBuildNumber, 9);
+      assert.equal(fixture.hostRefreshes, 2);
+      expect(getJob).toHaveBeenCalledTimes(2);
+      expect(getBuildDetails).not.toHaveBeenCalled();
+      expect(notificationMessages.error).toHaveBeenCalledWith(
+        "Job demo #8 failed in jenkins.example.",
+        "View Build Details",
+        "Preview Log",
+        "Open in Jenkins"
+      );
+      expect(notificationMessages.warning).toHaveBeenCalledWith(
+        "Job demo #9 completed (Failed) in jenkins.example.",
+        "View Build Details",
+        "Preview Log",
+        "Open in Jenkins"
+      );
+    } finally {
+      selection.resolve(undefined);
+      notifier.dispose();
+      fixture.poller.dispose();
+    }
+  });
+
   it("persists muted transitions and completions without replaying them when unmuted", async () => {
     let options = { ...enabledWatchNotifications(), enabled: false };
     const entry = watchedEntry({
@@ -1075,7 +1159,7 @@ describe("watched job notification filtering", () => {
     let color = "red";
     const fixture = createPollerFixture({
       watched: [entry],
-      notifier: new VscodeStatusNotifier(() => options),
+      notifier: createVscodeNotifier(() => options),
       updateWatchStatus: async (_scope, _environmentId, _jobUrl, update) => {
         persistWatchUpdate(entry, update);
       },
@@ -1106,14 +1190,14 @@ describe("watched job notification filtering", () => {
     buildNumber = 10;
     await fixture.poller.poll();
     assert.deepEqual(notificationMessages.warning.mock.calls, [
-      ["Job demo completed (Failed) in https://jenkins.example."]
+      ["Job demo #10 completed (Failed) in jenkins.example."]
     ]);
 
     buildNumber = 11;
     color = "blue";
     await fixture.poller.poll();
     assert.deepEqual(notificationMessages.information.mock.calls, [
-      ["Job demo recovered in https://jenkins.example."]
+      ["Job demo #11 recovered in jenkins.example."]
     ]);
     assert.equal(entry.lastStatus, "success");
     fixture.poller.dispose();
@@ -1128,7 +1212,7 @@ describe("watched job notification filtering", () => {
     let buildNumber = 8;
     const fixture = createPollerFixture({
       watched: [entry],
-      notifier: new VscodeStatusNotifier(() => ({
+      notifier: createVscodeNotifier(() => ({
         ...enabledWatchNotifications(),
         failure: false
       })),
@@ -1159,7 +1243,7 @@ describe("watched job notification filtering", () => {
     let options = { ...enabledWatchNotifications(), enabled: false };
     let signature = "input-a";
     const fixture = createPollerFixture({
-      notifier: new VscodeStatusNotifier(() => options),
+      notifier: createVscodeNotifier(() => options),
       getJob: async () => runningJob(),
       getPendingInputSummary: async () => ({
         awaitingInput: true,
@@ -1177,7 +1261,7 @@ describe("watched job notification filtering", () => {
     signature = "input-b";
     await fixture.poller.poll();
     assert.deepEqual(notificationMessages.information.mock.calls, [
-      ["Job demo is awaiting input in https://jenkins.example.", "Open in Jenkins"]
+      ["Job demo #8 is awaiting input in jenkins.example.", "View Build Details", "Open in Jenkins"]
     ]);
     fixture.poller.dispose();
   });
@@ -1185,7 +1269,7 @@ describe("watched job notification filtering", () => {
   it("maintains watch-error counts while muted without replaying the threshold warning", async () => {
     let options = { ...enabledWatchNotifications(), enabled: false };
     const fixture = createPollerFixture({
-      notifier: new VscodeStatusNotifier(() => options),
+      notifier: createVscodeNotifier(() => options),
       maxConsecutiveErrors: 1,
       getJob: async () => {
         throw new Error("offline");
@@ -1213,7 +1297,7 @@ describe("watched job notification filtering", () => {
 
   it("still removes missing jobs while their removal warning is muted", async () => {
     const fixture = createPollerFixture({
-      notifier: new VscodeStatusNotifier(() => ({
+      notifier: createVscodeNotifier(() => ({
         ...enabledWatchNotifications(),
         watchError: false
       })),
@@ -1252,7 +1336,7 @@ function runningJob(jobUrl = "job/demo/"): JenkinsJob {
     name,
     url: jobUrl,
     color: "blue_anime",
-    lastBuild: { number: 8, url: `${jobUrl}8/`, building: true },
+    lastBuild: { number: 8, queueId: 108, url: `${jobUrl}8/`, building: true },
     lastCompletedBuild: { number: 7, result: "SUCCESS" }
   };
 }

@@ -145,8 +145,9 @@ describe("Jenkins build tree builders", () => {
     });
 
     assert.equal(requestedUrls.length, 1);
-    assert.equal(getTreeParameter(requestedUrls[0]), "number,url,queueId,result,building");
-    assert.equal(buildBuildDetailsTree({ statusOnly: true }), "number,url,queueId,result,building");
+    const fields = "number,url,queueId,result,building,timestamp";
+    assert.equal(getTreeParameter(requestedUrls[0]), fields);
+    assert.equal(buildBuildDetailsTree({ statusOnly: true }), fields);
   });
 
   it("includes shared change set and action fragments for build lists with details", () => {

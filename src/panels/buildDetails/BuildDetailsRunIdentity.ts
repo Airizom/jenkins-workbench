@@ -1,6 +1,7 @@
 import type { BuildRelationship } from "../../jenkins/BuildRelationships";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { resolvePermalinkBuildIdentity } from "../../jenkins/PermalinkBuildUrl";
+import { corroboratesBuildUrl as corroboratesPanelUrl } from "../../jenkins/ReportedBuildUrl";
 import { isJenkinsBuildPermalink, type JenkinsBuildDetails } from "../../jenkins/types";
 import {
   normalizeJenkinsUrlForComparison,
@@ -48,32 +49,7 @@ export class BuildRunConflictError extends Error {
   }
 }
 
-/** Compare Jenkins-reported paths against the pinned endpoint, accounting
- * for configured public origins, controller prefixes and project children. */
-export function corroboratesPanelUrl(
-  environmentUrl: string,
-  run: PanelRunTarget,
-  reported?: string
-) {
-  if (reported === undefined || reported === "") return true;
-  if (typeof reported !== "string") return false;
-  if (run.buildNumber === 0)
-    return resolveLiteralBuildZeroUrl(environmentUrl, reported, "reported") === run.buildUrl;
-  const selected = resolveBuildIdentityForEnvironment(
-    environmentUrl,
-    run.buildUrl,
-    "comparison",
-    run,
-    "configured"
-  );
-  const observed = resolveBuildIdentityForEnvironment(environmentUrl, reported, "comparison", run);
-  return (
-    !!selected &&
-    !!observed &&
-    observed.buildNumber === run.buildNumber &&
-    selected.buildUrl === observed.buildUrl
-  );
-}
+export { corroboratesBuildUrl as corroboratesPanelUrl } from "../../jenkins/ReportedBuildUrl";
 
 function consistentNumber(a?: number, b?: number) {
   return a === undefined || b === undefined || a === b;

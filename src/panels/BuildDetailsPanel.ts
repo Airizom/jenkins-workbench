@@ -205,7 +205,11 @@ export class BuildDetailsPanel {
         !matchesBuildActionRun(options.expectedRun, initialDetails) ||
         !corroboratesPanelUrl(
           environment.url,
-          { buildUrl, buildNumber: options.expectedRun.buildNumber },
+          {
+            buildUrl,
+            buildNumber: options.expectedRun.buildNumber,
+            reportedJobUrl: options.expectedRun.reportedJobUrl
+          },
           initialDetails.url
         )
       ) {

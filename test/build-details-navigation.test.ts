@@ -75,6 +75,38 @@ describe("Build Details opened from a one-run action", () => {
     ["different positive queue ID", { queueId: 17 }, { queueId: 18 }, false],
     ["lost proven ID", { queueId: 17, requireQueueId: true }, { queueId: -1 }, false],
     ["missing proven ID", { queueId: 17, requireQueueId: true }, {}, false],
+    [
+      "watch reporting a different controller mount",
+      { queueId: 17, requireQueueId: true, reportedJobUrl: "https://jenkins.example/job/example/" },
+      { queueId: 17, url: "https://jenkins.example/other/job/example/42/" },
+      false
+    ],
+    [
+      "queue ID belonging to a different observed build",
+      { timestamp: 100, requireTimestamp: true, excludedQueueId: 17 },
+      { timestamp: 100, queueId: 17 },
+      false
+    ],
+    ["matching timestamp", { timestamp: 100, requireTimestamp: true }, { timestamp: 100 }, true],
+    ["missing timestamp", { timestamp: 100, requireTimestamp: true }, {}, false],
+    [
+      "new queue ID corroborated by timestamp",
+      { timestamp: 100, requireTimestamp: true, completion: { result: "SUCCESS" } },
+      { timestamp: 100, queueId: 17, building: false, result: "SUCCESS" },
+      true
+    ],
+    [
+      "changed timestamp despite a matching queue ID",
+      { queueId: 17, requireQueueId: true, timestamp: 100 },
+      { queueId: 17, timestamp: 101 },
+      false
+    ],
+    [
+      "lost queue ID despite matching timestamp",
+      { queueId: 17, requireQueueId: true, timestamp: 100 },
+      { timestamp: 100 },
+      false
+    ],
     ["number-only action", {}, { queueId: 17 }, true],
     ["different run number", { queueId: 17 }, { number: 43, queueId: 17 }, false],
     [

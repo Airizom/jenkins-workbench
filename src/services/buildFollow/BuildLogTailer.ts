@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
+import { corroboratesBuildUrl } from "../../jenkins/ReportedBuildUrl";
 import type {
   JenkinsConsoleText,
   JenkinsConsoleTextTail,
@@ -9,6 +10,7 @@ import { normalizeJenkinsUrlForComparison } from "../../jenkins/urls";
 import {
   buildResultsCompatible,
   isBuildQueueId,
+  isBuildTimestamp,
   matchesBuildActionRun
 } from "../../shared/build/BuildCompletionEvidence";
 import type { ArtifactPreviewProvider } from "../../ui/ArtifactPreviewProvider";
@@ -40,6 +42,7 @@ interface TailSession {
   /** Concurrent opens wait for the same initial fetch and tab. */
   ready?: Promise<void>;
   queueId?: number;
+  timestamp?: number;
   uri?: vscode.Uri;
   text: string;
   changed: boolean;
@@ -90,7 +93,14 @@ export class BuildLogTailer implements vscode.Disposable {
             (candidate) => candidate.key === key && canReuseSession(candidate, build)
           );
     if (existing) {
-      existing.completion ??= build.completion;
+      // A second watch alert can confirm the result while the first tail is loading.
+      if (
+        !existing.completion ||
+        ((build.requireTimestamp || build.reportedJobUrl) &&
+          !existing.completion.result &&
+          build.completion?.result)
+      )
+        existing.completion = build.completion;
       await existing.ready;
       if (this.sessions.get(key) === existing && existing.uri)
         await vscode.window.showTextDocument(existing.uri, { preview: false });
@@ -106,7 +116,7 @@ export class BuildLogTailer implements vscode.Disposable {
   private async openSession(session: TailSession): Promise<void> {
     const { build } = session;
     try {
-      if (!isBuildQueueId(build.queueId) && !build.completion) {
+      if (!isBuildQueueId(build.queueId) && !build.completion && !build.requireTimestamp) {
         // Capture any Run ID before fetching an anonymous preview. Older Jenkins instances
         // can still serve console text when this optional status read is unavailable.
         const status = await this.readStatus(session).catch(() => null);
@@ -146,6 +156,7 @@ export class BuildLogTailer implements vscode.Disposable {
   private shouldVerifyPreview(session: TailSession): boolean {
     return (
       isBuildQueueId(session.queueId) ||
+      session.build.requireTimestamp === true ||
       Boolean(session.completion) ||
       this.sessions.has(session.key)
     );
@@ -164,7 +175,11 @@ export class BuildLogTailer implements vscode.Disposable {
     tail: JenkinsConsoleTextTail
   ): Promise<vscode.TextEditor> {
     const previous = this.sessions.get(session.key);
-    if (previous && session.requireQueueId && previous.queueId !== session.queueId)
+    if (
+      previous &&
+      ((session.requireQueueId && previous.queueId !== session.queueId) ||
+        (session.build.requireTimestamp && previous.timestamp !== session.timestamp))
+    )
       previous.verifyLogReads = true;
     session.stream.seedFromTail(tail);
     session.text = tail.text;
@@ -220,6 +235,7 @@ export class BuildLogTailer implements vscode.Disposable {
       build,
       requireQueueId: build.requireQueueId === true,
       completion: build.completion,
+      timestamp: build.timestamp,
       queueId: isBuildQueueId(build.queueId) ? build.queueId : undefined,
       text: "",
       changed: false,
@@ -276,7 +292,13 @@ export class BuildLogTailer implements vscode.Disposable {
     }
     const more = isProgressive(result) && result.moreData;
     let finished = false;
-    if (isBuildQueueId(session.queueId) || session.completion || session.verifyLogReads || !more) {
+    if (
+      isBuildQueueId(session.queueId) ||
+      session.build.requireTimestamp ||
+      session.completion ||
+      session.verifyLogReads ||
+      !more
+    ) {
       const verified = await this.verifyLogRead(session);
       if (verified === undefined || session.stopped) return;
       finished = verified;
@@ -333,10 +355,12 @@ export class BuildLogTailer implements vscode.Disposable {
     if (session.stopped) return undefined;
     if (this.conflictsWithPreview(session, status.queueId, requestOrder)) return undefined;
     if (
-      (session.verifyLogReads && !isBuildQueueId(status.queueId)) ||
+      (build.reportedJobUrl && !corroboratesBuildUrl(build.environment.url, build, status.url)) ||
+      (session.verifyLogReads && !build.requireTimestamp && !isBuildQueueId(status.queueId)) ||
       !matchesBuildActionRun(
         {
-          buildNumber: build.buildNumber,
+          ...build,
+          timestamp: session.timestamp,
           queueId: session.queueId,
           requireQueueId: session.requireQueueId,
           completion: session.completion
@@ -347,6 +371,8 @@ export class BuildLogTailer implements vscode.Disposable {
     )
       return undefined;
     session.lastVerifiedOrder = requestOrder;
+    if (build.reportedJobUrl && isBuildTimestamp(status.timestamp))
+      session.timestamp ??= status.timestamp;
     if (isBuildQueueId(status.queueId)) {
       session.queueId = status.queueId;
       session.requireQueueId = true;
@@ -364,28 +390,19 @@ export class BuildLogTailer implements vscode.Disposable {
     const incumbent = this.sessions.get(session.key);
     if (!incumbent || incumbent === session) return false;
     const hasNamedRun = isBuildQueueId(incumbent.queueId) || isBuildQueueId(session.queueId);
+    if (hasNamedRun && !isBuildQueueId(queueId) && !session.build.requireTimestamp) return true;
+    if ((incumbent.lastVerifiedOrder ?? 0) <= requestOrder) return false;
     return (
-      (hasNamedRun && !isBuildQueueId(queueId)) ||
-      (incumbent.queueId !== queueId &&
-        this.hasNewerConflictingStatus(incumbent, session, requestOrder))
-    );
-  }
-
-  private hasNewerConflictingStatus(
-    incumbent: TailSession,
-    candidate: TailSession,
-    requestOrder?: number
-  ): boolean {
-    return (
-      incumbent.requireQueueId &&
-      incumbent.queueId !== candidate.queueId &&
-      (incumbent.lastVerifiedOrder ?? 0) > (requestOrder ?? 0)
+      (incumbent.requireQueueId &&
+        incumbent.queueId !== queueId &&
+        incumbent.queueId !== session.queueId) ||
+      (incumbent.build.requireTimestamp === true && incumbent.timestamp !== session.timestamp)
     );
   }
 
   private finishSession(session: TailSession): void {
     // A terminal tab can be reused only when its bytes belong to an identified run.
-    if (session.requireQueueId && isBuildQueueId(session.queueId)) this.stopPolling(session);
+    if (isIdentified(session)) this.stopPolling(session);
     else this.endSession(session);
   }
 
@@ -430,21 +447,39 @@ export class BuildLogTailer implements vscode.Disposable {
   }
 }
 
+function isIdentified(session: TailSession): boolean {
+  return (
+    session.build.requireTimestamp === true ||
+    (session.requireQueueId && isBuildQueueId(session.queueId))
+  );
+}
+
 function hasNewerPreview(left: TailSession, right: TailSession): boolean {
-  const leftIdentified = left.requireQueueId && isBuildQueueId(left.queueId);
-  const rightIdentified = right.requireQueueId && isBuildQueueId(right.queueId);
+  const leftIdentified = isIdentified(left);
+  const rightIdentified = isIdentified(right);
   if (leftIdentified !== rightIdentified) return leftIdentified;
   return (left.lastVerifiedOrder ?? left.openOrder) > (right.lastVerifiedOrder ?? right.openOrder);
 }
 
+function matchesWatchEvidence(session: TailSession, build: FollowedBuildActionTarget): boolean {
+  if (build.reportedJobUrl && build.reportedJobUrl !== session.build.reportedJobUrl) return false;
+  if (build.timestamp !== undefined && build.timestamp !== session.timestamp) return false;
+  return (
+    !build.requireTimestamp ||
+    (session.build.requireTimestamp === true &&
+      build.excludedQueueId === session.build.excludedQueueId)
+  );
+}
+
 function canReuseSession(session: TailSession, build: FollowedBuildActionTarget): boolean {
-  if (!isBuildQueueId(build.queueId))
+  if (!matchesWatchEvidence(session, build)) return false;
+  if (!build.requireTimestamp && !isBuildQueueId(build.queueId))
     return !session.uri && !session.stopped && build === session.build;
+  if (!buildResultsCompatible(build.completion?.result, session.completion?.result)) return false;
+  if (!isBuildQueueId(build.queueId)) return !isBuildQueueId(session.queueId);
   return (
     build.queueId === session.queueId &&
-    (session.requireQueueId ||
-      (!build.requireQueueId && !build.completion && !session.completion)) &&
-    buildResultsCompatible(build.completion?.result, session.completion?.result)
+    (session.requireQueueId || (!build.requireQueueId && !build.completion && !session.completion))
   );
 }
 

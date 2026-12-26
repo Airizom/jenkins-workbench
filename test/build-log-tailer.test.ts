@@ -712,6 +712,161 @@ describe("BuildLogTailer", () => {
     assert.equal(registerSpy.mock.calls.length, 0);
   });
 
+  it.each([undefined, 101])(
+    "rejects a timestamp-bound log before opening or publishing bytes with timestamp %s",
+    async (timestamp) => {
+      const data = createDataService(tail("original"));
+      const subject = createTailer(data);
+      const completion = { result: "SUCCESS" };
+      const target = { ...build, timestamp: 100, requireTimestamp: true, completion };
+      const status = { number: 7, url: build.buildUrl, building: false, ...completion };
+      data.getBuildDetails.mockResolvedValue({ ...status, timestamp });
+      await assert.rejects(subject.open(target), /could not confirm/);
+      assert.equal(registerSpy.mock.calls.length, 0);
+
+      data.getBuildDetails.mockResolvedValueOnce({ ...status, timestamp: 100 });
+      await subject.open(target);
+      data.getConsoleTextProgressive.mockResolvedValueOnce(chunk("replacement", 19, true));
+      await advancePolls(2);
+      assert.equal(readText(registeredUri()), "original");
+      assert.equal(data.getConsoleTextProgressive.mock.calls.length, 1);
+    }
+  );
+
+  it("rejects a conflicting watch URL before opening and before appending", async () => {
+    const data = createDataService(tail("original"));
+    const subject = createTailer(data);
+    const target = {
+      ...build,
+      timestamp: 100,
+      requireTimestamp: true,
+      reportedJobUrl: "https://jenkins.example/job/app/"
+    };
+    const status = {
+      number: 7,
+      timestamp: 100,
+      building: true,
+      url: "https://jenkins.example/other/job/app/7/"
+    };
+    data.getBuildDetails.mockResolvedValue(status);
+    await assert.rejects(subject.open(target), /could not confirm/);
+    assert.equal(registerSpy.mock.calls.length, 0);
+    data.getBuildDetails.mockResolvedValueOnce({ ...status, url: build.buildUrl });
+    await subject.open(target);
+    data.getConsoleTextProgressive.mockResolvedValueOnce(chunk("replacement", 19, true));
+    await advancePolls(2);
+    assert.equal(readText(registeredUri()), "original");
+    assert.equal(data.getConsoleTextProgressive.mock.calls.length, 1);
+  });
+
+  it("keeps a timestamp first seen during the initial watch log verification", async () => {
+    const data = createDataService(tail("original"));
+    const subject = createTailer(data);
+    const target = {
+      ...build,
+      queueId: 17,
+      requireQueueId: true,
+      reportedJobUrl: "https://jenkins.example/job/app/"
+    };
+    const status = { number: 7, queueId: 17, building: true, url: build.buildUrl };
+    data.getBuildDetails
+      .mockResolvedValueOnce({ ...status, timestamp: 100 })
+      .mockResolvedValue({ ...status, timestamp: 101 });
+    await subject.open(target);
+    data.getConsoleTextProgressive.mockResolvedValueOnce(chunk("replacement", 19, true));
+    await advancePolls(2);
+    assert.equal(readText(registeredUri()), "original");
+    assert.equal(data.getConsoleTextProgressive.mock.calls.length, 1);
+  });
+
+  it("keeps a confirmed result when concurrent watch opens share a pending log", async () => {
+    const data = createDataService(tail("unverified"));
+    const subject = createTailer(data);
+    const target = {
+      ...build,
+      timestamp: 100,
+      requireTimestamp: true,
+      reportedJobUrl: "https://jenkins.example/job/app/"
+    };
+    data.getBuildDetails.mockResolvedValue({
+      number: 7,
+      timestamp: 100,
+      building: false,
+      url: build.buildUrl,
+      result: "SUCCESS"
+    });
+    const first = subject.open({ ...target, completion: {} });
+    const second = subject.open({ ...target, completion: { result: "FAILURE" } });
+    await Promise.all([
+      assert.rejects(first, /could not confirm/),
+      assert.rejects(second, /could not confirm/)
+    ]);
+    assert.equal(data.getConsoleTextTail.mock.calls.length, 1);
+    assert.equal(registerSpy.mock.calls.length, 0);
+  });
+
+  it("retains excluded queue evidence on repeated watch log reads", async () => {
+    const data = createDataService(tail("original"));
+    const subject = createTailer(data);
+    const target = { ...build, timestamp: 100, requireTimestamp: true, excludedQueueId: 17 };
+    const status = { number: 7, building: true, timestamp: 100, url: build.buildUrl };
+    data.getBuildDetails
+      .mockResolvedValueOnce(status)
+      .mockResolvedValue({ ...status, queueId: 17 });
+    await subject.open(target);
+    data.getConsoleTextProgressive.mockResolvedValueOnce(chunk("replacement", 19, true));
+    await advancePolls(2);
+    assert.equal(readText(registeredUri()), "original");
+    assert.equal(data.getConsoleTextProgressive.mock.calls.length, 1);
+  });
+
+  it("keeps a timestamp requirement after discovering a queue ID", async () => {
+    const data = createDataService(tail("original"));
+    const subject = createTailer(data);
+    const target = { ...build, timestamp: 100, requireTimestamp: true };
+    const status = { number: 7, url: build.buildUrl, building: true, queueId: 17 };
+    data.getBuildDetails
+      .mockResolvedValueOnce({ ...status, timestamp: 100 })
+      .mockResolvedValue(status);
+    await subject.open(target);
+    data.getConsoleTextProgressive.mockResolvedValueOnce(chunk("replacement", 19, true));
+    await advancePolls(2);
+    assert.equal(readText(registeredUri()), "original");
+    assert.equal(data.getConsoleTextProgressive.mock.calls.length, 1);
+  });
+
+  it.each([undefined, 17])(
+    "reuses only timestamp-compatible sessions with queue ID %s",
+    async (queueId) => {
+      const data = createDataService(tail("original"));
+      const subject = createTailer(data);
+      const completion = { result: "SUCCESS" };
+      const target = {
+        ...build,
+        queueId,
+        requireQueueId: !!queueId,
+        timestamp: 100,
+        requireTimestamp: !queueId,
+        completion
+      };
+      const status = { number: 7, url: build.buildUrl, queueId, building: false, ...completion };
+      data.getBuildDetails.mockResolvedValue({ ...status, timestamp: 100 });
+      data.getConsoleTextProgressive.mockResolvedValue(chunk("", 8, false));
+      await subject.open(target);
+      await advancePolls();
+      await subject.open({ ...target });
+      assert.equal(registerSpy.mock.calls.length, 1);
+      data.getBuildDetails.mockResolvedValue({ ...status, timestamp: 101 });
+      data.getConsoleTextTail.mockResolvedValue(tail("next"));
+      await subject.open({ ...target, timestamp: 101 });
+      assert.equal(registerSpy.mock.calls.length, 2);
+      assert.equal(readText(registeredUri()), "original");
+      const next = showTextDocument.mock.calls.at(-1)?.[0];
+      assert.ok(next);
+      assert.equal(readText(next), "next");
+    }
+  );
+
   it("gives up after five consecutive errors", async () => {
     const dataService = createDataService(tail("a\n", { progressiveSupported: false }));
     dataService.getConsoleText.mockRejectedValue(new Error("offline"));

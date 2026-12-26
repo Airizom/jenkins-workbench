@@ -215,8 +215,19 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     statusRefreshService: (_container) =>
       new JenkinsStatusRefreshService(options.statusRefreshIntervalSeconds),
-    statusNotifier: (_container) =>
-      new VscodeStatusNotifier(() => getWatchNotificationOptions(getExtensionConfiguration())),
+    statusNotifier: (container) => {
+      const notifier = new VscodeStatusNotifier(
+        () => getWatchNotificationOptions(getExtensionConfiguration()),
+        {
+          store: container.get("environmentStore"),
+          dataService: container.get("dataService"),
+          actions: container.lazy("followedBuildActions"),
+          diagnostics: container.lazy("environmentDiagnosticsPanelLauncher")
+        }
+      );
+      options.context.subscriptions.push(notifier);
+      return notifier;
+    },
     currentBranchRepositoryResolver: (_container) => new CurrentBranchRepositoryResolver(),
     commitHistory: (container) => new CurrentBranchCommitHistory(container.get("dataService")),
     commitWatchService: (container) =>
@@ -304,7 +315,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         completionTracker: container.lazy("buildCompletionTracker"),
         extensionUri: options.extensionUri
       }),
-    // Shared by the started notification and the completion tracker; resolves its targets on use.
+    // Shared by follow and watch notifications; resolves its targets on use.
     followedBuildActions: (container) => ({
       showBuildDetails: (build) =>
         container.get("buildDetailsPanelLauncher").show({

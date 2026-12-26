@@ -2,10 +2,8 @@ import {
   isRunningJobColor,
   resolveWatchStatusFromJobColor
 } from "../formatters/JobColorFormatters";
-import type { JenkinsBuildSummary } from "../jenkins/types";
+import type { JenkinsJob } from "../jenkins/types";
 import type { WatchedJobEntry, WatchStatusKind } from "../storage/JenkinsWatchStore";
-import type { CompletionNotification } from "./StatusNotifier";
-import { formatWatchJobLabel } from "./WatchJobLabelFormatter";
 
 export interface JobStatusEvaluation {
   nextStatus: WatchStatusKind;
@@ -14,18 +12,13 @@ export interface JobStatusEvaluation {
   shouldUpdateBuilding: boolean;
   currentCompletedBuildNumber?: number;
   currentIsBuilding?: boolean;
-  notification?:
-    | { kind: "failure" | "recovery"; message: string }
-    | { kind: "completion"; details: CompletionNotification };
+  notification?: "failure" | "recovery" | "completion";
 }
 
 export class JenkinsJobStatusEvaluator {
   evaluate(
     entry: WatchedJobEntry,
-    jobName: string | undefined,
-    color: string | undefined,
-    lastCompletedBuild: JenkinsBuildSummary | undefined,
-    environmentUrl: string
+    { color, lastCompletedBuild }: Pick<JenkinsJob, "color" | "lastCompletedBuild">
   ): JobStatusEvaluation {
     const currentStatus = resolveWatchStatusFromJobColor(color);
     const previousStatus = entry.lastStatus;
@@ -42,28 +35,12 @@ export class JenkinsJobStatusEvaluator {
     const hasCompletionHistory =
       previousCompletedBuildNumber !== undefined || previousIsBuilding !== undefined;
 
-    const notifiedFailure = shouldNotifyFailure(previousStatus, currentStatus);
-    const notifiedRecovery = shouldNotifyRecovery(previousStatus, currentStatus);
-    const notification: JobStatusEvaluation["notification"] = notifiedFailure
-      ? {
-          kind: "failure",
-          message: `${formatWatchJobLabel(entry, jobName)} failed in ${environmentUrl}.`
-        }
-      : notifiedRecovery
-        ? {
-            kind: "recovery",
-            message: `${formatWatchJobLabel(entry, jobName)} recovered in ${environmentUrl}.`
-          }
+    const notification = shouldNotifyFailure(previousStatus, currentStatus)
+      ? "failure"
+      : shouldNotifyRecovery(previousStatus, currentStatus)
+        ? "recovery"
         : shouldUpdateCompletion && hasCompletionHistory
-          ? {
-              kind: "completion",
-              details: {
-                jobLabel: formatWatchJobLabel(entry, jobName),
-                environmentUrl,
-                result: lastCompletedBuild?.result,
-                color
-              }
-            }
+          ? "completion"
           : undefined;
 
     const statusChanged = currentStatus !== "unknown" && currentStatus !== previousStatus;

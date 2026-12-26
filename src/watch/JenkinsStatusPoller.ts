@@ -6,6 +6,7 @@ import {
   type JenkinsEnvironmentRef,
   toJenkinsEnvironmentRef
 } from "../jenkins/JenkinsEnvironmentRef";
+import type { JenkinsJob } from "../jenkins/types";
 import type { JenkinsStatusRefreshService } from "../services/JenkinsStatusRefreshService";
 import type { PendingInputRefreshCoordinator } from "../services/PendingInputRefreshCoordinator";
 import { isDeclaredEnvironmentId } from "../storage/DeclaredEnvironmentView";
@@ -17,7 +18,11 @@ import type { EnvironmentScope, JenkinsEnvironmentStore } from "../storage/Jenki
 import type { JenkinsWatchStore, WatchedJobEntry } from "../storage/JenkinsWatchStore";
 import { JenkinsJobStatusEvaluator, type JobStatusEvaluation } from "./JenkinsJobStatusEvaluator";
 import type { StatusNotifier } from "./StatusNotifier";
-import { formatWatchJobLabel } from "./WatchJobLabelFormatter";
+import {
+  watchBuildContext,
+  watchContext,
+  watchStatusNotification
+} from "./WatchNotificationTarget";
 import { WatchRuntimeStateStore } from "./WatchRuntimeStateStore";
 
 export interface JenkinsStatusPollerHost {
@@ -29,6 +34,29 @@ export interface JenkinsStatusPollerHost {
 }
 
 const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
+
+function watchStatusUpdate(
+  entry: WatchedJobEntry,
+  jobName: string,
+  evaluation: JobStatusEvaluation
+) {
+  if (
+    jobName === entry.jobName &&
+    !evaluation.shouldUpdateStatus &&
+    !evaluation.shouldUpdateCompletion &&
+    !evaluation.shouldUpdateBuilding
+  )
+    return;
+
+  return {
+    lastStatus: evaluation.shouldUpdateStatus ? evaluation.nextStatus : undefined,
+    lastCompletedBuildNumber: evaluation.shouldUpdateCompletion
+      ? evaluation.currentCompletedBuildNumber
+      : undefined,
+    lastIsBuilding: evaluation.shouldUpdateBuilding ? evaluation.currentIsBuilding : undefined,
+    jobName
+  };
+}
 
 interface JenkinsStatusPollerRuntimeSurface {
   readonly onDidChangeWatchErrorCount: vscode.Event<number>;
@@ -386,43 +414,33 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
       if (this.watchStates.resetFailureCount(entry, this.maxConsecutiveErrors)) {
         this.synchronizeWatchErrorCount();
       }
-      const evaluation = this.evaluator.evaluate(
+      const evaluation = this.evaluator.evaluate(entry, job);
+      const notification = watchStatusNotification(
+        environment,
         entry,
-        job.name,
-        job.color,
-        job.lastCompletedBuild,
-        environment.url
+        job,
+        evaluation.notification
       );
-      await this.checkPendingInputs(environment, entry, job.lastBuild, job.name);
+      await this.checkPendingInputs(environment, entry, job);
       if (this.disposed) {
         return false;
       }
 
-      const jobNameChanged = job.name !== entry.jobName;
-      const shouldUpdateEntry =
-        evaluation.shouldUpdateStatus ||
-        evaluation.shouldUpdateCompletion ||
-        evaluation.shouldUpdateBuilding ||
-        jobNameChanged;
-
-      if (shouldUpdateEntry) {
-        await this.watchStore.updateWatchStatus(entry.scope, entry.environmentId, entry.jobUrl, {
-          lastStatus: evaluation.shouldUpdateStatus ? evaluation.nextStatus : undefined,
-          lastCompletedBuildNumber: evaluation.shouldUpdateCompletion
-            ? evaluation.currentCompletedBuildNumber
-            : undefined,
-          lastIsBuilding: evaluation.shouldUpdateBuilding
-            ? evaluation.currentIsBuilding
-            : undefined,
-          jobName: job.name
-        });
+      const update = watchStatusUpdate(entry, job.name, evaluation);
+      if (update) {
+        await this.watchStore.updateWatchStatus(
+          entry.scope,
+          entry.environmentId,
+          entry.jobUrl,
+          update
+        );
         if (this.disposed) {
           return false;
         }
       }
 
-      this.notifyWatchChange(evaluation.notification);
-      return shouldUpdateEntry ? { jobUrl: entry.jobUrl, name: job.name, color: job.color } : false;
+      if (notification) this.notifier.notify(notification);
+      return update ? { jobUrl: entry.jobUrl, name: job.name, color: job.color } : false;
     } catch (error) {
       if (error instanceof EnvironmentSignInRequiredError) {
         return "sign-in-required";
@@ -430,16 +448,6 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
       return (await this.handlePollingError(entry, environment, error))
         ? { jobUrl: entry.jobUrl }
         : false;
-    }
-  }
-
-  private notifyWatchChange(notification: JobStatusEvaluation["notification"]): void {
-    if (notification?.kind === "failure") {
-      this.notifier.notifyFailure(notification.message);
-    } else if (notification?.kind === "recovery") {
-      this.notifier.notifyRecovery(notification.message);
-    } else if (notification?.kind === "completion") {
-      this.notifier.notifyCompletion(notification.details);
     }
   }
 
@@ -458,9 +466,11 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
       }
       this.watchStates.remove(entry);
       this.synchronizeWatchErrorCount();
-      this.notifier.notifyWatchError(
-        `${formatWatchJobLabel(entry)} was removed because Jenkins reported it missing in ${environment.url}.`
-      );
+      this.notifier.notify({
+        ...watchContext(environment, entry),
+        kind: "watchError",
+        reason: "missing"
+      });
       return true;
     }
 
@@ -468,9 +478,12 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
     state.failureCount += 1;
 
     if (state.failureCount === this.maxConsecutiveErrors) {
-      this.notifier.notifyWatchError(
-        `Unable to poll ${formatWatchJobLabel(entry)} in ${environment.url} after ${this.maxConsecutiveErrors} attempts. Keeping the watch; check connectivity or credentials.`
-      );
+      this.notifier.notify({
+        ...watchContext(environment, entry),
+        kind: "watchError",
+        reason: "polling",
+        attempts: this.maxConsecutiveErrors
+      });
     }
     this.synchronizeWatchErrorCount();
 
@@ -491,11 +504,10 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
   private async checkPendingInputs(
     environment: JenkinsEnvironmentRef,
     entry: WatchedJobEntry,
-    lastBuild: { url?: string; building?: boolean } | undefined,
-    jobName?: string
+    job: JenkinsJob
   ): Promise<void> {
-    const buildUrl = lastBuild?.url;
-    if (!buildUrl || !lastBuild.building) {
+    const buildUrl = job.lastBuild?.url;
+    if (!buildUrl || !job.lastBuild?.building) {
       this.watchStates.clearPendingInput(entry);
       return;
     }
@@ -513,24 +525,18 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
       if (this.disposed) {
         return;
       }
-      this.handlePendingInputSummary(summary, entry, environment.url, buildUrl, jobName);
-    } catch (error) {
-      if (this.disposed) {
-        return;
-      }
-      console.warn(
-        `Failed to check pending inputs for ${formatWatchJobLabel(entry, jobName)} in ${environment.url} (${buildUrl}).`,
-        error
-      );
+      this.handlePendingInputSummary(summary, entry, environment, buildUrl, job);
+    } catch {
+      if (!this.disposed) console.warn("Failed to check pending inputs for a watched Jenkins job.");
     }
   }
 
   private handlePendingInputSummary(
     summary: PendingInputSummary,
     entry: WatchedJobEntry,
-    environmentUrl: string,
+    environment: JenkinsEnvironmentRef,
     buildUrl: string,
-    jobName?: string
+    job: JenkinsJob
   ): void {
     if (!summary.awaitingInput || !summary.signature) {
       this.watchStates.clearPendingInput(entry);
@@ -540,10 +546,9 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
     const previous = runtimeState.pendingInput;
     if (previous?.buildUrl !== buildUrl || previous.signature !== summary.signature) {
       runtimeState.pendingInput = { buildUrl, signature: summary.signature };
-      this.notifier.notifyPendingInput({
-        jobLabel: formatWatchJobLabel(entry, jobName),
-        environmentUrl,
-        buildUrl,
+      this.notifier.notify({
+        ...watchBuildContext(environment, entry, job, "pendingInput"),
+        kind: "pendingInput",
         inputCount: summary.count,
         inputMessage: summary.message
       });

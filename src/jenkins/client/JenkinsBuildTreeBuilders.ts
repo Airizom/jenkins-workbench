@@ -127,7 +127,7 @@ export function buildBuildDetailsTree(
     return `number,url,queueId,result,building,timestamp,actions[${REVISION_FIELDS}]`;
   }
   if (options?.statusOnly) {
-    return "number,url,queueId,result,building";
+    return "number,url,queueId,result,building,timestamp";
   }
 
   const actionParts = buildActionFields({

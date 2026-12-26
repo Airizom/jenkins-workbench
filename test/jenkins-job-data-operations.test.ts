@@ -95,12 +95,28 @@ describe("JenkinsJobsApi.getNextBuildNumber", () => {
     );
   }
 
-  it("includes the queue identity on current-branch lastBuild selections", async () => {
+  it("requests both observed run identities in the same job detail request", async () => {
     const urls: string[] = [];
-    const api = createApi({ lastBuild: { number: 12, queueId: 54 } }, urls);
+    const completed = {
+      number: 11,
+      queueId: 53,
+      url: "job/demo/11/",
+      timestamp: 123,
+      result: "FAILURE",
+      building: false
+    };
+    const api = createApi(
+      { lastBuild: { number: 12, queueId: 54 }, lastCompletedBuild: completed },
+      urls
+    );
     const job = await api.getJob("https://jenkins.example.com/job/demo/");
     assert.equal(job.lastBuild?.queueId, 54);
-    assert.ok(new URL(urls[0]).searchParams.get("tree")?.includes("lastBuild[number,url,queueId,"));
+    assert.deepEqual(job.lastCompletedBuild, completed);
+    assert.equal(urls.length, 1);
+    const tree = new URL(urls[0]).searchParams.get("tree");
+    for (const field of ["lastBuild", "lastCompletedBuild"]) {
+      assert.ok(tree?.includes(`${field}[number,url,queueId,result,building,timestamp]`));
+    }
   });
   it("requests only nextBuildNumber", async () => {
     const requestedUrls: string[] = [];

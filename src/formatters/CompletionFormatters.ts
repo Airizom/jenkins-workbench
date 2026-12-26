@@ -17,6 +17,11 @@ const JOB_COLOR_RESULT_TOKEN: Partial<Record<JobColorStatus, string>> = {
   notBuilt: "NOT_BUILT"
 };
 
+export function completionResultFromColor(color?: string) {
+  const status = resolveJobColorStatus(color);
+  return status && JOB_COLOR_RESULT_TOKEN[status];
+}
+
 export function formatCompletionStatus(
   result?: unknown,
   color?: unknown

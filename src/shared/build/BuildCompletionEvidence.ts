@@ -1,6 +1,9 @@
-export function isBuildQueueId(value: unknown): value is number {
+function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
+
+export const isBuildQueueId = isPositiveSafeInteger;
+export const isBuildTimestamp = isPositiveSafeInteger;
 
 /** An omitted Jenkins result does not contradict the outcome of an identified run. */
 export function buildResultsCompatible(
@@ -22,6 +25,13 @@ export interface BuildRunExpectation {
   queueId?: number;
   /** The selected numbered endpoint itself supplied the queue ID. */
   requireQueueId?: boolean;
+  timestamp?: number;
+  /** A watch without a queue ID must confirm its original timestamp on every read. */
+  requireTimestamp?: boolean;
+  /** Another numbered build in the same job observation already owns this queue ID. */
+  excludedQueueId?: number;
+  /** When present, only the pinned endpoint or this corroborated proxy job can report the run. */
+  reportedJobUrl?: string;
   completion?: { result?: string };
 }
 
@@ -107,21 +117,35 @@ export function matchesStopRun(
   });
 }
 
+function matchesQueueId(
+  expected: BuildRunExpectation,
+  queueId: number | undefined,
+  allowNewQueueId: boolean
+): boolean {
+  if (!isBuildQueueId(queueId)) return !expected.requireQueueId;
+  if (queueId === expected.excludedQueueId) return false;
+  if (isBuildQueueId(expected.queueId)) return queueId === expected.queueId;
+  return !expected.requireQueueId && (allowNewQueueId || expected.requireTimestamp === true);
+}
+
+function matchesTimestamp(expected: BuildRunExpectation, timestamp: number | undefined): boolean {
+  if (expected.requireTimestamp)
+    return isBuildTimestamp(expected.timestamp) && timestamp === expected.timestamp;
+  return (
+    expected.timestamp === undefined || timestamp === undefined || timestamp === expected.timestamp
+  );
+}
+
 /** Validate a fresh Run before presenting details or logs for a one-run action. */
 export function matchesBuildActionRun(
   expected: BuildRunExpectation,
-  details: { number: number; queueId?: number; building?: boolean; result?: string },
+  details: BuildSourceObservation & { timestamp?: number },
   allowNewQueueId = !expected.completion
 ): boolean {
-  if (details.number !== expected.buildNumber) return false;
-  const reportedId = isBuildQueueId(details.queueId) ? details.queueId : undefined;
-  const expectedId = isBuildQueueId(expected.queueId) ? expected.queueId : undefined;
-  if (expected.requireQueueId && (expectedId === undefined || reportedId !== expectedId))
-    return false;
   if (
-    reportedId !== undefined &&
-    (expectedId !== undefined || !allowNewQueueId) &&
-    reportedId !== expectedId
+    details.number !== expected.buildNumber ||
+    !matchesTimestamp(expected, details.timestamp) ||
+    !matchesQueueId(expected, details.queueId, allowNewQueueId)
   )
     return false;
   if (!expected.completion) return true;
@@ -129,6 +153,7 @@ export function matchesBuildActionRun(
     details.building === false &&
     (expected.completion.result === undefined ||
       details.result === expected.completion.result ||
-      (details.result === undefined && expected.requireQueueId === true))
+      (details.result === undefined &&
+        (expected.requireQueueId === true || expected.requireTimestamp === true)))
   );
 }

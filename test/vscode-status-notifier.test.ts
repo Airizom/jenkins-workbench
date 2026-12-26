@@ -1,24 +1,77 @@
-import assert from "node:assert/strict";
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, it, vi, expect } from "vitest";
 import type { WatchNotificationOptions } from "../src/extension/ExtensionConfig";
+import type { JenkinsBuildDetails } from "../src/jenkins/types";
+import type { WatchNotification } from "../src/watch/StatusNotifier";
+import { watchBuildContext, watchContext } from "../src/watch/WatchNotificationTarget";
 import * as vscodeStub from "./helpers/vscodeStub";
 
-const information = vi.fn(async (..._args: string[]): Promise<string | undefined> => undefined);
-const warning = vi.fn(async (..._args: string[]) => undefined);
-const error = vi.fn(async (..._args: string[]) => undefined);
+const message = () => vi.fn(async (..._args: string[]): Promise<string | undefined> => undefined);
+const information = message();
+const warning = message();
+const error = message();
 const openExternal = vi.fn(async (_uri: vscodeStub.Uri) => true);
-
 vi.doMock("vscode", () => ({
   ...vscodeStub,
+  CodeActionKind: { QuickFix: "quickfix" },
   window: {
     showInformationMessage: information,
     showWarningMessage: warning,
     showErrorMessage: error
   },
+  workspace: { getConfiguration: () => ({ get: () => undefined }) },
   env: { openExternal }
 }));
-
 const { VscodeStatusNotifier } = await import("../src/extension/VscodeStatusNotifier");
+
+const environment = {
+  scope: "workspace" as const,
+  environmentId: "env",
+  url: "https://host/ci/",
+  name: "Production"
+};
+const entry = { ...environment, jobUrl: "job/demo/", jobKind: "job" as const };
+const job = { name: "demo", url: entry.jobUrl };
+const build = {
+  number: 428,
+  url: "https://host/ci/job/demo/428/",
+  queueId: 91,
+  timestamp: 10000,
+  building: false,
+  result: "FAILURE"
+};
+const failure = {
+  kind: "failure",
+  ...watchBuildContext(environment, entry, { ...job, lastCompletedBuild: build }, "failure")
+} as const;
+const recovery = {
+  kind: "recovery",
+  ...watchBuildContext(
+    environment,
+    entry,
+    { ...job, lastCompletedBuild: { ...build, result: "SUCCESS" } },
+    "recovery"
+  )
+} as const;
+const pending = {
+  kind: "pendingInput",
+  ...watchBuildContext(
+    environment,
+    entry,
+    { ...job, lastBuild: { ...build, result: undefined, building: true } },
+    "pendingInput"
+  ),
+  inputCount: 1,
+  inputMessage: "Deploy?"
+} as const;
+const polling = {
+  ...watchContext(environment, entry, "demo"),
+  kind: "watchError",
+  reason: "polling",
+  attempts: 3
+} as const;
+const completion = { ...failure, kind: "completion", result: "FAILURE" } as const;
+const buttons = ["View Build Details", "Preview Log", "Open in Jenkins"];
+const notices: WatchNotification[] = [failure, recovery, completion, pending, polling];
 
 function allEnabled(): WatchNotificationOptions {
   return {
@@ -31,144 +84,406 @@ function allEnabled(): WatchNotificationOptions {
   };
 }
 
-const completion = { jobLabel: "Job demo", environmentUrl: "https://jenkins.example" };
-const pendingInput = {
-  ...completion,
-  buildUrl: "https://jenkins.example/job/demo/8/",
-  inputCount: 1,
-  inputMessage: "Approve deployment"
-};
-const categories = ["failure", "recovery", "completion", "pendingInput", "watchError"] as const;
-
-function notifyAll(notifier: InstanceType<typeof VscodeStatusNotifier>): void {
-  notifier.notifyFailure("Job demo failed.");
-  notifier.notifyRecovery("Job demo recovered.");
-  notifier.notifyCompletion({ ...completion, result: "SUCCESS" });
-  notifier.notifyPendingInput(pendingInput);
-  notifier.notifyWatchError("Unable to poll Job demo.");
+function fixture(options = allEnabled) {
+  const getEnvironments = vi.fn(async () => [
+    { id: "env", url: environment.url, name: environment.name }
+  ]);
+  const isCurrentController = vi.fn(() => true);
+  const getBuildDetails = vi.fn(async (): Promise<JenkinsBuildDetails> => build);
+  const showBuildDetails = vi.fn(async () => {});
+  const previewLog = vi.fn(async () => {});
+  const show = vi.fn(async () => {});
+  const notifier = new VscodeStatusNotifier(options, {
+    store: { getEnvironments, isCurrentController },
+    dataService: { getBuildDetails },
+    actions: { showBuildDetails, previewLog },
+    diagnostics: { show }
+  });
+  return {
+    notifier,
+    getEnvironments,
+    isCurrentController,
+    getBuildDetails,
+    showBuildDetails,
+    previewLog,
+    show
+  };
 }
-
-function notificationCount(): number {
-  return information.mock.calls.length + warning.mock.calls.length + error.mock.calls.length;
+function selection() {
+  let resolve!: (choice: string) => void;
+  const promise = new Promise<string>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
-
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 beforeEach(() => {
   vi.clearAllMocks();
-  information.mockResolvedValue(undefined);
 });
 
-describe("VscodeStatusNotifier", () => {
-  it("suppresses every category when the master switch is disabled", () => {
-    const notifier = new VscodeStatusNotifier(() => ({ ...allEnabled(), enabled: false }));
-
-    notifyAll(notifier);
-
-    assert.equal(notificationCount(), 0);
-    assert.equal(openExternal.mock.calls.length, 0);
+describe("watched job notifications", () => {
+  it("uses the expected action labels, order, severity, build number and environment", () => {
+    const { notifier } = fixture();
+    for (const n of notices) notifier.notify(n);
+    notifier.notify({ ...polling, reason: "missing" });
+    expect(error.mock.calls).toEqual([["Job demo #428 failed in Production.", ...buttons]]);
+    expect(information.mock.calls).toEqual([
+      ["Job demo #428 recovered in Production.", ...buttons],
+      ["Job demo #428 is awaiting input in Production. Prompt: Deploy?", buttons[0], buttons[2]]
+    ]);
+    expect(warning.mock.calls).toEqual([
+      ["Job demo #428 completed (Failed) in Production.", ...buttons],
+      [expect.stringContaining("after 3 attempts"), "Test Connection"],
+      ["Job demo was removed because Jenkins reported it missing in Production."]
+    ]);
   });
 
-  it.each(categories)("disables %s independently of the other categories", (category) => {
-    const notifier = new VscodeStatusNotifier(() => ({ ...allEnabled(), [category]: false }));
-
-    notifyAll(notifier);
-
-    assert.equal(notificationCount(), 4);
-    assert.equal(error.mock.calls.length, category === "failure" ? 0 : 1);
-    assert.equal(warning.mock.calls.length, category === "watchError" ? 0 : 1);
-    assert.equal(
-      information.mock.calls.some(([message]) => message.includes("recovered")),
-      category !== "recovery"
-    );
-    assert.equal(
-      information.mock.calls.some(([message]) => message.includes("completed")),
-      category !== "completion"
-    );
-    assert.equal(
-      information.mock.calls.some(([message]) => message.includes("awaiting input")),
-      category !== "pendingInput"
-    );
-  });
-
-  it("reads live settings for every notification without resetting category preferences", () => {
-    let options = allEnabled();
-    const provider = vi.fn(() => options);
-    const notifier = new VscodeStatusNotifier(provider);
-
-    notifier.notifyFailure("First failure");
-    options = { ...options, enabled: false, recovery: false };
-    notifyAll(notifier);
-    options = { ...options, enabled: true };
-    notifier.notifyRecovery("Muted recovery");
-    notifier.notifyFailure("Next failure");
-
-    assert.deepEqual(error.mock.calls, [["First failure"], ["Next failure"]]);
-    assert.equal(information.mock.calls.length, 0);
-    assert.equal(provider.mock.calls.length, 8);
-  });
-
-  it("preserves transition and watch-error messages and severity", () => {
-    const notifier = new VscodeStatusNotifier(allEnabled);
-
-    notifier.notifyFailure("Failure message");
-    notifier.notifyRecovery("Recovery message");
-    notifier.notifyWatchError("Polling warning");
-
-    assert.deepEqual(error.mock.calls, [["Failure message"]]);
-    assert.deepEqual(information.mock.calls, [["Recovery message"]]);
-    assert.deepEqual(warning.mock.calls, [["Polling warning"]]);
-  });
-
-  it.each([
-    { result: "SUCCESS", color: undefined, label: "Success", severity: "info" },
-    { result: "FAILURE", color: undefined, label: "Failed", severity: "warning" },
-    { result: "UNSTABLE", color: undefined, label: "Unstable", severity: "warning" },
-    { result: undefined, color: "aborted", label: "Aborted", severity: "warning" },
-    { result: undefined, color: undefined, label: "Unknown", severity: "info" }
-  ])(
-    "preserves completion $label formatting and severity",
-    ({ result, color, label, severity }) => {
-      const notifier = new VscodeStatusNotifier(allEnabled);
-
-      notifier.notifyCompletion({ ...completion, result, color });
-
-      const expected = [[`Job demo completed (${label}) in https://jenkins.example.`]];
-      assert.deepEqual(
-        severity === "warning" ? warning.mock.calls : information.mock.calls,
-        expected
-      );
-      assert.equal(
-        severity === "warning" ? information.mock.calls.length : warning.mock.calls.length,
-        0
-      );
+  it.each(["enabled", "failure", "recovery", "completion", "pendingInput", "watchError"] as const)(
+    "reads live %s preferences for each event",
+    (key) => {
+      const settings = allEnabled();
+      settings[key] = false;
+      const { notifier } = fixture(() => settings);
+      for (const n of notices) notifier.notify(n);
+      const total = () =>
+        information.mock.calls.length + warning.mock.calls.length + error.mock.calls.length;
+      expect(total()).toBe(key === "enabled" ? 0 : 4);
+      settings[key] = true;
+      notifier.notify(failure);
+      expect(total()).toBe(key === "enabled" ? 1 : 5);
     }
   );
 
-  it("opens the exact build when the pending-input action is selected", async () => {
-    information.mockResolvedValue("Open in Jenkins");
-    const notifier = new VscodeStatusNotifier(allEnabled);
-
-    notifier.notifyPendingInput(pendingInput);
-    await Promise.resolve();
-
-    assert.deepEqual(information.mock.calls, [
-      [
-        "Job demo is awaiting input in https://jenkins.example. Prompt: Approve deployment",
-        "Open in Jenkins"
-      ]
-    ]);
-    assert.equal(openExternal.mock.calls.length, 1);
-    assert.equal(openExternal.mock.calls[0][0].toString(), pendingInput.buildUrl);
+  it.each([
+    ["SUCCESS", undefined, "Success", information],
+    ["UNSTABLE", undefined, "Unstable", warning],
+    [undefined, "aborted", "Aborted", warning],
+    [undefined, undefined, "Unknown", information]
+  ] as const)("preserves result formatting for %s / %s", (result, color, label, display) => {
+    fixture().notifier.notify({ ...completion, result, color, target: undefined });
+    expect(display.mock.calls).toEqual([[`Job demo #428 completed (${label}) in Production.`]]);
   });
 
-  it("omits absent prompt text and does not open a dismissed pending-input action", async () => {
-    const notifier = new VscodeStatusNotifier(allEnabled);
-
-    notifier.notifyPendingInput({ ...pendingInput, inputMessage: undefined });
-    await Promise.resolve();
-
-    assert.deepEqual(information.mock.calls, [
-      ["Job demo is awaiting input in https://jenkins.example.", "Open in Jenkins"]
-    ]);
-    assert.equal(openExternal.mock.calls.length, 0);
+  it("keeps simultaneous notifications independent after another build starts and completes", async () => {
+    const f = fixture();
+    const first = selection();
+    const next = selection();
+    error.mockReturnValueOnce(first.promise);
+    information.mockReturnValueOnce(next.promise);
+    const second = { ...build, number: 429, queueId: 92, url: `${job.url}429/`, result: "SUCCESS" };
+    f.notifier.notify(failure);
+    f.notifier.notify({
+      kind: "recovery",
+      ...watchBuildContext(environment, entry, { ...job, lastCompletedBuild: second }, "recovery")
+    });
+    expect(f.getBuildDetails).not.toHaveBeenCalled();
+    f.getBuildDetails.mockResolvedValueOnce(second);
+    next.resolve(buttons[0]);
+    await settle();
+    first.resolve(buttons[1]);
+    await settle();
+    expect(f.getBuildDetails.mock.calls).toEqual(
+      [429, 428].map((n) => [
+        expect.objectContaining(environment),
+        `${environment.url + job.url + n}/`,
+        { statusOnly: true, bypassCache: true }
+      ])
+    );
+    expect(f.showBuildDetails).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        buildNumber: 429,
+        queueId: 92,
+        buildUrl: `${environment.url + job.url}429/`
+      })
+    );
+    expect(f.previewLog).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        buildUrl: build.url,
+        buildNumber: 428,
+        queueId: 91,
+        requireQueueId: true
+      })
+    );
+    expect(openExternal).not.toHaveBeenCalled();
   });
+
+  it("opens the same build when an input has already resolved", async () => {
+    const f = fixture();
+    information.mockResolvedValueOnce(buttons[0]).mockResolvedValueOnce(buttons[2]);
+    f.notifier.notify(pending);
+    f.notifier.notify({ ...pending, inputMessage: undefined });
+    await settle();
+    expect(f.showBuildDetails).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        buildUrl: build.url,
+        completion: { result: "FAILURE" },
+        requireQueueId: true
+      })
+    );
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(openExternal.mock.calls[0][0].toString()).toBe(build.url);
+    expect(information.mock.calls[1][0]).not.toContain("Prompt");
+  });
+
+  it("opens diagnostics directly for the saved environment", async () => {
+    const f = fixture();
+    warning.mockResolvedValueOnce("Test Connection");
+    f.notifier.notify(polling);
+    await settle();
+    expect(f.getEnvironments).toHaveBeenCalledWith(environment.scope);
+    expect(f.isCurrentController).toHaveBeenCalledWith(
+      environment.scope,
+      environment.environmentId,
+      environment.url
+    );
+    expect(f.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(environment));
+    expect(f.getBuildDetails).not.toHaveBeenCalled();
+  });
+
+  it("ignores dismissal and selections after disposal", async () => {
+    const f = fixture();
+    for (const notice of notices) f.notifier.notify(notice);
+    await settle();
+    error.mockResolvedValueOnce(buttons[1]);
+    f.notifier.notify(failure);
+    f.notifier.dispose();
+    await settle();
+    expect(f.getEnvironments).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it.each(["removed", "changed", "hidden during verification", "disposed during verification"])(
+    "stops if %s",
+    async (change) => {
+      const f = fixture();
+      if (change === "removed") f.getEnvironments.mockResolvedValue([]);
+      if (change === "changed") f.isCurrentController.mockReturnValue(false);
+      f.getBuildDetails.mockImplementation(async () => {
+        if (change.startsWith("disposed")) f.notifier.dispose();
+        else f.getEnvironments.mockResolvedValue([]);
+        return build;
+      });
+      error.mockResolvedValueOnce(buttons[2]);
+      f.notifier.notify(failure);
+      await settle();
+      expect(openExternal).not.toHaveBeenCalled();
+      expect(f.getBuildDetails).toHaveBeenCalledTimes(change.endsWith("verification") ? 1 : 0);
+      expect(warning).toHaveBeenCalledTimes(change.startsWith("disposed") ? 0 : 1);
+    }
+  );
+
+  it.each([
+    { number: 429 },
+    { queueId: 92 },
+    { queueId: undefined },
+    { timestamp: 20000 },
+    { building: true },
+    { result: "SUCCESS" },
+    { url: "https://other/ci/job/demo/428/" },
+    { url: "https://host/other/job/demo/428/" },
+    { url: "job/other/428/" }
+  ])("rejects contradictory status %o", async (changed) => {
+    const f = fixture();
+    f.getBuildDetails.mockResolvedValue({ ...build, ...changed });
+    for (const action of buttons) {
+      error.mockResolvedValueOnce(action);
+      f.notifier.notify(failure);
+    }
+    await settle();
+    expect(warning).toHaveBeenCalledTimes(3);
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(f.previewLog).not.toHaveBeenCalled();
+    expect(f.showBuildDetails).not.toHaveBeenCalled();
+  });
+
+  it("checks a color-only failure against the fresh terminal result", async () => {
+    const f = fixture();
+    const observation = {
+      ...job,
+      color: "red",
+      lastCompletedBuild: { ...build, result: undefined }
+    };
+    f.getBuildDetails.mockResolvedValue({ ...build, result: "SUCCESS" });
+    warning.mockResolvedValueOnce(buttons[2]);
+    f.notifier.notify({
+      kind: "completion",
+      color: "red",
+      ...watchBuildContext(environment, entry, observation, "completion")
+    });
+    await settle();
+    expect(f.getBuildDetails).toHaveBeenCalledOnce();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+  it.each(["completion", "pendingInput"] as const)(
+    "rejects only the other build's queue ID first seen on %s selection",
+    async (kind) => {
+      const f = fixture();
+      const original = { ...build, queueId: undefined };
+      const observed =
+        kind === "completion"
+          ? {
+              ...job,
+              lastCompletedBuild: original,
+              lastBuild: { number: 429, url: "job/demo/429/", building: true, queueId: 17 }
+            }
+          : {
+              ...job,
+              lastBuild: { ...original, building: true, result: undefined },
+              lastCompletedBuild: {
+                number: 427,
+                url: "job/demo/427/",
+                building: false,
+                queueId: 17
+              }
+            };
+      const context = watchBuildContext(environment, entry, observed, kind);
+      const notice: WatchNotification =
+        kind === "completion"
+          ? { ...context, kind, result: "FAILURE" }
+          : { ...context, kind, inputCount: 1 };
+      const display = kind === "completion" ? warning : information;
+      for (const queueId of [17, 18]) {
+        f.getBuildDetails.mockResolvedValueOnce({ ...original, queueId });
+        display.mockResolvedValueOnce(buttons[0]);
+        f.notifier.notify(notice);
+        await settle();
+      }
+      expect(f.getBuildDetails).toHaveBeenCalledTimes(2);
+      expect(f.showBuildDetails).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ queueId: 18, requireTimestamp: true, excludedQueueId: 17 })
+      );
+    }
+  );
+  it.each([10000, 20000, undefined])(
+    "requires a matching timestamp without a captured queue ID (%s)",
+    async (timestamp) => {
+      const f = fixture();
+      const original = { ...build, queueId: undefined };
+      f.getBuildDetails.mockResolvedValue({ ...original, timestamp });
+      error.mockResolvedValueOnce(buttons[0]);
+      f.notifier.notify({
+        kind: "failure",
+        ...watchBuildContext(
+          environment,
+          entry,
+          { ...job, lastCompletedBuild: original },
+          "failure"
+        )
+      });
+      await settle();
+      expect(f.showBuildDetails).toHaveBeenCalledTimes(timestamp === 10000 ? 1 : 0);
+      if (timestamp === 10000)
+        expect(f.showBuildDetails).toHaveBeenCalledWith(
+          expect.objectContaining({ timestamp, requireTimestamp: true })
+        );
+    }
+  );
+
+  it.each(["404", "403", "401", "launcher"])(
+    "handles %s without leaking error details",
+    async (reason) => {
+      const f = fixture();
+      const problem = new Error(`${reason} Authorization: Bearer sensitive`);
+      if (reason === "launcher") f.previewLog.mockRejectedValue(problem);
+      else f.getBuildDetails.mockRejectedValue(problem);
+      error.mockResolvedValueOnce(buttons[1]);
+      f.notifier.notify(failure);
+      await settle();
+      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls[0][0]).not.toContain("sensitive");
+      expect(f.previewLog).toHaveBeenCalledTimes(reason === "launcher" ? 1 : 0);
+    }
+  );
+
+  it("retains a new timestamp without weakening the original queue requirement", async () => {
+    const f = fixture();
+    error.mockResolvedValueOnce(buttons[1]);
+    f.notifier.notify({
+      kind: "failure",
+      ...watchBuildContext(
+        environment,
+        entry,
+        { ...job, lastCompletedBuild: { ...build, timestamp: undefined } },
+        "failure"
+      )
+    });
+    await settle();
+    expect(f.previewLog).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        timestamp: build.timestamp,
+        queueId: build.queueId,
+        requireQueueId: true,
+        reportedJobUrl: "https://host/ci/job/demo/"
+      })
+    );
+  });
+
+  it("omits credentials and authentication headers in display text", () => {
+    fixture().notifier.notify({
+      ...pending,
+      jobLabel: "https://user:secret@ci.example",
+      inputMessage: "Authorization: Bearer secret"
+    });
+    expect(information.mock.calls[0][0]).not.toMatch(/secret|Authorization/);
+  });
+
+  it("contains rejected notifications", async () => {
+    const f = fixture();
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    error.mockRejectedValueOnce(new Error("display failed"));
+    f.notifier.notify(failure);
+    await settle();
+    expect(f.getBuildDetails).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+  });
+});
+
+it("keeps action dependencies lazy during poller initialization and notification display", async () => {
+  const { createRuntimeProviderCatalog } = await import(
+    "../src/extension/providers/RuntimeProviders"
+  );
+  const { createExtensionContainer } = await import(
+    "../src/extension/container/ExtensionContainer"
+  );
+  const subscriptions: { dispose(): void }[] = [];
+  const providers = createRuntimeProviderCatalog({
+    context: { subscriptions },
+    watchErrorThreshold: 3
+  } as unknown as Parameters<typeof createRuntimeProviderCatalog>[0]);
+  const unexpected = vi.fn(() => {
+    throw new Error("eager action dependency");
+  });
+  const container = createExtensionContainer((registry) => {
+    for (const key of [
+      "dataService",
+      "environmentStore",
+      "pendingInputCoordinator",
+      "statusRefreshService",
+      "watchStore"
+    ] as const)
+      registry.register(key, () => ({}) as never);
+    for (const key of [
+      "buildDetailsPanelLauncher",
+      "buildLogTailer",
+      "environmentDiagnosticsPanelLauncher",
+      "testSourceResolver",
+      "coverageDecorationService"
+    ] as const)
+      registry.register(key, unexpected);
+    registry.register("followedBuildActions", providers.followedBuildActions);
+    registry.register("statusNotifier", providers.statusNotifier);
+    registry.register("poller", providers.poller);
+  });
+  const poller = container.get("poller");
+  const notifier = container.get("statusNotifier");
+  notifier.notify(failure);
+  notifier.notify(polling);
+  await settle();
+  expect(error).toHaveBeenCalledOnce();
+  expect(warning).toHaveBeenCalledOnce();
+  expect(subscriptions).toContain(notifier);
+  expect(unexpected).not.toHaveBeenCalled();
+  poller.dispose();
+  notifier.dispose();
 });
