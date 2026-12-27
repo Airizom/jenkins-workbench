@@ -13,9 +13,16 @@ interface PendingLoad {
 
 const DEFAULT_MAX_ENTRIES = 1000;
 
+// Keep validity separate from the returned data and its serialized form.
+const invalidations = new WeakMap<object, AbortSignal>();
+export function cacheInvalidation(value: object | undefined) {
+  return value && invalidations.get(value);
+}
+
 export class JenkinsDataCache {
   private readonly cache = new Map<string, CacheEntry<unknown>>();
   private readonly pendingLoads = new Map<string, PendingLoad>();
+  private readonly tracked = new Map<string, AbortController>();
   private earliestExpiry = Infinity;
   private readonly maxEntries: number;
 
@@ -28,6 +35,7 @@ export class JenkinsDataCache {
 
   clear(): void {
     this.invalidatePendingLoads();
+    for (const key of this.tracked.keys()) this.invalidateTracked(key);
     this.cache.clear();
     this.earliestExpiry = Infinity;
   }
@@ -41,6 +49,9 @@ export class JenkinsDataCache {
   }
 
   clearMatching(matches: (key: string) => boolean): void {
+    for (const key of this.tracked.keys()) {
+      if (matches(key)) this.invalidateTracked(key);
+    }
     for (const key of this.pendingLoads.keys()) {
       if (matches(key)) this.invalidatePendingLoad(key);
     }
@@ -113,7 +124,8 @@ export class JenkinsDataCache {
     key: string,
     loader: (signal?: AbortSignal) => Promise<T>,
     ttlMs?: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { trackInvalidation?: boolean }
   ): Promise<T> {
     signal?.throwIfAborted();
     const entry = this.getEntry<T>(key);
@@ -137,6 +149,13 @@ export class JenkinsDataCache {
       async (cache) => {
         const result = await (controller ? loader(controller.signal) : loader());
         controller?.signal.throwIfAborted();
+        // Security-sensitive reads cannot use an invalidated result even for
+        // the original subscribers. Other cache consumers keep their contract.
+        if (options?.trackInvalidation) {
+          if (!pendingLoad.isValid)
+            throw new Error("Jenkins metadata was invalidated during the request.");
+          if (result && typeof result === "object") this.trackResult(key, result);
+        }
         cache.set(key, result, ttlMs);
         return result;
       },
@@ -256,7 +275,26 @@ export class JenkinsDataCache {
     }
   }
 
+  // Snapshots may outlive a TTL (including zero). Revoke them on a new
+  // read or explicit invalidation, and bound tracking independently of TTL.
+  private trackResult(key: string, result: object) {
+    if (this.tracked.size >= this.maxEntries) {
+      const oldest = this.tracked.keys().next();
+      if (!oldest.done) this.delete(oldest.value);
+    }
+    const controller = new AbortController();
+    this.tracked.set(key, controller);
+    invalidations.set(result, controller.signal);
+  }
+
+  private invalidateTracked(key: string) {
+    const controller = this.tracked.get(key);
+    this.tracked.delete(key);
+    controller?.abort();
+  }
+
   private invalidatePendingLoad(key: string): void {
+    this.invalidateTracked(key);
     const pendingLoad = this.pendingLoads.get(key);
     if (!pendingLoad) {
       return;

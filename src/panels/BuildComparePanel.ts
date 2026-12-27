@@ -225,7 +225,7 @@ export class BuildComparePanel {
     disposePanelResources(this.disposables);
   }
 
-  private async load(suppressErrors = false): Promise<void> {
+  private async load(suppressErrors = false, refreshDefinitions = false): Promise<void> {
     const pair = this.pair;
     const panelState = this.serializedState;
     if (!pair || !panelState || !this.current(pair.environment)) return;
@@ -240,6 +240,8 @@ export class BuildComparePanel {
         pair.targetBuildUrl,
         {
           ...pair,
+          refreshDefinitions,
+          getCompareOptions,
           panelState: this.stateForPair(panelState, pair),
           isCurrent: current,
           authorizeHistoryOwner: (owner) =>
@@ -287,7 +289,7 @@ export class BuildComparePanel {
     try {
       this.requireCurrent(pair.environment);
       if (revision === undefined) {
-        if (action === "refresh") await this.load(true);
+        if (action === "refresh") await this.load(true, true);
         return;
       }
       const next = await this.resolveAction(pair, action, revision, signal, retry, pinned);
@@ -394,6 +396,7 @@ export class BuildComparePanel {
         next.targetBuildUrl,
         {
           ...candidate,
+          getCompareOptions,
           external,
           commit: (state) => {
             this.retryCandidate = undefined;

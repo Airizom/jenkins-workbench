@@ -28,7 +28,12 @@ import {
   type JenkinsTestReport
 } from "../types";
 import { applyBuildKeepForever, deleteBuildWithRetention } from "./JenkinsBuildRetention";
-import { callOptionalBuildEndpoint, toBuildActionError } from "./JenkinsDataErrors";
+import {
+  callOptionalBuildEndpoint,
+  parameterListError,
+  parameterReadError,
+  toBuildActionError
+} from "./JenkinsDataErrors";
 import type { JenkinsDataRuntimeContext } from "./JenkinsDataRuntimeContext";
 import type {
   BuildMutationGuard,
@@ -86,16 +91,21 @@ export class JenkinsBuildDataOperations {
     const includeDescription = options.includeDescription ?? false;
     const bypassCache = options.bypassCache ?? false;
     const client = await this.context.getClient(environment);
-    const load = () =>
-      client.getBuilds(jobUrl, limit, {
-        offset: options.offset,
-        ...(options.requireHistoryPage && { requireHistoryPage: true }),
-        ...(options.signal && { signal: options.signal }),
-        includeDetails: detailLevel === "details",
-        includeRevisions: detailLevel === "revisions",
-        includeParameters,
-        includeDescription
-      });
+    const load = async () => {
+      try {
+        return await client.getBuilds(jobUrl, limit, {
+          offset: options.offset,
+          ...(options.requireHistoryPage && { requireHistoryPage: true }),
+          ...(options.signal && { signal: options.signal }),
+          includeDetails: detailLevel === "details",
+          includeRevisions: detailLevel === "revisions",
+          includeParameters,
+          includeDescription
+        });
+      } catch (error) {
+        throw includeParameters ? parameterListError(error, options.signal) : error;
+      }
+    };
     // An abortable or strict page cannot share a pending load with other consumers.
     if (
       options.requireHistoryPage ||
@@ -154,14 +164,8 @@ export class JenkinsBuildDataOperations {
       return details;
     } catch (error) {
       options.signal?.throwIfAborted();
+      if (options.panel === "parameters") throw parameterReadError(error, options.signal);
       const failure = toBuildActionError(error);
-      if (options.panel === "parameters") {
-        throw new BuildActionError(
-          "Unable to read build parameters.",
-          failure.code,
-          failure.statusCode
-        );
-      }
       // A JSON parse error can include an excerpt of a credential-bearing remote.
       if (
         error instanceof SyntaxError ||
@@ -205,6 +209,7 @@ export class JenkinsBuildDataOperations {
         }
         return details;
       } catch (error) {
+        if (options?.includeParameters) throw parameterReadError(error, options.signal);
         throw toBuildActionError(error);
       }
     });

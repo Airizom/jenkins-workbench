@@ -236,17 +236,31 @@ describe("useBuildCompareMessages", () => {
     return actions;
   }
 
-  it("adopts the host panel state before replacing the comparison", async () => {
+  it("adopts the host panel state without parameter rows before replacing the comparison", async () => {
     const panelState = {
       baselineBuildUrl: "b",
       targetBuildUrl: "t"
     } as BuildComparePanelSerializedState;
-    const model = { title: "Compare" };
+    const model = {
+      title: "Compare",
+      parameters: {
+        items: [
+          {
+            name: "INPUT",
+            changeType: "notCompared",
+            baselineValue: "[private]",
+            targetValue: "[private]"
+          },
+          { name: "MODE", changeType: "changed", baselineValue: "slow", targetValue: "fast" }
+        ]
+      }
+    };
 
     const actions = await reduce({ type: "updateBuildCompare", panelState, model });
 
     assert.deepEqual(calls, ["adoptHostPanelState", "dispatch:replaceComparison"]);
     assert.deepEqual(adoptedStates, [panelState]);
+    assert.doesNotMatch(JSON.stringify(adoptedStates), /INPUT|private|MODE|slow|fast/);
     assert.deepEqual(actions, [{ type: "replaceComparison", model }]);
   });
 
@@ -261,6 +275,7 @@ describe("useBuildCompareMessages", () => {
     for (const stale of [
       { type: "updateBuildCompare", model: { revision: 7 }, panelState: {} },
       { type: "updateConsoleSection", console: {}, revision: 7 },
+      { type: "updateParameterSection", parameters: {}, revision: 7 },
       { type: "comparisonActionEnded", revision: 7 },
       { type: "buildCompareRefreshFailed", message: "boom", revision: 7 }
     ])

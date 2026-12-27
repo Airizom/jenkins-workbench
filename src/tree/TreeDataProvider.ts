@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { withoutBrowserSignIn } from "../jenkins/client/JenkinsAuthenticationScope";
 import { type WatchedJobChange, WatchedJobChanges } from "../jenkins/data/WatchedJobChanges";
 import type {
   BuildListFetchOptions,
@@ -6,11 +7,16 @@ import type {
   JobSearchEntry
 } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import { corroboratesBuildUrl } from "../jenkins/ReportedBuildUrl";
+import { ensureTrailingSlash } from "../jenkins/urls";
 import {
   type MultibranchScanStateStore,
   multibranchScanKey
 } from "../services/multibranchScan/MultibranchScanState";
 import type { PendingInputRefreshCoordinator } from "../services/PendingInputRefreshCoordinator";
+import { BuildParameterHistory, type ParameterVetoes } from "../shared/build/BuildParameterHistory";
+import { parameterDefinitionFailure } from "../shared/build/BuildParameterProtection";
+import { forwardAbort } from "../shared/forwardAbort";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
@@ -324,7 +330,6 @@ export class JenkinsWorkbenchTreeDataProvider
     this.emitSummary();
   }
 
-  // fallow-ignore-next-line unused-class-member -- invoked through configuration reactions
   updateBuildTooltipOptions(options: BuildTooltipOptions): void {
     this.childrenLoader.updateBuildTooltipOptions(options);
     this.childrenLoader.clearViewCache();
@@ -384,11 +389,66 @@ export class JenkinsWorkbenchTreeDataProvider
     this.childrenLoader.clearChildrenCacheForEnvironment(environmentId);
   }
 
-  resolveTreeItem(item: vscode.TreeItem, element: WorkbenchTreeElement): vscode.TreeItem {
-    if (element instanceof BuildTreeItem) {
-      item.tooltip ??= element.resolveTooltip();
+  resolveTreeItem(
+    item: vscode.TreeItem,
+    element: WorkbenchTreeElement,
+    token?: vscode.CancellationToken
+  ): vscode.TreeItem | Promise<vscode.TreeItem> {
+    if (
+      !(element instanceof BuildTreeItem) ||
+      item.tooltip !== undefined ||
+      token?.isCancellationRequested
+    )
+      return item;
+    const source = element.tooltipSource;
+    if (source?.signal.aborted) return item;
+    if (source && element.buildUrl) {
+      const run = {
+        buildUrl: `${ensureTrailingSlash(source.jobUrl)}${element.buildNumber}/`,
+        buildNumber: element.buildNumber,
+        queueId: element.queueId,
+        timestamp: element.timestamp
+      };
+      if (corroboratesBuildUrl(element.environment.url, run, element.buildUrl)) {
+        const history = BuildParameterHistory.forService(this.dataService).retain(
+          element.environment,
+          run
+        );
+        if (element.needsDefinitions(history.names)) {
+          return this.resolveParameterTooltip(item, element, source, history.names, token).finally(
+            history.release
+          );
+        }
+        history.release();
+      }
     }
+    item.tooltip = element.resolveTooltip();
     return item;
+  }
+
+  private async resolveParameterTooltip(
+    item: vscode.TreeItem,
+    element: BuildTreeItem,
+    source: { jobUrl: string; signal: AbortSignal },
+    protectedNames: ParameterVetoes,
+    token?: vscode.CancellationToken
+  ) {
+    const controller = new AbortController();
+    const cancellation = token?.onCancellationRequested(() => controller.abort());
+    const unlink = forwardAbort(source.signal, controller);
+    const { signal } = controller;
+    try {
+      const definitions = await withoutBrowserSignIn(() =>
+        this.dataService.getJobParameters(element.environment, source.jobUrl, { signal })
+      ).catch(parameterDefinitionFailure);
+      if (!signal.aborted && !token?.isCancellationRequested) {
+        item.tooltip = element.resolveTooltip(definitions, protectedNames);
+      }
+      return item;
+    } finally {
+      unlink();
+      cancellation?.dispose();
+    }
   }
 
   getTreeItem(element: WorkbenchTreeElement): vscode.TreeItem {
@@ -406,7 +466,9 @@ export class JenkinsWorkbenchTreeDataProvider
         return decorateMultibranchScanItem(element, state);
       }
     }
-    return this.buildFollowPresentation.getTreeItem(element);
+    const item = this.buildFollowPresentation.getTreeItem(element);
+    // Avoid storing resolved parameter text on rows reused after a tree change.
+    return element instanceof BuildTreeItem && element.tooltipSource ? { ...item } : item;
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through watch status callbacks

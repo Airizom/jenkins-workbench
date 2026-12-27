@@ -39,6 +39,7 @@ export interface JobParameter {
   choices?: string[];
   description?: string;
   rawType?: string;
+  rawClass?: string;
   isSensitive?: boolean;
   runProjectName?: string;
   multiSelectDelimiter?: string;

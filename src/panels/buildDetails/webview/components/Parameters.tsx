@@ -88,7 +88,8 @@ export function ParameterResults({
   const { offset, items, matched, status } = model;
   if (status === "empty") return <p>This build had no parameters.</p>;
   if (status === "filtered") return <p>No parameters are visible with your current settings.</p>;
-  if (status === "unavailable") return <p>Jenkins did not provide parameter information.</p>;
+  if (status === "unavailable")
+    return <p>Parameter information is unavailable. Select Retry to reload it.</p>;
 
   const showPage = (offset: number) => request({ kind: "page", query, offset });
   return (

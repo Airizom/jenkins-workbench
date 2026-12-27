@@ -1,5 +1,6 @@
 import {
   BuildActionError,
+  CancellationError,
   JenkinsActionError,
   JenkinsDuplicateItemError,
   JenkinsRequestError,
@@ -57,6 +58,53 @@ const toActionError = <T extends JenkinsActionError>(
 
 export const toBuildActionError = (error: unknown): BuildActionError =>
   toActionError(error, BuildActionError);
+
+function parameterFailureMessage(subject: string, status?: number) {
+  const http =
+    status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+      ? ` (HTTP ${status})`
+      : "";
+  const hint = status === 401 || status === 403 ? " Check permissions or credentials." : "";
+  return `Unable to read ${subject}${http}.${hint}`;
+}
+
+// Preserve tree recovery signals without carrying response text or arbitrary headers.
+export function parameterListError(error: unknown, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (error instanceof CancellationError) return error;
+  const request = error instanceof JenkinsRequestError ? error : undefined;
+  const anonymous = request?.responseHeaders?.["x-you-are-authenticated-as"] === "anonymous";
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return new JenkinsRequestError(
+    parameterFailureMessage("builds with parameters", request?.statusCode),
+    request?.statusCode,
+    undefined,
+    anonymous ? { "x-you-are-authenticated-as": "anonymous" } : undefined,
+    code &&
+      [
+        "ECONNREFUSED",
+        "EAI_AGAIN",
+        "ENOTFOUND",
+        "EHOSTUNREACH",
+        "ENETUNREACH",
+        "ETIMEDOUT"
+      ].includes(code)
+      ? code
+      : undefined
+  );
+}
+
+// JSON parse failures can contain excerpts of parameter values.
+export function parameterReadError(error: unknown, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (error instanceof CancellationError) return error;
+  const failure = toBuildActionError(error);
+  return new BuildActionError(
+    parameterFailureMessage("build parameters", failure.statusCode),
+    failure.code,
+    failure.statusCode
+  );
+}
 
 export async function callOptionalBuildEndpoint<T>(
   operation: () => Promise<T>

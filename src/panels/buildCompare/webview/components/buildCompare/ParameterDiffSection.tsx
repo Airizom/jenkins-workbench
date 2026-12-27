@@ -25,7 +25,7 @@ export function ParameterDiffSection({
       items={section.items}
       {...disclosure}
       renderItems={(items) => (
-        <CompareTable caption="Changed build parameters" columns={PARAMETER_COLUMNS}>
+        <CompareTable caption="Build parameter comparison" columns={PARAMETER_COLUMNS}>
           {items.map((item) => (
             <ParameterDiffRow key={`${item.changeType}:${item.name}`} item={item} />
           ))}

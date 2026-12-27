@@ -79,7 +79,8 @@ export interface BuildCompareTestsSectionViewModel extends CompareSectionBaseVie
 
 export interface BuildCompareParameterDiffItem {
   name: string;
-  changeType: "added" | "removed" | "changed";
+  /** Protected or incomplete evidence cannot establish equality or a change. */
+  changeType: "added" | "removed" | "changed" | "notCompared";
   baselineValue?: string;
   targetValue?: string;
 }

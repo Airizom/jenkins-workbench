@@ -4,12 +4,14 @@ import { formatError } from "../../formatters/ErrorFormatters";
 import { withoutBrowserSignIn } from "../../jenkins/client/JenkinsAuthenticationScope";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { normalizeJenkinsUrlForComparison, stripUrlCredentials } from "../../jenkins/urls";
+import { forwardAbort } from "../../shared/forwardAbort";
 import { createSerialTaskQueue } from "../../storage/SerialTaskQueue";
 import type { BuildInspectionBackend as BuildCompareBackend } from "../shared/backend/BuildInspectionBackend";
 import { LoadTokenTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
 import type { BuildCompareOptions, BuildCompareRunExpectations } from "./BuildCompareOptions";
 import { BuildComparePanelView } from "./BuildComparePanelView";
+import { BuildCompareParameterSession } from "./BuildCompareParametersSection";
 import { type SourceRuns, sourceRun, sourceRuns } from "./BuildCompareSourceRuns";
 import {
   loadBuildCompareConsoleViewModel,
@@ -28,6 +30,8 @@ import type { BuildComparePanelSerializedState } from "./shared/BuildComparePane
 import type { SourceActionMessage } from "./shared/SourceChanges";
 
 export interface BuildComparePanelLoadOptions {
+  refreshDefinitions?: boolean;
+  getCompareOptions?: () => BuildCompareOptions;
   label?: string;
   expectedRuns?: BuildCompareRunExpectations;
   panelState?: BuildComparePanelSerializedState;
@@ -43,6 +47,12 @@ export interface BuildComparePanelRefreshOptions extends BuildComparePanelLoadOp
   external?: boolean;
   commit?: (state: BuildComparePanelSerializedState) => void;
   panelState: BuildComparePanelSerializedState;
+}
+
+interface LoadedComparison {
+  parameters: BuildCompareParameterSession;
+  model: BuildCompareViewModel;
+  source: SourceChangesCoordinator;
 }
 
 function persistedPair(
@@ -64,6 +74,8 @@ function persistedPair(
 }
 
 export class BuildComparePanelController {
+  private displayedParameters?: BuildCompareParameterSession;
+  private parameterRead?: AbortController;
   private readonly view: BuildComparePanelView;
   // Never queue the Jenkins reads. Only serialize the visible transition, so a
   // later failure or busy message is stamped with the last delivered revision.
@@ -74,6 +86,7 @@ export class BuildComparePanelController {
   private consoleRead?: AbortController;
   private loadedConsoleSection?: BuildCompareConsoleSectionViewModel;
   private hasRenderedComparison = false;
+  private initialParameters?: Pick<BuildCompareViewModel, "parameters">;
   private committedUpdate?: UpdateBuildCompareMessage;
   private pendingNotice?: BuildCompareOutgoingMessage;
   private ready = false;
@@ -110,6 +123,9 @@ export class BuildComparePanelController {
   }
 
   private resetComparison() {
+    this.displayedParameters?.dispose();
+    this.displayedParameters = undefined;
+    this.parameterRead?.abort();
     const token = this.loadTokenTracker.next();
     this.consoleRead?.abort();
     this.source?.dispose();
@@ -118,6 +134,7 @@ export class BuildComparePanelController {
     this.loadedConsoleSection = undefined;
     this.hasRenderedComparison = false;
     this.ready = false;
+    this.initialParameters = undefined;
     this.committedUpdate = undefined;
     this.pendingNotice = undefined;
     return token;
@@ -142,7 +159,14 @@ export class BuildComparePanelController {
       if (this.disposed) return;
       this.ready = true;
       const replacement = this.committedUpdate;
-      if (replacement) await this.post(replacement);
+      if (replacement) {
+        this.displayedParameters?.check(replacement.model);
+        await this.post(replacement);
+      } else if (this.initialParameters && this.revision !== undefined) {
+        const revision = this.revision;
+        await this.sendInitialParameters(this.initialParameters, revision);
+        if (this.disposed || this.revision !== revision) return;
+      }
       const notice = this.pendingNotice;
       if (notice && (await this.post(notice))) this.pendingNotice = undefined;
       this.source?.ready(this.preferredRepository);
@@ -153,6 +177,24 @@ export class BuildComparePanelController {
           console: this.loadedConsoleSection
         });
     });
+  }
+
+  private async sendInitialParameters(
+    initial: Pick<BuildCompareViewModel, "parameters">,
+    revision: number
+  ) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.disposed || this.revision !== revision) return;
+      this.displayedParameters?.check(initial);
+      if (
+        await this.post({
+          type: "updateParameterSection",
+          revision,
+          parameters: initial.parameters
+        })
+      )
+        return;
+    }
   }
 
   private async post(message: BuildCompareOutgoingMessage) {
@@ -191,10 +233,9 @@ export class BuildComparePanelController {
       return { status: "missingAssets" };
     }
 
-    let model: BuildCompareViewModel;
-    let source: SourceChangesCoordinator;
+    let comparison: LoadedComparison;
     try {
-      ({ model, source } = await this.loadModel(
+      comparison = await this.loadModel(
         token,
         backend,
         compareOptions,
@@ -202,7 +243,7 @@ export class BuildComparePanelController {
         baselineBuildUrl,
         targetBuildUrl,
         options
-      ));
+      );
     } catch (error) {
       if (!this.loadTokenTracker.isCurrent(token)) {
         return { status: "ok" };
@@ -214,13 +255,29 @@ export class BuildComparePanelController {
       });
       throw error;
     }
+    const { parameters, model, source } = comparison;
     if (!this.loadTokenTracker.isCurrent(token)) {
+      parameters.dispose();
       return { status: "ok" };
     }
 
     this.view.setTitle(
       options?.label ?? `${model.baseline.displayName} vs ${model.target.displayName}`
     );
+    this.displayedParameters = parameters;
+    parameters.check(model);
+    // VS Code can recreate a document from this HTML after the policy or
+    // sensitivity evidence changes. Recheck parameter rows at each handshake.
+    if (model.parameters.items.length || model.parameters.unchangedCount) {
+      this.initialParameters = { parameters: model.parameters };
+      model.parameters = {
+        // Leave Refresh and Swap usable even if VS Code drops both posts.
+        status: "unavailable",
+        summaryLabel: "Refresh the comparison if parameters do not appear.",
+        items: [],
+        unchangedCount: 0
+      };
+    }
     this.view.renderModel(model, assets, {
       nonce,
       panelState:
@@ -254,6 +311,7 @@ export class BuildComparePanelController {
     targetBuildUrl: string,
     options: BuildComparePanelRefreshOptions
   ): Promise<boolean> {
+    this.parameterRead?.abort();
     const token = this.loadTokenTracker.next();
 
     this.source?.cancelAction();
@@ -269,10 +327,9 @@ export class BuildComparePanelController {
       });
       if (!active()) return false;
     }
-    let model: BuildCompareViewModel;
-    let source: SourceChangesCoordinator;
+    let comparison: LoadedComparison;
     try {
-      ({ model, source } = await this.loadModel(
+      comparison = await this.loadModel(
         token,
         backend,
         compareOptions,
@@ -280,7 +337,7 @@ export class BuildComparePanelController {
         baselineBuildUrl,
         targetBuildUrl,
         options
-      ));
+      );
     } catch (error) {
       return this.deliver(async () => {
         if (!active()) return false;
@@ -296,8 +353,10 @@ export class BuildComparePanelController {
         throw error;
       });
     }
+    const { parameters, model, source } = comparison;
     return this.deliver(async () => {
       if (!active()) return false;
+      parameters.check(model);
       const update: UpdateBuildCompareMessage = {
         type: "updateBuildCompare",
         model,
@@ -327,6 +386,9 @@ export class BuildComparePanelController {
         return false;
       }
       this.pendingNotice = undefined;
+      this.displayedParameters?.dispose();
+      this.displayedParameters = parameters;
+      this.initialParameters = undefined;
       this.committedUpdate = update;
       this.consoleRead?.abort();
       this.consoleLoadToken = token;
@@ -349,6 +411,8 @@ export class BuildComparePanelController {
         targetBuildUrl
       );
       return true;
+    }).finally(() => {
+      if (this.displayedParameters !== parameters) parameters.dispose();
     });
   }
 
@@ -370,68 +434,83 @@ export class BuildComparePanelController {
     baselineBuildUrl: string,
     targetBuildUrl: string,
     options?: BuildComparePanelLoadOptions
-  ) {
-    const expectedRuns = options?.expectedRuns;
-    const isCurrent = () =>
-      this.loadTokenTracker.isCurrent(token) &&
-      !options?.signal?.aborted &&
-      (options?.isCurrent?.() ?? true);
-    let runs: SourceRuns | undefined;
-    const model = await withoutBrowserSignIn(() =>
-      loadBuildCompareViewModel(backend, {
-        expectedRuns,
-        onVerifiedPair: (baseline, target) => {
-          try {
-            runs = sourceRuns(
-              sourceRun(
-                backend,
-                environment,
-                baselineBuildUrl,
-                baseline,
-                expectedRuns?.get(baselineBuildUrl)
-              ),
-              sourceRun(
-                backend,
-                environment,
-                targetBuildUrl,
-                target,
-                expectedRuns?.get(targetBuildUrl)
-              )
-            );
-          } catch {
-            // Invalid SCM metadata must never block the Jenkins comparison.
-          }
-        },
-        historyJobUrl: options?.historyJobUrl,
-        authorizeHistoryOwner: options?.authorizeHistoryOwner,
-        isCurrent,
-        compareOptions,
-        environment,
-        baselineBuildUrl,
-        targetBuildUrl
-      })
+  ): Promise<LoadedComparison> {
+    const parameters = new BuildCompareParameterSession(
+      () => (options?.getCompareOptions?.() ?? compareOptions).parameterRedaction
     );
-    if (!isCurrent()) throw new Error("The Jenkins environment changed. Reopen the comparison.");
-    model.revision = token;
-    model.access = "readOnly";
-    if (options?.historyJobUrl) model.access = "history";
-    else if (expectedRuns) {
-      try {
-        comparisonSides({ environment, expectedRuns, baselineBuildUrl, targetBuildUrl });
-        model.access = "sameJob";
-      } catch {
-        // Unknown or unverified pairs never enable the ad hoc selection actions.
+    try {
+      const expectedRuns = options?.expectedRuns;
+      const isCurrent = () =>
+        this.loadTokenTracker.isCurrent(token) &&
+        !options?.signal?.aborted &&
+        (options?.isCurrent?.() ?? true);
+      let runs: SourceRuns | undefined;
+      const read = new AbortController();
+      this.parameterRead = read;
+      const unlink = forwardAbort(options?.signal, read);
+      const model = await withoutBrowserSignIn(() =>
+        loadBuildCompareViewModel(backend, {
+          parameterSession: parameters,
+          signal: read.signal,
+          refreshDefinitions: this.hasRenderedComparison || options?.refreshDefinitions === true,
+          getCompareOptions: options?.getCompareOptions,
+          expectedRuns,
+          onVerifiedPair: (baseline, target) => {
+            try {
+              runs = sourceRuns(
+                sourceRun(
+                  backend,
+                  environment,
+                  baselineBuildUrl,
+                  baseline,
+                  expectedRuns?.get(baselineBuildUrl)
+                ),
+                sourceRun(
+                  backend,
+                  environment,
+                  targetBuildUrl,
+                  target,
+                  expectedRuns?.get(targetBuildUrl)
+                )
+              );
+            } catch {
+              // Invalid SCM metadata must never block the Jenkins comparison.
+            }
+          },
+          historyJobUrl: options?.historyJobUrl,
+          authorizeHistoryOwner: options?.authorizeHistoryOwner,
+          isCurrent,
+          compareOptions,
+          environment,
+          baselineBuildUrl,
+          targetBuildUrl
+        })
+      ).finally(unlink);
+      if (!isCurrent()) throw new Error("The Jenkins environment changed. Reopen the comparison.");
+      model.revision = token;
+      model.access = "readOnly";
+      if (options?.historyJobUrl) model.access = "history";
+      else if (expectedRuns) {
+        try {
+          comparisonSides({ environment, expectedRuns, baselineBuildUrl, targetBuildUrl });
+          model.access = "sameJob";
+        } catch {
+          // Unknown or unverified pairs never enable the ad hoc selection actions.
+        }
       }
+      const source = new SourceChangesCoordinator(
+        token,
+        runs,
+        () => !this.disposed && this.revision === token && (options?.isCurrent?.() ?? true),
+        (message) => {
+          void this.post(message);
+        }
+      );
+      return { parameters, model, source };
+    } catch (error) {
+      parameters.dispose();
+      throw error;
     }
-    const source = new SourceChangesCoordinator(
-      token,
-      runs,
-      () => !this.disposed && this.revision === token && (options?.isCurrent?.() ?? true),
-      (message) => {
-        void this.post(message);
-      }
-    );
-    return { model, source };
   }
 
   private async loadConsoleSection(

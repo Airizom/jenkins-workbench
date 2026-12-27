@@ -1,3 +1,4 @@
+import { BuildParameterHistory } from "../src/shared/build/BuildParameterHistory";
 import assert from "node:assert/strict";
 import * as vscode from "vscode";
 import { afterEach, describe, it, vi } from "vitest";
@@ -149,6 +150,153 @@ describe("Build Compare webview messages", () => {
 });
 
 describe("BuildComparePanelController.refresh", () => {
+  it("serializes only protected replacements on initial render, refresh and swap", async () => {
+    const { panel, posted } = createPanel();
+    const controller = new BuildComparePanelController(panel, {} as vscode.Uri);
+    const backend = createBackend(() => false);
+    const getJobParameters = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { name: "INPUT", kind: "credentials", rawType: "CredentialsParameterDefinition" }
+      ])
+      .mockResolvedValue([{ name: "INPUT", kind: "string", rawType: "StringParameterDefinition" }]);
+    backend.inspection = { getJobParameters };
+    vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
+      number: url === BASELINE_URL ? 1 : 2,
+      url,
+      actions: [
+        {
+          parameters: [
+            {
+              name: "INPUT",
+              type: "StringParameterValue",
+              sensitive: false,
+              value: url === TARGET_URL ? "PRIVATE_PAYLOAD_TARGET" : "PRIVATE_PAYLOAD_BASELINE"
+            }
+          ]
+        }
+      ]
+    }));
+    vi.spyOn(BuildComparePanelView.prototype, "resolveAssetsAndRenderLoading").mockReturnValue({
+      scriptUri: "",
+      styleUris: []
+    });
+    const render = vi
+      .spyOn(BuildComparePanelView.prototype, "renderModel")
+      .mockImplementation(() => {});
+    try {
+      await controller.load(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+        panelState
+      });
+      assert.equal(render.mock.calls[0][0].parameters.status, "unavailable");
+      assert.match(render.mock.calls[0][0].parameters.summaryLabel, /Refresh/);
+      const post = panel.webview.postMessage;
+      let attempts = 0;
+      panel.webview.postMessage = async (message: BuildCompareOutgoingMessage) => {
+        if (message.type === "updateParameterSection" && ++attempts === 1) return false;
+        return post(message);
+      };
+      await controller.handleWebviewReady();
+      assert.equal(attempts, 2);
+      assert.match(JSON.stringify(posted), /notCompared/);
+      assert.doesNotMatch(JSON.stringify(posted), /PRIVATE_PAYLOAD/);
+      posted.length = 0;
+      assert.doesNotMatch(JSON.stringify(render.mock.calls), /PRIVATE_PAYLOAD/);
+      const history = BuildParameterHistory.forService(backend.inspection);
+      const churn = () => {
+        for (let n = 1; n <= 55; n++)
+          history
+            .retain(ENVIRONMENT, { buildUrl: `${ENVIRONMENT.url}job/another/${n}/` })
+            .release();
+      };
+      churn();
+      await controller.refresh(backend, OPTIONS, ENVIRONMENT, TARGET_URL, BASELINE_URL, {
+        panelState
+      });
+      assert.equal(getJobParameters.mock.calls.length, 2);
+      assert.equal(getJobParameters.mock.calls[1][2].bypassCache, true);
+      assert.match(JSON.stringify(posted), /notCompared/);
+      assert.doesNotMatch(JSON.stringify(posted), /PRIVATE_PAYLOAD/);
+      churn();
+      await controller.refresh(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+        panelState
+      });
+      assert.doesNotMatch(JSON.stringify(posted), /PRIVATE_PAYLOAD/);
+      controller.dispose();
+      churn();
+      const released = history.retain(ENVIRONMENT, { buildUrl: BASELINE_URL });
+      assert.equal(released.names.has("INPUT"), false);
+      released.release();
+    } finally {
+      controller.dispose();
+    }
+  });
+
+  it.each(["initial", "replacement"])(
+    "withholds stale %s parameters on webview readiness after another inspection",
+    async (mode) => {
+      const { controller, backend, posted } = await loadWithPendingConsole();
+      backend.inspection = {
+        getJobParameters: vi
+          .fn()
+          .mockResolvedValue([{ name: "INPUT", kind: "string", rawType: "string" }])
+      };
+      vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
+        number: url === BASELINE_URL ? 1 : 2,
+        url,
+        actions: [
+          {
+            parameters: [
+              {
+                name: "INPUT",
+                type: "string",
+                value: url === BASELINE_URL ? "OLD_VALUE" : "NEW_VALUE"
+              }
+            ]
+          }
+        ]
+      }));
+      const native = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+        throw new Error("Unavailable on VS Code 1.85");
+      });
+      try {
+        const signal = new AbortController().signal;
+        if (mode === "initial") {
+          const render = vi.mocked(BuildComparePanelView.prototype.renderModel);
+          await controller.load(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+            panelState,
+            signal,
+            refreshDefinitions: true
+          });
+          assert.equal(
+            vi.mocked(backend.inspection.getJobParameters).mock.calls[0][2]?.bypassCache,
+            true
+          );
+          assert.doesNotMatch(JSON.stringify(render.mock.calls), /OLD_VALUE|NEW_VALUE/);
+          await controller.handleWebviewReady();
+          assert.match(JSON.stringify(posted), /updateParameterSection/);
+        } else
+          await controller.refresh(backend, OPTIONS, ENVIRONMENT, BASELINE_URL, TARGET_URL, {
+            panelState,
+            signal
+          });
+        assert.match(JSON.stringify(posted), /OLD_VALUE/);
+        posted.length = 0;
+        const hover = BuildParameterHistory.forService(backend.inspection).retain(ENVIRONMENT, {
+          buildUrl: TARGET_URL
+        });
+        hover.names.add("INPUT");
+        hover.release();
+        await controller.handleWebviewReady();
+        assert.doesNotMatch(JSON.stringify(posted), /OLD_VALUE|NEW_VALUE/);
+        assert.match(JSON.stringify(posted), /Parameter protection changed/);
+      } finally {
+        native.mockRestore();
+        controller.dispose();
+      }
+    }
+  );
+
   it("refreshes and swaps advertised URLs outside the configured proxy mount", async () => {
     const { panel } = createPanel();
     const controller = new BuildComparePanelController(panel, {} as vscode.Uri);
@@ -575,6 +723,59 @@ describe("editing the committed comparison", () => {
   }
 
   afterEach(() => vi.restoreAllMocks());
+
+  it("bypasses cached definitions on Retry after an initial build read failure", async () => {
+    const p = await open();
+    p.dispose();
+    const { panel, posted, getHtml } = createPanel();
+    const messages = new vscode.EventEmitter<unknown>();
+    const disposal = new vscode.EventEmitter<void>();
+    Object.assign(panel, { onDidDispose: disposal.event });
+    Object.assign(panel.webview, { onDidReceiveMessage: messages.event });
+    const getJobParameters = vi.fn(async (_env, _url, options) => [
+      {
+        name: "FIELD",
+        kind: "string" as const,
+        rawType: options.bypassCache ? "PasswordParameterDefinition" : "StringParameterDefinition"
+      }
+    ]);
+    p.deps.backend.inspection = { getJobParameters };
+    p.details
+      .mockRejectedValueOnce(new Error("Initial request failed"))
+      .mockImplementation(async (_, url) => ({
+        number: url === BASELINE_URL ? 1 : 2,
+        url,
+        building: false,
+        result: "SUCCESS",
+        actions: [
+          {
+            parameters: [
+              {
+                name: "FIELD",
+                type: "string",
+                value: url === BASELINE_URL ? "PRIVATE_LEFT" : "PRIVATE_RIGHT"
+              }
+            ]
+          }
+        ]
+      }));
+    try {
+      await BuildComparePanel.revive(panel, panelState, p.deps);
+      assert.match(getHtml(), /Initial request failed/);
+      messages.fire({ type: "refreshBuildCompare" });
+      await tick();
+      messages.fire({ type: "buildCompareReady" });
+      await tick();
+      assert.equal(getJobParameters.mock.calls.length, 1);
+      assert.equal(getJobParameters.mock.calls[0][2].bypassCache, true);
+      assert.match(JSON.stringify(posted), /notCompared/);
+      assert.doesNotMatch(JSON.stringify(posted), /PRIVATE/);
+    } finally {
+      disposal.fire();
+      messages.dispose();
+      disposal.dispose();
+    }
+  });
 
   it("commits an already-delivered model before reporting a newer launch failure", async () => {
     const p = await open();

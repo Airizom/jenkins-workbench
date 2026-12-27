@@ -61,6 +61,22 @@ export class TreeChildrenCacheManager {
   private readonly pendingLoads = new Map<string, Promise<void>>();
   private readonly loadTokens = new Map<string, number>();
   private loadSequence = 0;
+  private readonly buildTooltips = new Map<string, AbortController>();
+
+  // Hover happens after the list load token expires. Keep its lifetime tied
+  // to the rendered list, including when the cached rows age out.
+  beginBuildTooltips(key: string): AbortSignal {
+    this.cancelBuildTooltips(key);
+    const controller = new AbortController();
+    this.buildTooltips.set(key, controller);
+    return controller.signal;
+  }
+
+  private cancelBuildTooltips(key: string) {
+    this.buildTooltips.get(key)?.abort();
+    this.buildTooltips.delete(key);
+  }
+
   private readonly loadedKeys = new Set<string>();
   private readonly buildChildrenKey: TreeChildrenKeyBuilder = (kind, environment, extra) =>
     this.childrenCache.buildKey(environment, kind, extra);
@@ -92,6 +108,7 @@ export class TreeChildrenCacheManager {
       const oldestKey = this.loadedKeys.values().next().value;
       if (oldestKey !== undefined) {
         this.loadedKeys.delete(oldestKey);
+        this.cancelBuildTooltips(oldestKey);
       }
     }
   }
@@ -118,6 +135,7 @@ export class TreeChildrenCacheManager {
 
   clearChildrenCacheForEnvironment(environmentId?: string): void {
     if (!environmentId) {
+      for (const key of this.buildTooltips.keys()) this.cancelBuildTooltips(key);
       this.childrenCache.clear();
       this.pendingLoads.clear();
       this.loadTokens.clear();
@@ -188,6 +206,9 @@ export class TreeChildrenCacheManager {
   }
 
   private clearPendingAndLoadTokensWhere(matches: (key: string) => boolean): void {
+    for (const key of this.buildTooltips.keys()) {
+      if (matches(key)) this.cancelBuildTooltips(key);
+    }
     for (const key of this.pendingLoads.keys()) {
       if (matches(key)) {
         this.clearChildrenCache(key);
@@ -205,6 +226,7 @@ export class TreeChildrenCacheManager {
   }
 
   clearChildrenCache(key: string): void {
+    this.cancelBuildTooltips(key);
     const hadPending = this.pendingLoads.has(key);
     this.childrenCache.delete(key);
     this.pendingLoads.delete(key);
@@ -232,6 +254,7 @@ export class TreeChildrenCacheManager {
       return this.childrenAfterLoad(key, existingLoad, loadingLabel);
     }
 
+    this.cancelBuildTooltips(key);
     const token = this.nextLoadToken(key);
     const pending = this.withTimeout(
       loader(() => this.isCurrentLoadToken(key, token)),

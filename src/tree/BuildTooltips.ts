@@ -4,11 +4,14 @@ import { formatDurationMs } from "../formatters/DurationFormatters";
 import { resolveLastBuildChangeset } from "../jenkins/changesets/collectBuildChangesets";
 import type { JenkinsBuild, JenkinsBuildCause } from "../jenkins/JenkinsClient";
 import { resolveCustomBuildDisplayName } from "../shared/build/BuildDisplayName";
-import {
-  type BuildParameterFilterOptions,
-  visitMatchingBuildParameters
-} from "../shared/build/BuildParameterCollection";
+import { shouldMaskBuildParameter } from "../shared/build/BuildParameterFilters";
 import { formatBuildParameterValueForTooltip } from "../shared/build/BuildParameterFormatting";
+import type { ParameterVetoes } from "../shared/build/BuildParameterHistory";
+import {
+  type InspectionDefinitions,
+  type ProtectedBuildParameter,
+  protectBuildParameters
+} from "../shared/build/BuildParameterProtection";
 import { toPlainTextDescription } from "../shared/html";
 import { normalizeWhitespace } from "../shared/stringValues";
 import { resolveBuildElapsedMs } from "./BuildTiming";
@@ -21,39 +24,56 @@ const EMPTY_STRING_LIST: readonly string[] = [];
 
 type BuildAction = NonNullable<NonNullable<JenkinsBuild["actions"]>[number]>;
 
-type BuildParameterSummaryOptions = BuildParameterFilterOptions & {
-  maxParameterCount: number;
-  maxParameterValueLength: number;
-  parameterMaskValue: string;
-};
-
 export interface BuildTooltipOptions {
   includeParameters?: boolean;
   maxCommitMessageLength?: number;
   maxParameterCount?: number;
   maxParameterValueLength?: number;
-  parameterAllowList?: string[];
-  parameterDenyList?: string[];
-  parameterMaskPatterns?: string[];
+  parameterAllowList?: readonly string[];
+  parameterDenyList?: readonly string[];
+  parameterMaskPatterns?: readonly string[];
   parameterMaskValue?: string;
+}
+
+function parameterPolicy(options: BuildTooltipOptions) {
+  return {
+    allowList: options.parameterAllowList ?? EMPTY_STRING_LIST,
+    denyList: options.parameterDenyList ?? EMPTY_STRING_LIST,
+    maskPatterns: options.parameterMaskPatterns ?? EMPTY_STRING_LIST,
+    maskValue: options.parameterMaskValue ?? DEFAULT_PARAMETER_MASK_VALUE
+  };
+}
+
+function parameterLimit(options: BuildTooltipOptions) {
+  const count = options.maxParameterCount ?? DEFAULT_MAX_PARAMETER_COUNT;
+  return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+}
+
+export function needsTooltipDefinitions(
+  build: JenkinsBuild,
+  options: BuildTooltipOptions,
+  protectedNames: ParameterVetoes
+) {
+  const policy = parameterPolicy(options);
+  // Inspect the entire run for duplicate names and type vetoes, even beyond the visible limit.
+  const { rows } = protectBuildParameters(build.actions, undefined, policy, protectedNames);
+  return rows
+    .slice(0, parameterLimit(options))
+    .some(
+      ({ name }) =>
+        !protectedNames.has(name) && !shouldMaskBuildParameter(name, policy.maskPatterns)
+    );
 }
 
 export function buildBuildTooltip(
   build: JenkinsBuild,
-  options: BuildTooltipOptions = {}
+  options: BuildTooltipOptions = {},
+  definitions?: InspectionDefinitions,
+  protectedNames?: ParameterVetoes
 ): vscode.MarkdownString {
   const tooltip = new vscode.MarkdownString();
   const maxCommitMessageLength =
     options.maxCommitMessageLength ?? DEFAULT_MAX_COMMIT_MESSAGE_LENGTH;
-  const maxParameterCount = options.maxParameterCount ?? DEFAULT_MAX_PARAMETER_COUNT;
-  const maxParameterValueLength =
-    options.maxParameterValueLength ?? DEFAULT_MAX_PARAMETER_VALUE_LENGTH;
-  const includeParameters = options.includeParameters ?? false;
-  const parameterAllowList = options.parameterAllowList ?? EMPTY_STRING_LIST;
-  const parameterDenyList = options.parameterDenyList ?? EMPTY_STRING_LIST;
-  const parameterMaskPatterns = options.parameterMaskPatterns ?? EMPTY_STRING_LIST;
-  const parameterMaskValue = options.parameterMaskValue ?? DEFAULT_PARAMETER_MASK_VALUE;
-
   let hasSection = false;
   const appendHeader = (label: string): void => {
     if (hasSection) {
@@ -99,15 +119,14 @@ export function buildBuildTooltip(
     tooltip.appendText(cause);
   }
 
-  if (includeParameters) {
-    const parameters = resolveParameterSummary(build, {
-      maxParameterCount,
-      maxParameterValueLength,
-      allowList: parameterAllowList,
-      denyList: parameterDenyList,
-      maskPatterns: parameterMaskPatterns,
-      parameterMaskValue
-    });
+  if (options.includeParameters) {
+    const { rows } = protectBuildParameters(
+      build.actions,
+      definitions,
+      parameterPolicy(options),
+      protectedNames
+    );
+    const parameters = resolveParameterSummary(rows, options);
     if (parameters) {
       appendHeader("Parameters");
       tooltip.appendText(parameters);
@@ -180,51 +199,21 @@ function formatCauseSummary(cause: JenkinsBuildCause): string | undefined {
   return user ? `Triggered by ${user}` : undefined;
 }
 
-function resolveParameterSummary(
-  build: JenkinsBuild,
-  options: BuildParameterSummaryOptions
-): string | undefined {
-  // Configuration validates this as a count, but programmatic callers can bypass it.
-  // Floor fractional values and clamp negative or non-finite values to zero.
-  const maxParameterCount = Number.isFinite(options.maxParameterCount)
-    ? Math.max(0, Math.floor(options.maxParameterCount))
-    : 0;
-
-  const visible: string[] = [];
-  let total = 0;
-  visitMatchingBuildParameters(build.actions, options, (name, parameter, isMasked) => {
-    total += 1;
-    if (visible.length < maxParameterCount) {
-      visible.push(formatParameterSummary(name, parameter.value, isMasked, options));
-    }
+function resolveParameterSummary(rows: ProtectedBuildParameter[], options: BuildTooltipOptions) {
+  const maxLength = options.maxParameterValueLength ?? DEFAULT_MAX_PARAMETER_VALUE_LENGTH;
+  const visible = rows.slice(0, parameterLimit(options)).map((row) => {
+    const value =
+      row.status === "visible"
+        ? formatBuildParameterValueForTooltip(row.value)
+        : row.status === "masked"
+          ? row.replacement
+          : "Unavailable";
+    return `${row.name}=${truncateText(value, maxLength)}`;
   });
-
-  if (total === 0) {
-    return undefined;
-  }
-
-  const remaining = total - visible.length;
+  const remaining = rows.length - visible.length;
   const base = visible.join(", ");
-  if (remaining === 0) {
-    return base;
-  }
+  if (!remaining) return base;
   return base ? `${base} +${remaining} more` : `+${remaining} more`;
-}
-
-function formatParameterSummary(
-  name: string,
-  rawValue: unknown,
-  isMasked: boolean,
-  options: {
-    maxParameterValueLength: number;
-    parameterMaskValue: string;
-  }
-): string {
-  const value = isMasked
-    ? options.parameterMaskValue
-    : formatBuildParameterValueForTooltip(rawValue);
-  const truncated = truncateText(value, options.maxParameterValueLength);
-  return `${name}=${truncated}`;
 }
 
 function resolveEstimatedDurationLabel(build: JenkinsBuild): string | undefined {

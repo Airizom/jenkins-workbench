@@ -19,6 +19,7 @@ export function mapJobParameter(parameter: JenkinsParameterDefinition): JobParam
     choices: parameter.choices,
     description: parameter.description,
     rawType: parameter.type,
+    ...(parameter._class !== undefined && { rawClass: parameter._class }),
     isSensitive: classification.isSensitive,
     runProjectName: parameter.projectName,
     multiSelectDelimiter: parameter.multiSelectDelimiter,

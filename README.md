@@ -149,6 +149,8 @@ Inspect Pipeline stages as they load, restart eligible stages of failed or unsta
 
 Build Compare shows what changed from the **baseline** to the **target**. Review parameters, commits, stage timings, and test results, then jump to the first difference in the console logs. For example, to investigate when a stage slowed down, keep the failed run as the target and try progressively older baselines in **Actions… → Change Baseline…**.
 
+If either build has a [protected parameter](#build-tooltips), Build Compare masks both values and labels the pair **Not compared**. This applies even when both replacements look identical. The pair counts toward neither changes nor matches. A confirmed addition or removal still shows **Added** or **Removed** with the protected value masked. Comparisons across jobs or branches check each job’s own definitions.
+
 - From the Command Palette, run **Jenkins: Compare With Build**. Choose a job and completed target or use the active Build Details run. In either build picker, choose a row, **Enter Build Number…** (`425` or `#425`), or **Paste Build URL…**.
 - From Build Details or a completed tree row, choose **Compare With Build…** to go directly to baseline selection. Filter by number, display name, or result. Use **Load More Builds…** for older results, Back to revisit a choice, or Escape to cancel.
 - In the Jenkins tree, Ctrl-click (Cmd-click on macOS) two completed runs of the same job and choose **Compare Selected Builds**. The lower build number becomes the baseline regardless of selection order.
@@ -672,16 +674,18 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `jenkinsWorkbench.buildTooltips.includeDetails` | false | Fetch extra build details (causes, change sets, parameters, estimated duration) for tooltips. |
-| `jenkinsWorkbench.buildTooltips.parameters.enabled` | false | Include build parameters in tooltips. |
+| `jenkinsWorkbench.buildTooltips.includeDetails` | false | Fetch causes and change sets for tooltips. |
+| `jenkinsWorkbench.buildTooltips.parameters.enabled` | false | Include build parameters in tooltips. Workbench checks job definitions on hover when needed. |
 | `jenkinsWorkbench.buildTooltips.parameters.allowList` | `[]` | Only show parameters whose names contain these substrings. |
 | `jenkinsWorkbench.buildTooltips.parameters.denyList` | `[]` | Hide parameters whose names contain these substrings. |
 | `jenkinsWorkbench.buildTooltips.parameters.maskPatterns` | `["password", "token", "secret", "apikey", "api_key", "credential", "passphrase"]` | Mask a value when its **parameter name** contains one of these substrings (case-insensitive). |
 | `jenkinsWorkbench.buildTooltips.parameters.maskValue` | `[redacted]` | Replacement text for masked parameter values. |
 
-Build Details and Build Compare share the four parameter filter and masking settings even when tooltip parameters are disabled. Matches use case-insensitive substrings of the **name**. The deny list takes precedence over the allow list. For example, `token` masks `API_TOKEN`. It cannot detect a token pasted into an ordinary string named `MESSAGE`.
+Build Details, Build Compare and tree tooltips use the same protection rules. The extension host checks the recorded build parameter and the current job definition before displaying a value. Passwords, credentials and parameters marked sensitive are always masked, regardless of their names. Duplicate build parameter names, conflicting types and unrecognized plugin types also cause masking. A safe current definition cannot override an unsafe historical type.
 
-In **Build Details → Details → Build Parameters**, the extension host filters and masks values before sending them to the panel. It always protects known password and credential values and withholds values it cannot safely classify. If Jenkins denies the job parameter definition request, values stay masked until Workbench can check their types. Hidden values cannot be searched, revealed or copied. Workbench does not persist the parameter values in panel state.
+Values stay masked if Jenkins denies access to definitions, omits a matching definition or provides too little metadata to classify the recorded value safely. **Unavailable** means the value itself is missing or unsupported. Hidden values cannot be searched, revealed or copied through parameter displays. Workbench does not persist parameter values in panel state.
+
+The four filter and masking settings apply to both panels even when tooltip parameters are disabled. They match case-insensitive substrings of the **name**. The deny list takes precedence over the allow list, and no setting can disable mandatory protections. For example, `token` masks `API_TOKEN`. Workbench cannot detect a secret pasted into an ordinary string named `MESSAGE`. Add such names to `maskPatterns` or `denyList`.
 
 ### Artifacts
 
@@ -922,7 +926,7 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 ## Security
 
 - **Jenkinsfile validation** — The Jenkins Declarative linter receives the full document, including unsaved edits. Automatic validation is enabled by default for matching files on open, change, and save when an environment is available. Review the [validation settings](#jenkinsfile-validation) before opening sensitive files.
-- **Parameter visibility** — [Parameter filters](#build-tooltips) match names. Build Details also checks parameter types. Avoid putting secrets in ordinary build parameters, logs, or `tasks.json`.
+- **Parameter visibility** — The [parameter protection rules](#build-tooltips) apply to Build Details, Build Compare and tree tooltips. Avoid putting secrets in ordinary build parameters, logs, or `tasks.json`.
 - **Credential storage** — API tokens, bearer tokens, cookie values, custom headers, and Browser SSO session headers are stored in VS Code SecretStorage
 - **Shared environments** — `jenkinsWorkbench.environments`, export files, and Settings Sync carry server details and an optional sign-in hint, never credentials. You confirm a server (and a Browser SSO sign-in page on another origin) declared in settings before the extension contacts it
 - **Auth headers** — Basic, Bearer, Cookie, and custom headers are sent on every request, including CSRF crumb acquisition
@@ -937,6 +941,10 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 3. **Use a Service Account** — Consider a dedicated Jenkins user with minimal required permissions
 
 ## Troubleshooting
+
+### Masked Build Parameters
+
+If an ordinary parameter is masked, check the [parameter filters](#build-tooltips), job read permissions and whether the current job still defines the parameter with a compatible type. Refresh after restoring access. If Jenkins supplies insufficient type information, the value stays masked.
 
 ### Historical Build Selection
 

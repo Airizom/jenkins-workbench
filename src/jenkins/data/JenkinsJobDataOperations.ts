@@ -1,6 +1,8 @@
+import { IncompleteParameterDefinitions } from "../client/JenkinsParameters";
 import type { JenkinsJob, JenkinsView } from "../JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
-import { toBuildActionError } from "./JenkinsDataErrors";
+import { comparisonJobIdentity, normalizeJenkinsUrlForComparison } from "../urls";
+import { parameterReadError, toBuildActionError } from "./JenkinsDataErrors";
 import type { JenkinsDataRuntimeContext } from "./JenkinsDataRuntimeContext";
 import type {
   JenkinsJobCollectionRequest,
@@ -202,12 +204,30 @@ export class JenkinsJobDataOperations {
   async getJobParameters(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
-    inspection?: { signal: AbortSignal }
+    inspection?: { signal: AbortSignal; bypassCache?: boolean }
   ): Promise<JobParameter[]> {
     if (inspection) {
-      const client = await this.context.getClient(environment);
+      const key = await this.inspectionCacheKey(environment, jobUrl);
+      const cache = this.context.getCache();
       inspection.signal.throwIfAborted();
-      return (await client.getJobParameters(jobUrl, inspection)).map(mapJobParameter);
+      // A refresh must supersede even an in-flight read of an older configuration.
+      if (inspection.bypassCache) cache.delete(key);
+      return cache.getOrLoad(
+        key,
+        async (signal = inspection.signal) => {
+          const client = await this.context.getClient(environment);
+          signal.throwIfAborted();
+          try {
+            return (await client.getJobParameters(jobUrl, { signal })).map(mapJobParameter);
+          } catch (error) {
+            if (error instanceof IncompleteParameterDefinitions) throw error;
+            throw parameterReadError(error, signal);
+          }
+        },
+        this.context.getCacheTtlMs(),
+        inspection.signal,
+        { trackInvalidation: true }
+      );
     }
     const cacheKey = await this.context.buildCacheKey(environment, "parameters", jobUrl);
     return this.context.getCache().getOrLoad(
@@ -225,6 +245,17 @@ export class JenkinsJobDataOperations {
     );
   }
 
+  private inspectionCacheKey(environment: JenkinsEnvironmentRef, jobUrl: string) {
+    const url =
+      comparisonJobIdentity(environment.url, jobUrl, "configured") ??
+      normalizeJenkinsUrlForComparison(jobUrl, environment.url);
+    return this.context.buildCacheKey(
+      environment,
+      "parameter-inspection",
+      `${environment.scope}:${url}`
+    );
+  }
+
   private async clearJobConfigDependentCache(
     environment: JenkinsEnvironmentRef,
     jobUrl: string
@@ -232,6 +263,7 @@ export class JenkinsJobDataOperations {
     this.context
       .getCache()
       .delete(await this.context.buildCacheKey(environment, "parameters", jobUrl));
+    this.context.getCache().delete(await this.inspectionCacheKey(environment, jobUrl));
     this.context.getCache().delete(await this.context.buildCacheKey(environment, "job", jobUrl));
   }
 

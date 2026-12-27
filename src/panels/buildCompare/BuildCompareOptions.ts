@@ -1,4 +1,5 @@
 import type { BuildRunExpectation } from "../../shared/build/BuildCompletionEvidence";
+import type { BuildParameterRedactionOptions } from "../../shared/build/BuildParameterProtection";
 
 // Host-only, keyed by numbered request URL so swapping the pair preserves identity.
 // Restored result strings constrain fresh details. They never prove completion or timing.
@@ -6,13 +7,6 @@ export type BuildCompareRunExpectations = Map<
   string,
   BuildRunExpectation & { savedResult?: string }
 >;
-
-export interface BuildParameterRedactionOptions {
-  allowList: string[];
-  denyList: string[];
-  maskPatterns: string[];
-  maskValue: string;
-}
 
 export interface BuildCompareConsoleOptions {
   maxBytes: number;

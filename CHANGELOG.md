@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Fixed a disclosure of sensitive build parameters in Build Compare and tree tooltips. All three parameter displays now require a matching safe job definition. Build Compare masks both sides of protected pairs and labels them **Not compared**.
+
 ## [1.79.0] - 2026-12-27
 
 ### Added

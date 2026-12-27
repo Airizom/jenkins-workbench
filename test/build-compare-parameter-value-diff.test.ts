@@ -46,6 +46,31 @@ describe("diffParameterValues", () => {
 });
 
 describe("ParameterDiffSection", () => {
+  it("labels protected and incomplete rows without asserting a change or highlighting words", () => {
+    const html = renderToStaticMarkup(
+      createElement(ParameterDiffSection, {
+        section: {
+          status: "available",
+          summaryLabel: "2 parameters not compared",
+          unchangedCount: 0,
+          items: [
+            {
+              name: "INPUT",
+              changeType: "notCompared",
+              baselineValue: "<hidden>",
+              targetValue: "<hidden>"
+            },
+            { name: "MODE", changeType: "notCompared" }
+          ]
+        }
+      })
+    );
+    assert.equal(html.match(/Not compared/g)?.length, 2);
+    assert.equal(html.match(/&lt;hidden&gt;/g)?.length, 2);
+    assert.equal(html.match(/Unavailable/g)?.length, 2);
+    assert.doesNotMatch(html, /Not present|No changes|Changed|bc-diff-token|<del |<ins /);
+  });
+
   it("highlights changed words as deletions and insertions", () => {
     const html = renderToStaticMarkup(
       createElement(ParameterDiffSection, {

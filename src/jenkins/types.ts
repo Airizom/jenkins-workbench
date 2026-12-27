@@ -517,6 +517,8 @@ export interface JenkinsQueueItem {
 
 export interface JenkinsParameterDefinition {
   name: string;
+  /** Inspection preserves the class alongside the advertised parameter type. */
+  _class?: string;
   type?: string;
   defaultValue?: string | number | boolean | string[];
   choices?: string[];

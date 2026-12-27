@@ -157,8 +157,12 @@ describe("BuildDetailsPanelRuntime", () => {
         }),
         getJobParameters: vi
           .fn()
-          .mockResolvedValueOnce([{ name: "FIELD", kind: "credentials" }])
-          .mockResolvedValue([])
+          .mockResolvedValueOnce([
+            { name: "FIELD", kind: "credentials", rawType: "CredentialsParameterDefinition" }
+          ])
+          .mockResolvedValue([
+            { name: "FIELD", kind: "string", rawType: "hudson.model.StringParameterDefinition" }
+          ])
       }
     };
     const assets = vi
@@ -204,6 +208,7 @@ describe("BuildDetailsPanelRuntime", () => {
           )?.[0].model;
         assert.equal(model?.items[0]?.status, phase === "new" ? "visible" : "masked");
         assert.doesNotMatch(JSON.stringify(postMessage.mock.calls), /private/);
+        assert.doesNotMatch(JSON.stringify(render.mock.calls.map(([model]) => model)), /private/);
       }
     } finally {
       controller.dispose();

@@ -1,3 +1,6 @@
+import { browserSignInAllowed } from "../src/jenkins/client/JenkinsAuthenticationScope";
+import { loadBuildCompareViewModel } from "../src/panels/buildCompare/BuildCompareViewModel";
+import { BuildInspectionBackendAdapter } from "../src/panels/shared/backend/BuildInspectionBackend";
 import assert from "node:assert/strict";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { it, vi } from "vitest";
@@ -39,7 +42,13 @@ const jobs = Array.from(
   })
 );
 
-async function fixture() {
+async function fixture(
+  tooltipOptions: import("../src/tree/BuildTooltips").BuildTooltipOptions = {},
+  parameters = false
+) {
+  const getJobParameters = vi
+    .fn()
+    .mockResolvedValue([{ name: "FIELD", kind: "string", rawType: "StringParameterDefinition" }]);
   const roots = vi.fn(async () => [{ ...environment, id: environment.environmentId }]);
   const pins = vi.fn(async () => jobs.slice(0, 2).map((job) => ({ jobUrl: `${job.url}job/pin/` })));
   const getJobInfo = vi.fn(async (_env: unknown, url: string) => {
@@ -51,31 +60,41 @@ async function fixture() {
       number,
       url: `${url}${number}/`,
       building: true,
+      actions: parameters
+        ? [
+            {
+              parameters: [{ name: "FIELD", type: "StringParameterValue", value: "fixture-value" }]
+            }
+          ]
+        : [],
       description: "<b>hello</b>"
     }))
   );
   let listener!: PendingInputSummaryListener;
+  const data = {
+    getJobInfo,
+    getJobParameters,
+    clearCacheForEnvironment: vi.fn(),
+    getBuildsForJob: builds,
+    getJobCollection: async () => jobs,
+    async *iterateJobsForEnvironment() {
+      yield jobs;
+    }
+  } as unknown as JenkinsDataService;
   const tree = new JenkinsWorkbenchTreeDataProvider(
     {
       listEnvironmentsWithScope: roots,
       getSignInRequirement: async () => "none"
     } as unknown as JenkinsEnvironmentStore,
-    {
-      getJobInfo,
-      getBuildsForJob: builds,
-      getJobCollection: async () => jobs,
-      async *iterateJobsForEnvironment() {
-        yield jobs;
-      }
-    } as unknown as JenkinsDataService,
+    data,
     { getWatchedJobUrls: async () => new Set() } as unknown as JenkinsWatchStore,
     { listPinnedJobsForEnvironment: pins } as unknown as JenkinsPinStore,
     {
       getJobFilterMode: () => "all",
       filterJobs: (_env: unknown, items: unknown[]) => items
     } as unknown as JenkinsTreeFilter,
-    {},
-    {},
+    tooltipOptions,
+    { includeParameters: tooltipOptions.includeParameters },
     { excludedNames: [] },
     {
       maxItemsPerGroup: 50,
@@ -114,11 +133,13 @@ async function fixture() {
     });
   return {
     tree,
+    data,
     root,
     roots,
     pins,
     builds,
     change,
+    getJobParameters,
     events,
     load,
     getJobInfo,
@@ -154,7 +175,7 @@ it("regroups concurrent approvals without repeating enrichment or refreshing unr
   const [unrelated] = await load(other);
   assert.ok(first instanceof BuildTreeItem && second instanceof BuildTreeItem);
   assert.equal(first.tooltip, undefined);
-  const resolved = tree.resolveTreeItem(tree.getTreeItem(first), first);
+  const resolved = await tree.resolveTreeItem(tree.getTreeItem(first), first);
   assert.match(String((resolved.tooltip as vscode.MarkdownString).value), /hello/);
   builds.mockClear();
   events.length = 0;
@@ -243,4 +264,201 @@ it("shares ancestor reads across sibling expansion paths only within one restore
   assert.equal(roots.mock.calls.length, 2);
   expansion.dispose();
   tree.dispose();
+});
+
+it.each([
+  [{}, true],
+  [{ includeParameters: true }, false],
+  [{ includeParameters: true, parameterAllowList: ["other"] }, true],
+  [{ includeParameters: true, parameterDenyList: ["field"] }, true],
+  [{ includeParameters: true, parameterMaskPatterns: ["field"] }, true],
+  [{ includeParameters: true, maxParameterCount: 0 }, true]
+] as const)("does not look up unusable tooltip definitions %#", async (options, parameters) => {
+  const { tree, load, jobsFolder, getJobParameters } = await fixture(options, parameters);
+  const [job] = await load(jobsFolder);
+  const [first] = await load(job);
+  const item = await tree.resolveTreeItem(tree.getTreeItem(first), first);
+  assert.doesNotMatch(JSON.stringify(item.tooltip), /fixture-value/);
+  assert.equal(getJobParameters.mock.calls.length, 0);
+  tree.dispose();
+});
+
+it("waits for definitions at hover, masks denied lookups and remembers sensitivity across refresh", async () => {
+  const { tree, load, jobsFolder, getJobParameters } = await fixture(
+    { includeParameters: true },
+    true
+  );
+  const [job] = await load(jobsFolder);
+  const [first, second] = await load(job);
+  assert.equal(getJobParameters.mock.calls.length, 0);
+  const item = tree.getTreeItem(first);
+  const pending = tree.resolveTreeItem(item, first);
+  assert.equal(item.tooltip, undefined);
+  assert.equal(getJobParameters.mock.calls[0][1], jobs[0].url);
+  assert.match(JSON.stringify((await pending).tooltip), /FIELD=fixture-value/);
+  assert.equal(first.tooltip, undefined);
+  let interactive = true;
+  getJobParameters.mockImplementationOnce(async () => {
+    interactive = browserSignInAllowed();
+    throw new Error("fixture-value");
+  });
+  const native = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+    throw new Error("Unavailable on VS Code 1.85");
+  });
+  const denied = await Promise.resolve(
+    tree.resolveTreeItem(tree.getTreeItem(second), second)
+  ).finally(() => native.mockRestore());
+  assert.equal(interactive, false);
+  assert.equal(browserSignInAllowed(), true);
+  assert.doesNotMatch(JSON.stringify(denied.tooltip), /fixture-value/);
+  assert.match(JSON.stringify(denied.tooltip), /redacted/);
+  getJobParameters.mockResolvedValueOnce([
+    { name: "FIELD", kind: "credentials", rawType: "CredentialsParameterDefinition" }
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify((await tree.resolveTreeItem(tree.getTreeItem(second), second)).tooltip),
+    /fixture-value/
+  );
+  tree.refreshView();
+  const [, updated] = await load(job);
+  const refreshed = await tree.resolveTreeItem(tree.getTreeItem(updated), updated);
+  assert.match(JSON.stringify(refreshed.tooltip), /redacted/);
+  assert.equal(getJobParameters.mock.calls.length, 3);
+  tree.dispose();
+});
+
+it.each(["token", "config", "environment", "refresh", "dispose"])(
+  "rejects a stale tooltip after %s",
+  async (reason) => {
+    const { tree, load, jobsFolder, getJobParameters } = await fixture(
+      { includeParameters: true },
+      true
+    );
+    const [job] = await load(jobsFolder);
+    const [first] = await load(job);
+    let abort!: () => void;
+    const dispose = vi.fn();
+    const token: vscode.CancellationToken = {
+      isCancellationRequested: false,
+      onCancellationRequested: (callback) => {
+        abort = () => callback(undefined);
+        return { dispose };
+      }
+    };
+    const pending = tree.resolveTreeItem(tree.getTreeItem(first), first, token);
+    if (reason === "token") abort();
+    if (reason === "config") tree.updateBuildTooltipOptions({});
+    if (reason === "environment") tree.onEnvironmentChanged(environment.environmentId);
+    if (reason === "refresh") tree.refreshView();
+    if (reason === "dispose") tree.dispose();
+    assert.equal(getJobParameters.mock.calls[0][2].signal.aborted, true);
+    const result = await pending;
+    assert.equal(result.tooltip, undefined);
+    assert.equal(dispose.mock.calls.length, 1);
+    if (reason !== "dispose") tree.dispose();
+  }
+);
+
+it("withholds tooltip parameters if a returned build belongs to another job", async () => {
+  const { tree, load, jobsFolder, getJobParameters, builds } = await fixture(
+    { includeParameters: true },
+    true
+  );
+  const [job] = await load(jobsFolder);
+  builds.mockResolvedValueOnce([
+    {
+      number: 1,
+      url: `${jobs[1].url}1/`,
+      building: true,
+      description: "hello",
+      actions: [
+        { parameters: [{ name: "FIELD", type: "StringParameterValue", value: "fixture-value" }] }
+      ]
+    }
+  ]);
+  const [first] = await load(job);
+  const result = await tree.resolveTreeItem(tree.getTreeItem(first), first);
+  assert.match(JSON.stringify(result.tooltip), /redacted/);
+  assert.doesNotMatch(JSON.stringify(result.tooltip), /fixture-value/);
+  assert.equal(getJobParameters.mock.calls.length, 0);
+  tree.dispose();
+});
+
+it("keeps tooltip protection across view and canonical URLs for the same verified run", async () => {
+  const { tree, getJobParameters } = await fixture({ includeParameters: true }, true);
+  getJobParameters.mockResolvedValueOnce([
+    { name: "FIELD", kind: "password", rawType: "PasswordParameterDefinition" }
+  ]);
+  try {
+    for (const jobUrl of [`${environment.url}view/Team/job/demo/`, `${environment.url}job/demo/`]) {
+      const row = new BuildTreeItem(
+        environment,
+        {
+          number: 8,
+          url: `${jobUrl}8/`,
+          actions: [{ parameters: [{ name: "FIELD", type: "string", value: "PRIVATE" }] }]
+        },
+        undefined,
+        { includeParameters: true }
+      );
+      row.bindTooltipSource(jobUrl, new AbortController().signal);
+      const result = await tree.resolveTreeItem(tree.getTreeItem(row), row);
+      assert.doesNotMatch(JSON.stringify(result.tooltip), /PRIVATE/);
+      assert.match(JSON.stringify(result.tooltip), /redacted/);
+    }
+    assert.equal(getJobParameters.mock.calls.length, 1);
+  } finally {
+    tree.dispose();
+  }
+});
+
+it("carries a tooltip sensitivity veto into Compare when Jenkins later reports ordinary metadata", async () => {
+  const { tree, data, load, jobsFolder, getJobParameters } = await fixture(
+    { includeParameters: true },
+    true
+  );
+  try {
+    const [job] = await load(jobsFolder);
+    const [first] = await load(job);
+    assert.ok(first instanceof BuildTreeItem);
+    getJobParameters.mockResolvedValueOnce([
+      { name: "FIELD", kind: "credentials", rawType: "CredentialsParameterDefinition" }
+    ]);
+    await tree.resolveTreeItem(tree.getTreeItem(first), first);
+    const backend = {
+      ...new BuildInspectionBackendAdapter(data),
+      status: {
+        getBuildDetails: async (_: unknown, url: string) => ({
+          url,
+          number: url === first.buildUrl ? 2 : 1,
+          actions: [
+            {
+              parameters: [
+                {
+                  name: "FIELD",
+                  type: "string",
+                  value: url === first.buildUrl ? "fixture-value" : "peer-value"
+                }
+              ]
+            }
+          ]
+        }),
+        getWorkflowRun: async () => undefined
+      },
+      tests: { getTestReport: async () => undefined }
+    };
+    const model = await loadBuildCompareViewModel(backend, {
+      environment,
+      baselineBuildUrl: first.buildUrl,
+      targetBuildUrl: `${jobs[0].url}1/`,
+      compareOptions: {
+        console: { maxBytes: 1024, maxLines: 100 },
+        parameterRedaction: { allowList: [], denyList: [], maskPatterns: [], maskValue: "hidden" }
+      }
+    });
+    assert.equal(model.parameters.items[0].changeType, "notCompared");
+    assert.doesNotMatch(JSON.stringify(model), /fixture-value|peer-value/);
+  } finally {
+    tree.dispose();
+  }
 });

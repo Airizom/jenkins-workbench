@@ -259,7 +259,9 @@ describe("local Jenkins panel and refresh smoke", () => {
           if (!row) return false;
           const item = provider.getTreeItem(row);
           assert.equal(item.tooltip, undefined);
-          assert.ok(provider.resolveTreeItem(item, row).tooltip instanceof vscode.MarkdownString);
+          assert.ok(
+            (await provider.resolveTreeItem(item, row)).tooltip instanceof vscode.MarkdownString
+          );
           return true;
         }, "Activity did not load the build tooltip");
         await waitFor(

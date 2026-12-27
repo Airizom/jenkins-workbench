@@ -659,7 +659,7 @@ export class JenkinsDataService
   async getJobParameters(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
-    inspection?: { signal: AbortSignal }
+    inspection?: { signal: AbortSignal; bypassCache?: boolean }
   ): Promise<JobParameter[]> {
     return this.jobOperations.getJobParameters(environment, jobUrl, inspection);
   }

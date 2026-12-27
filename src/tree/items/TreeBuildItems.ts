@@ -6,7 +6,13 @@ import { formatJobUrlLabel } from "../../jenkins/urls";
 import { sameController } from "../../services/buildFollow/BuildFollowRegistry";
 import type { FollowedBuild } from "../../services/buildFollow/BuildFollowTypes";
 import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
-import { type BuildTooltipOptions, buildBuildTooltip } from "../BuildTooltips";
+import type { ParameterVetoes } from "../../shared/build/BuildParameterHistory";
+import type { InspectionDefinitions } from "../../shared/build/BuildParameterProtection";
+import {
+  type BuildTooltipOptions,
+  buildBuildTooltip,
+  needsTooltipDefinitions
+} from "../BuildTooltips";
 import { buildIcon, formatBuildDescription } from "../formatters";
 import { applyTreeFileIcon } from "../TreeFileIcons";
 import { ROOT_TREE_JOB_SCOPE, type TreeJobScope } from "../TreeJobScope";
@@ -31,6 +37,7 @@ export class BuildTreeItem extends vscode.TreeItem {
   public readonly isBuilding: boolean;
   public awaitingInput: boolean;
   readonly #build: JenkinsBuild;
+  #tooltipSource?: { jobUrl: string; signal: AbortSignal };
   readonly #tooltipOptions?: BuildTooltipOptions;
   public readonly keptForever: boolean;
   public readonly jobNameHint?: string;
@@ -79,8 +86,26 @@ export class BuildTreeItem extends vscode.TreeItem {
     };
   }
 
-  resolveTooltip(): vscode.MarkdownString {
-    return buildBuildTooltip(this.#build, this.#tooltipOptions);
+  bindTooltipSource(jobUrl: string, signal: AbortSignal) {
+    this.#tooltipSource = { jobUrl, signal };
+  }
+
+  get tooltipSource() {
+    return this.#tooltipSource;
+  }
+
+  needsDefinitions(protectedNames: ParameterVetoes) {
+    return (
+      this.#tooltipOptions?.includeParameters &&
+      needsTooltipDefinitions(this.#build, this.#tooltipOptions, protectedNames)
+    );
+  }
+
+  resolveTooltip(
+    definitions?: InspectionDefinitions,
+    protectedNames?: ParameterVetoes
+  ): vscode.MarkdownString {
+    return buildBuildTooltip(this.#build, this.#tooltipOptions, definitions, protectedNames);
   }
 
   updateAwaitingInput(awaitingInput: boolean): boolean {

@@ -1,6 +1,7 @@
 import { asRecord, hasMessageType, isPlainRecord } from "../../../shared/runtimeGuards";
 import {
   type BuildCompareConsoleSectionViewModel,
+  type BuildCompareParametersSectionViewModel,
   type BuildCompareViewModel,
   type CompareSectionStatus,
   compareSectionStatuses
@@ -75,7 +76,14 @@ export interface BuildCompareRefreshFailedMessage {
   message: string;
 }
 
+export interface UpdateParameterSectionMessage {
+  type: "updateParameterSection";
+  revision: number;
+  parameters: BuildCompareParametersSectionViewModel;
+}
+
 export type BuildCompareOutgoingMessage =
+  | UpdateParameterSectionMessage
   | { type: "comparisonActionEnded"; revision: number }
   | { type: "replacementStarted"; revision: number }
   | SourceUpdateMessage
@@ -121,6 +129,8 @@ export function parseBuildCompareOutgoingMessage(
         : undefined;
     case "updateSourceChanges":
       return parseSourceUpdate(record);
+    case "updateParameterSection":
+      return parseParameterUpdate(record);
     case "updateConsoleSection":
       return isBuildCompareConsoleSectionViewModel(record.console)
         ? { type: "updateConsoleSection", console: record.console, ...revision }
@@ -134,6 +144,14 @@ export function parseBuildCompareOutgoingMessage(
     default:
       return undefined;
   }
+}
+
+function parseParameterUpdate(
+  record: Record<string, unknown>
+): UpdateParameterSectionMessage | undefined {
+  return isRevision(record.revision) && isParameterSection(record.parameters)
+    ? { type: "updateParameterSection", revision: record.revision, parameters: record.parameters }
+    : undefined;
 }
 
 function parseSourceUpdate(record: Record<string, unknown>): SourceUpdateMessage | undefined {
@@ -219,6 +237,25 @@ function isSectionBaseShape(value: unknown): value is Record<string, unknown> {
     isPlainRecord(value) &&
     compareSectionStatuses.includes(value.status as CompareSectionStatus) &&
     typeof value.summaryLabel === "string"
+  );
+}
+
+function isParameterSection(value: unknown): value is BuildCompareParametersSectionViewModel {
+  return (
+    isSectionBaseShape(value) &&
+    Number.isSafeInteger(value.unchangedCount) &&
+    Array.isArray(value.items) &&
+    value.items.every(
+      (item) =>
+        isPlainRecord(item) &&
+        typeof item.name === "string" &&
+        (item.changeType === "added" ||
+          item.changeType === "removed" ||
+          item.changeType === "changed" ||
+          item.changeType === "notCompared") &&
+        isOptionalString(item.baselineValue) &&
+        isOptionalString(item.targetValue)
+    )
   );
 }
 

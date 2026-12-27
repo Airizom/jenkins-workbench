@@ -245,9 +245,8 @@ export class TreeBuildChildrenLoader {
     isCurrent: () => boolean
   ): Promise<WorkbenchTreeElement[]> {
     const { environment, jobUrl, jobScope } = job;
-    const count = this.getRequestedBuildCount(
-      this.buildBuildsChildrenKey(environment, jobUrl, jobScope)
-    );
+    const key = this.buildBuildsChildrenKey(environment, jobUrl, jobScope);
+    const count = this.getRequestedBuildCount(key);
     try {
       const requestUrl = treeJobRequestUrl(environment, jobUrl);
       const options = { ...this.getBuildListFetchOptions(), includeDescription: true };
@@ -295,20 +294,31 @@ export class TreeBuildChildrenLoader {
             })
           : undefined;
 
+      if (!isCurrent()) return [];
+      const tooltipOptions = this.getBuildTooltipOptions();
       const rows = builds.map((build) => {
         const summary = summariesByUrl?.get(build.url);
         return new BuildTreeItem(
           environment,
           build,
           jobScope,
-          this.getBuildTooltipOptions(),
+          tooltipOptions,
           jobNameHint,
           summary?.awaitingInput ?? false
         );
       });
-      return prefix ? [...prefix, ...rows] : rows;
+      const result = prefix ? [...prefix, ...rows] : rows;
+      if (tooltipOptions.includeParameters) this.bindBuildTooltips(result, key, requestUrl);
+      return result;
     } catch (error) {
       return [this.placeholders.createErrorPlaceholder("Unable to load builds.", error)];
+    }
+  }
+
+  private bindBuildTooltips(rows: WorkbenchTreeElement[], key: string, requestUrl: string) {
+    const signal = this.cacheManager.beginBuildTooltips(key);
+    for (const row of rows) {
+      if (row instanceof BuildTreeItem) row.bindTooltipSource(requestUrl, signal);
     }
   }
 

@@ -1,3 +1,5 @@
+import { safeParameterType } from "../../shared/build/BuildParameterTypes";
+import { isPlainRecord } from "../../shared/runtimeGuards";
 import { formatParameterDefaultValue } from "../parameterDefaultValueFormat";
 import type { JenkinsParameterDefinition } from "../types";
 
@@ -23,38 +25,61 @@ export interface JenkinsJobParametersResponse {
 
 const PARAMETER_CONTAINER_FIELDS = ["actions", "property"] as const;
 
-function inspectionType(definition: RawDefinition) {
-  // The editor deduplicates by name. For inspection a later, conflicting
-  // definition must still veto disclosure, even across actions/property.
+function inspectionDefinition(name: string, definition: RawDefinition): JenkinsParameterDefinition {
   const flagged = [definition.sensitive, definition.isSensitive].some(
     (flag) => flag !== undefined && flag !== false
   );
   const malformed = [definition.type, definition._class].some(
     (value) => value !== undefined && (typeof value !== "string" || !value.trim())
   );
-  const type =
-    flagged || malformed
-      ? "Sensitive"
-      : ([definition.type, definition._class].find(
-          (value) =>
-            typeof value === "string" && /password|credential|secret|sensitive/i.test(value)
-        ) ??
-        definition._class ??
-        definition.type);
-  return type;
+  if (flagged || malformed) return { name, type: "Sensitive" };
+  const { type, _class } = definition;
+  // Jenkins can mirror a class with and without its simple type name.
+  if (_class && (type === _class || safeParameterType("definition", type, _class))) {
+    return { name, type: _class };
+  }
+  return {
+    name,
+    type: definition.type ?? definition._class,
+    ...(definition.type && definition._class && { _class: definition._class })
+  };
 }
 
-function* rawDefinitions(response: JenkinsJobParametersResponse) {
+// Only projected name/type evidence may survive an incomplete inspection.
+// Keep it out of serialized errors and out of successful cache entries.
+export class IncompleteParameterDefinitions extends Error {
+  readonly #entries: JenkinsParameterDefinition[];
+  constructor(entries: JenkinsParameterDefinition[]) {
+    super("Incomplete Jenkins parameter definitions.");
+    this.#entries = entries;
+  }
+  get entries() {
+    return this.#entries;
+  }
+}
+
+function* containerDefinitions(containers: JenkinsParameterContainer[], invalid?: () => void) {
+  for (const container of containers) {
+    if (container === null) continue;
+    if (invalid && !isPlainRecord(container)) invalid();
+    const definitions = container?.parameterDefinitions;
+    if (Array.isArray(definitions)) yield* definitions;
+    else if (definitions !== undefined) invalid?.();
+  }
+}
+
+function* rawDefinitions(response: JenkinsJobParametersResponse, invalid?: () => void) {
+  if (invalid && !PARAMETER_CONTAINER_FIELDS.some((field) => Array.isArray(response?.[field]))) {
+    invalid();
+    return;
+  }
   for (const field of PARAMETER_CONTAINER_FIELDS) {
     const containers = response[field];
-    if (!Array.isArray(containers)) continue;
-    for (const container of containers) {
-      if (!container || !Array.isArray(container.parameterDefinitions)) {
-        continue;
-      }
-
-      yield* container.parameterDefinitions;
+    if (!Array.isArray(containers)) {
+      if (invalid && containers !== undefined) invalid();
+      continue;
     }
+    yield* containerDefinitions(containers, invalid);
   }
 }
 
@@ -86,12 +111,30 @@ export function extractParameterDefinitions(
   const definitions: JenkinsParameterDefinition[] = [];
   const seen = new Set<string>();
 
-  for (const definition of rawDefinitions(response)) {
-    if (typeof definition?.name !== "string" || !definition.name) continue;
+  let incomplete = false;
+  const invalid = inspection
+    ? () => {
+        incomplete = true;
+      }
+    : undefined;
+  for (const definition of rawDefinitions(response, invalid)) {
+    if (
+      typeof definition?.name !== "string" ||
+      !definition.name ||
+      (inspection && !definition.name.trim())
+    ) {
+      invalid?.();
+      continue;
+    }
     if (inspection) {
-      const type = inspectionType(definition);
-      const key = JSON.stringify([definition.name, type]);
-      if (!seen.has(key)) definitions.push({ name: definition.name, type });
+      // Identical definitions can be mirrored between actions and property.
+      // Retain conflicting records so neither type can hide the other.
+      const entry = inspectionDefinition(definition.name, definition);
+      const key = JSON.stringify([
+        entry.name,
+        safeParameterType("definition", entry.type, entry._class) ?? entry
+      ]);
+      if (!seen.has(key)) definitions.push(entry);
       seen.add(key);
       continue;
     }
@@ -103,5 +146,6 @@ export function extractParameterDefinitions(
     seen.add(definition.name);
   }
 
+  if (incomplete) throw new IncompleteParameterDefinitions(definitions);
   return definitions;
 }

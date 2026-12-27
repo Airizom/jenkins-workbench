@@ -1,3 +1,7 @@
+import {
+  BuildParameterHistory,
+  type ParameterVetoes
+} from "../src/shared/build/BuildParameterHistory";
 import { extractParameterDefinitions } from "../src/jenkins/client/JenkinsParameters";
 import { mapJobParameter } from "../src/jenkins/data/JenkinsParameterMapping";
 import assert from "node:assert/strict";
@@ -30,7 +34,7 @@ vi.doMock("vscode", () => ({
 }));
 const { ParametersSection } = await import("../src/panels/buildDetails/inspection/Parameters");
 
-function setup(actions: unknown, defs: JobParameter[] = [], protectedNames?: Set<string>) {
+function setup(actions: unknown, defs: JobParameter[] = [], protectedNames?: ParameterVetoes) {
   const read = vi.fn().mockResolvedValue({ actions });
   const getJobParameters = vi.fn().mockResolvedValue(defs);
   const assertCurrent = vi.fn();
@@ -57,6 +61,11 @@ const string = (name: string, value: unknown) => ({
   value,
   _class: "hudson.model.StringParameterValue"
 });
+const stringDefinition = (name: string): JobParameter => ({
+  name,
+  kind: "string",
+  rawType: "hudson.model.StringParameterDefinition"
+});
 const renderRows = (model: ParametersModel) =>
   renderToStaticMarkup(createElement(ParameterResults, { model, query: "", request: vi.fn() }));
 
@@ -69,8 +78,7 @@ describe("Build Details parameter inspection", () => {
       type: "StringParameterValue",
       _class: "example.vault.StringParameterValue"
     };
-    const { inspect, getJobParameters } = setup([{ parameters: [unsafe] }]);
-    getJobParameters.mockRejectedValue(new Error("denied"));
+    const { inspect } = setup([{ parameters: [unsafe] }], [stringDefinition("FIELD")]);
     const model = await inspect();
     assert.equal(model.items[0].status, "masked");
     assert.doesNotMatch(JSON.stringify(model), /MASK_THIS_PLUGIN_VALUE/);
@@ -102,7 +110,7 @@ describe("Build Details parameter inspection", () => {
     assert.deepEqual([...names], ["FIELD"]);
     config = {};
     for (const denied of [true, false]) {
-      const { inspect, getJobParameters } = setup(actions, [], names);
+      const { inspect, getJobParameters } = setup(actions, [stringDefinition("FIELD")], names);
       if (denied) getJobParameters.mockRejectedValue(new Error("403"));
       const model = await inspect();
       assert.equal(model.items[0].status, "masked");
@@ -202,7 +210,11 @@ describe("Build Details parameter inspection", () => {
     ];
     const { inspect, section, signal, read, getJobParameters } = setup(
       [{ parameters }],
-      [{ name: "Show_5", kind: "credentials" }]
+      Array.from(new Set(parameters.map(({ name }) => name)), (name) =>
+        name === "Show_5"
+          ? { name, kind: "credentials", rawType: "CredentialsParameterDefinition" }
+          : stringDefinition(name)
+      )
     );
     const model = await inspect();
     assert.equal(model.status, "available");
@@ -247,6 +259,12 @@ describe("Build Details parameter inspection", () => {
         }
       ],
       [
+        { name: "body", kind: "text", rawType: "hudson.model.TextParameterDefinition" },
+        { name: "force", kind: "boolean", rawType: "hudson.model.BooleanParameterDefinition" },
+        { name: "count", kind: "string", rawType: "IntegerParameterDefinition" },
+        { name: "choice", kind: "multiChoice", rawType: "ExtendedChoiceParameterDefinition" },
+        stringDefinition("blank"),
+        stringDefinition("missing"),
         { name: "older", kind: "choice", rawType: "ChoiceParameterDefinition" },
         { name: "changed", kind: "string", rawType: "StringParameterDefinition" }
       ]
@@ -282,14 +300,14 @@ describe("Build Details parameter inspection", () => {
   });
   it("bounds messages, pages by name and full safe value, and expands without splitting Unicode", async () => {
     const value = `${"x".repeat(PARAMETER_CHUNK_SIZE - 1)}🚀second`;
-    const { inspect, read } = setup([
-      {
-        parameters: [
-          ...Array.from({ length: PARAMETERS_PAGE_SIZE }, (_, i) => string(`v${i}`, "small")),
-          string("last", value)
-        ]
-      }
-    ]);
+    const parameters = [
+      ...Array.from({ length: PARAMETERS_PAGE_SIZE }, (_, i) => string(`v${i}`, "small")),
+      string("last", value)
+    ];
+    const { inspect, read } = setup(
+      [{ parameters }],
+      parameters.map(({ name }) => stringDefinition(name))
+    );
     const model = await inspect();
     assert.equal(model.total, PARAMETERS_PAGE_SIZE + 1);
     assert.equal(model.items.length, PARAMETERS_PAGE_SIZE);
@@ -340,6 +358,28 @@ describe("Build Details parameter inspection", () => {
       "filtered"
     );
   });
+  it("requires a safe matching definition even after successful inspection and retries failed lookups", async () => {
+    const { inspect, getJobParameters, signal } = setup(
+      [{ parameters: [string("FIELD", "NEVER_SEND"), string("BRANCH", "main")] }],
+      [stringDefinition("BRANCH")]
+    );
+    getJobParameters.mockRejectedValueOnce(new Error("denied NEVER_SEND"));
+    const denied = await inspect();
+    assert.equal(denied.status, "partial");
+    assert.doesNotMatch(JSON.stringify(denied), /NEVER_SEND|denied|main/);
+    const retried = await inspect();
+    assert.equal(retried.status, "available");
+    assert.deepEqual(retried.items[0], {
+      name: "FIELD",
+      status: "masked",
+      replacement: "[redacted]"
+    });
+    assert.match(JSON.stringify(retried), /main/);
+    assert.doesNotMatch(JSON.stringify(retried), /NEVER_SEND/);
+    assert.equal((await inspect({ kind: "page", offset: 0, query: "NEVER_SEND" })).matched, 0);
+    assert.equal(getJobParameters.mock.calls.length, 2);
+    assert.deepEqual(getJobParameters.mock.calls[1][2], { signal, bypassCache: true });
+  });
   it("disregards abandoned loads, including while checking job definitions", async () => {
     const { section, getJobParameters } = setup([{ parameters: [string("field", "value")] }]);
     const abort = new AbortController();
@@ -388,3 +428,95 @@ describe("Build Details parameter inspection", () => {
     );
   });
 });
+
+it("invalidates cached copy and search when another display adds a veto", async () => {
+  config = {};
+  writeText.mockClear();
+  const history = new BuildParameterHistory();
+  const env = { scope: "global" as const, environmentId: "one", url: "https://example.com/" };
+  const selected = { buildUrl: "https://example.com/job/project/1/", queueId: 45 };
+  const session = history.retain(env, selected);
+  const evict = () => {
+    for (let i = 2; i < 60; i++)
+      history.retain(env, { buildUrl: `https://example.com/job/project/${i}/` }).release();
+  };
+
+  const { section, signal, inspect } = setup(
+    [{ parameters: [string("FIELD", "private")] }],
+    [stringDefinition("FIELD")],
+    session.names
+  );
+  const row = (await inspect()).items[0];
+  assert.ok(row.status === "visible");
+  evict();
+  const hover = history.retain(env, selected);
+  hover.names.add("FIELD");
+  hover.release();
+  await section.handle({ kind: "copy", id: row.id }, signal);
+  assert.equal(writeText.mock.calls.length, 0);
+  assert.equal((await inspect({ kind: "page", offset: 0, query: "private" })).matched, 0);
+  session.release();
+  evict();
+  assert.equal(history.retain(env, selected).names.has("FIELD"), false);
+});
+
+it.each([false, true])(
+  "withdraws revoked Copy controls and retries with current metadata (sensitive %s)",
+  async (sensitive) => {
+    const { JenkinsDataCache } = await import("../src/jenkins/data/JenkinsDataCache");
+    config = {};
+    writeText.mockClear();
+    const cache = new JenkinsDataCache();
+    const defs = await cache.getOrLoad(
+      "dev:definitions",
+      async () => [stringDefinition("FIELD")],
+      0,
+      undefined,
+      { trackInvalidation: true }
+    );
+    const { section, signal, inspect, getJobParameters } = setup(
+      [{ parameters: [string("FIELD", "PRIVATE")] }],
+      defs
+    );
+    const initial = await inspect();
+    const item = initial.items[0];
+    assert.ok(item.status === "visible");
+    cache.clearForEnvironment("dev");
+    getJobParameters.mockResolvedValue([
+      sensitive ? { ...stringDefinition("FIELD"), isSensitive: true } : stringDefinition("FIELD")
+    ]);
+    const revoked = await inspect({ kind: "copy", id: item.id });
+    assert.equal(revoked.status, "unavailable");
+    assert.equal(writeText.mock.calls.length, 0);
+    const { buildDetailsReducer, buildInitialState } = await import(
+      "../src/panels/buildDetails/webview/state/buildDetailsState"
+    );
+    const state = buildInitialState({
+      loadToken: 1,
+      insights: { inspection: { generation: 1, hasArtifacts: false, hasChanges: false } }
+    } as Parameters<typeof buildInitialState>[0]);
+    const message = {
+      type: "inspectionResult",
+      loadToken: 1,
+      generation: 1,
+      section: "parameters"
+    } as const;
+    const previous = buildDetailsReducer(state, { ...message, model: initial });
+    const next = buildDetailsReducer(previous, { ...message, model: revoked });
+    assert.equal(next.sections?.parameters?.model, revoked);
+    assert.doesNotMatch(JSON.stringify(next.sections), /PRIVATE/);
+    assert.match(renderRows(revoked), /Retry/);
+    const refreshed = await inspect();
+    const replacement = refreshed.items[0];
+    if (sensitive) {
+      assert.equal(replacement.status, "masked");
+      assert.doesNotMatch(JSON.stringify(refreshed), /PRIVATE/);
+      assert.equal((await inspect({ kind: "page", query: "PRIVATE", offset: 0 })).matched, 0);
+    } else {
+      assert.ok(replacement.status === "visible");
+      assert.notEqual(replacement.id, item.id);
+      await section.handle({ kind: "copy", id: replacement.id }, signal);
+      assert.deepEqual(writeText.mock.calls, [["PRIVATE"]]);
+    }
+  }
+);

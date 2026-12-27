@@ -24,17 +24,20 @@ export type BuildInspectionConsoleBackend = Pick<
 >;
 
 export interface BuildInspectionBackend {
+  inspection: Pick<JenkinsDataService, "getJobParameters">;
   status: BuildInspectionStatusBackend;
   tests: BuildInspectionTestsBackend;
   console: BuildInspectionConsoleBackend;
 }
 
 export class BuildInspectionBackendAdapter implements BuildInspectionBackend {
+  readonly inspection: Pick<JenkinsDataService, "getJobParameters">;
   readonly status: BuildInspectionStatusBackend;
   readonly tests: BuildInspectionTestsBackend;
   readonly console: BuildInspectionConsoleBackend;
 
   constructor(dataService: JenkinsDataService) {
+    this.inspection = dataService;
     this.status = dataService;
     this.tests = dataService;
     this.console = dataService;

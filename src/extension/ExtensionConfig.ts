@@ -1,10 +1,8 @@
 import * as vscode from "vscode";
 import { DEFAULT_CURRENT_BRANCH_PULL_REQUEST_JOB_NAME_PATTERNS } from "../currentBranch/CurrentBranchPullRequestJobPatterns";
 import type { BuildListFetchOptions, JobSearchOptions } from "../jenkins/JenkinsDataService";
-import type {
-  BuildCompareOptions,
-  BuildParameterRedactionOptions
-} from "../panels/buildCompare/BuildCompareOptions";
+import type { BuildCompareOptions } from "../panels/buildCompare/BuildCompareOptions";
+import type { BuildParameterRedactionOptions } from "../shared/build/BuildParameterProtection";
 import { trimToUndefined } from "../shared/stringValues";
 import type { TreeActivityOptions } from "../tree/ActivityTypes";
 import type { BuildTooltipOptions } from "../tree/BuildTooltips";

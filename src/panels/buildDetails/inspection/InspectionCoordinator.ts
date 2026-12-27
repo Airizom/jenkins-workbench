@@ -4,6 +4,10 @@ import {
   type BuildSourceEvidence,
   observeBuildSource
 } from "../../../shared/build/BuildCompletionEvidence";
+import {
+  BuildParameterHistory,
+  type ParameterVetoes
+} from "../../../shared/build/BuildParameterHistory";
 import { panelBuildActionTarget } from "../BuildDetailsActionTarget";
 import type { BuildDetailsPanelState } from "../BuildDetailsPanelState";
 import { corroboratesPanelUrl } from "../BuildDetailsRunIdentity";
@@ -30,7 +34,7 @@ function createSections(
   ctx: InspectionContext,
   snapshot: ChangesSnapshot | undefined,
   onChange: (snapshot: ChangesSnapshot) => void,
-  protectedNames: Set<string>,
+  protectedNames: ParameterVetoes,
   artifacts?: ArtifactSnapshot
 ) {
   return {
@@ -59,6 +63,7 @@ function dispatch(sections: Sections, message: InspectionRequest, signal: AbortS
 }
 
 interface InspectionSession {
+  releaseParameters: () => void;
   run: BuildDetailsPanelState["runTarget"];
   summaryKey: object;
   selection: NonNullable<BuildDetailsPanelState["actionRun"]>;
@@ -71,50 +76,6 @@ interface InspectionSession {
 
 export class InspectionCoordinator {
   private generation = 0;
-  // Retain only sensitivity decisions for verified retries and session
-  // navigation. No parameter values, snapshots or targets survive a load.
-  private readonly sensitivities = new Map<
-    string,
-    {
-      queueId?: number;
-      timestamp?: number;
-      names: Set<string>;
-    }
-  >();
-
-  private protectedNames(
-    environment: InspectionContext["environment"],
-    selection: NonNullable<BuildDetailsPanelState["actionRun"]>
-  ) {
-    const key = JSON.stringify([
-      environment.scope,
-      environment.environmentId,
-      environment.url,
-      selection.buildUrl
-    ]);
-    const prior = this.sensitivities.get(key);
-    const same =
-      prior &&
-      (prior.queueId === undefined ||
-        selection.queueId === undefined ||
-        prior.queueId === selection.queueId) &&
-      (prior.timestamp === undefined ||
-        selection.timestamp === undefined ||
-        prior.timestamp === selection.timestamp);
-    const record = same
-      ? prior
-      : { names: new Set<string>(), queueId: undefined, timestamp: undefined };
-    record.queueId ??= selection.queueId;
-    record.timestamp ??= selection.timestamp;
-    this.sensitivities.delete(key);
-    this.sensitivities.set(key, record);
-    // Match the panel's bounded navigation history.
-    if (this.sensitivities.size > 50) {
-      const oldest = this.sensitivities.keys().next().value;
-      if (oldest) this.sensitivities.delete(oldest);
-    }
-    return record.names;
-  }
   // Normalized evidence belongs to the selected run. Action IDs and section
   // loaders have the shorter lifetime of a single summary and document.
   private readonly collections = new WeakMap<
@@ -139,6 +100,7 @@ export class InspectionCoordinator {
   clear() {
     for (const operation of this.pending.values()) operation.abort();
     this.pending.clear();
+    this.session?.releaseParameters();
     this.session = undefined;
   }
 
@@ -317,6 +279,7 @@ export class InspectionCoordinator {
       )
         throw new Error("Build selection changed");
     };
+    const parameters = BuildParameterHistory.forService(data).retain(environment, selection, true);
     const ctx: InspectionContext = {
       environment,
       buildUrl,
@@ -402,6 +365,7 @@ export class InspectionCoordinator {
           }
           evidence = observed;
           this.retainIdentity(page, observed, selected);
+          parameters.updateIdentity();
           return page;
         };
         return section === "parameters" ? read(0) : readPages(section, read, signal);
@@ -414,6 +378,7 @@ export class InspectionCoordinator {
       };
     }
     const { snapshot } = collections.changes;
+
     const sections = createSections(
       ctx,
       snapshot,
@@ -436,12 +401,13 @@ export class InspectionCoordinator {
         };
         this.previewChanged?.();
       },
-      this.protectedNames(environment, selection),
+      parameters.names,
       collections.artifacts
     );
     collections.artifacts = sections.artifacts.snapshot();
     const preview = this.createPreview(details, snapshot, sections, generation);
     this.session = {
+      releaseParameters: parameters.release,
       selection,
       summaryKey,
       run,

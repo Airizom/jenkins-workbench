@@ -16,14 +16,21 @@ function causeTooltipValue(build: JenkinsBuild): string {
   return buildBuildTooltip(build).value;
 }
 
+const ordinary = (name: string) => ({
+  name,
+  rawType: "hudson.model.StringParameterDefinition",
+  kind: "string" as const
+});
+const definitions = ["BRANCH", "API_TOKEN", "MODE"].map(ordinary);
+
 function parameterBuild(): JenkinsBuild {
   return createBuild({
     actions: [
       {
         parameters: [
-          { name: "BRANCH", value: "main" },
-          { name: "API_TOKEN", value: "sensitive" },
-          { name: "MODE", value: "fast" }
+          { name: "BRANCH", type: "StringParameterValue", value: "main" },
+          { name: "API_TOKEN", type: "StringParameterValue", value: "sensitive" },
+          { name: "MODE", type: "StringParameterValue", value: "fast" }
         ]
       }
     ]
@@ -31,11 +38,15 @@ function parameterBuild(): JenkinsBuild {
 }
 
 function parameterTooltipValue(maxParameterCount: number): string {
-  return buildBuildTooltip(parameterBuild(), {
-    includeParameters: true,
-    maxParameterCount,
-    parameterMaskPatterns: ["token"]
-  }).value;
+  return buildBuildTooltip(
+    parameterBuild(),
+    {
+      includeParameters: true,
+      maxParameterCount,
+      parameterMaskPatterns: ["token"]
+    },
+    definitions
+  ).value;
 }
 
 describe("buildBuildTooltip cause summaries", () => {
@@ -133,29 +144,38 @@ describe("buildBuildTooltip cause summaries", () => {
 });
 
 describe("buildBuildTooltip parameter limits", () => {
-  it.each([0, 1])("only formats visible values with a limit of %i", (maxParameterCount) => {
-    const serializeBranch = vi.fn(() => "main");
-    const serializeMode = vi.fn(() => "fast");
-    const build = createBuild({
-      actions: [
-        {
-          parameters: [
-            { name: "BRANCH", value: { toJSON: serializeBranch } },
-            { name: "MODE", value: { toJSON: serializeMode } }
-          ]
-        }
-      ]
-    });
+  it.each([0, 1])(
+    "never serializes unsupported objects with a limit of %i",
+    (maxParameterCount) => {
+      const serializeBranch = vi.fn(() => "main");
+      const serializeMode = vi.fn(() => "fast");
+      const build = createBuild({
+        actions: [
+          {
+            parameters: [
+              { name: "BRANCH", type: "StringParameterValue", value: { toJSON: serializeBranch } },
+              { name: "MODE", type: "StringParameterValue", value: { toJSON: serializeMode } }
+            ]
+          }
+        ]
+      });
 
-    const tooltip = buildBuildTooltip(build, { includeParameters: true, maxParameterCount });
+      const tooltip = buildBuildTooltip(
+        build,
+        { includeParameters: true, maxParameterCount },
+        definitions
+      );
 
-    assert.equal(
-      tooltip.value,
-      maxParameterCount === 0 ? "**Parameters:** +2 more" : '**Parameters:** BRANCH="main" +1 more'
-    );
-    assert.equal(serializeBranch.mock.calls.length, maxParameterCount);
-    assert.equal(serializeMode.mock.calls.length, 0);
-  });
+      assert.equal(
+        tooltip.value,
+        maxParameterCount === 0
+          ? "**Parameters:** +2 more"
+          : "**Parameters:** BRANCH=Unavailable +1 more"
+      );
+      assert.equal(serializeBranch.mock.calls.length, 0);
+      assert.equal(serializeMode.mock.calls.length, 0);
+    }
+  );
 
   it("supports limits of zero and one", () => {
     assert.equal(parameterTooltipValue(0), "**Parameters:** +3 more");
@@ -225,4 +245,52 @@ describe("buildBuildTooltip build metadata", () => {
       appendText.mockRestore();
     }
   });
+});
+
+it("masks all sensitive records before truncating and limits names using the configured filters", () => {
+  const hidden = "PRIVATE_VALUE";
+  const params = [
+    { name: "field1", type: "PasswordParameterValue" },
+    { name: "field2", type: "CredentialsParameterValue" },
+    { name: "field3", type: "StringParameterValue", sensitive: true },
+    { name: "field4", type: "plugin.StringParameterValue" },
+    { name: "field5", type: "StringParameterValue" },
+    { name: "field6", type: "StringParameterValue" },
+    { name: "field7", type: "StringParameterValue" },
+    { name: "other", type: "StringParameterValue" },
+    { name: "field8", type: "StringParameterValue" }
+  ];
+  const build = createBuild({
+    actions: [
+      {
+        parameters: [
+          ...params.map((entry) => ({ ...entry, value: hidden })),
+          { name: "field9", type: "StringParameterValue", value: "visible  line\n2" }
+        ]
+      },
+      { parameters: [{ name: "field5", type: "StringParameterValue", value: hidden }] }
+    ]
+  });
+  const defs = params
+    .filter(({ name }) => name !== "field6")
+    .map(({ name }) => ordinary(name))
+    .concat(ordinary("field9"));
+  const tooltip = buildBuildTooltip(
+    build,
+    {
+      includeParameters: true,
+      parameterAllowList: ["FIELD"],
+      parameterDenyList: ["d7"],
+      parameterMaskPatterns: ["D8"],
+      parameterMaskValue: "missing",
+      maxParameterCount: 9,
+      maxParameterValueLength: 11
+    },
+    defs
+  );
+  assert.equal(
+    tooltip.value,
+    "**Parameters:** field1=missing, field2=missing, field3=missing, field4=missing, field5=missing, field6=missing, field8=missing, field9=visible ..."
+  );
+  assert.doesNotMatch(tooltip.value, /PRIVATE/);
 });

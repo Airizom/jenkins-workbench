@@ -11,7 +11,7 @@ const REVISION_FIELDS =
   "_class,lastBuiltRevision[SHA1],remoteUrls,revision[_class,pullHash,mergeHash,head[sourceOwner,sourceRepo,checkoutStrategy]]";
 const BUILD_ACTION_CAUSE_FIELD =
   "causes[_class,shortDescription,userId,userName,upstreamProject,upstreamUrl,upstreamBuild]";
-const BUILD_ACTION_PARAMETER_FIELD = "parameters[name,value]";
+const BUILD_ACTION_PARAMETER_FIELD = "parameters[_class,name,value,type,sensitive,isSensitive]";
 const BUILD_MANAGEMENT_FIELDS =
   "number,url,queueId,result,building,keepLog,displayName,description";
 
@@ -77,7 +77,7 @@ function panelTree(panel: NonNullable<JenkinsBuildDetailsOptions["panel"]>, offs
     case "live":
       return `${PANEL_IDENTITY},${PANEL_LIVE_FIELDS},actions[${PANEL_ACTION_FIELDS}]`;
     case "parameters":
-      return `${PANEL_IDENTITY},actions[_class,parameters[_class,name,value,type,sensitive,isSensitive]]`;
+      return `${PANEL_IDENTITY},actions[_class,${BUILD_ACTION_PARAMETER_FIELD}]`;
     case "changes":
       return `${PANEL_IDENTITY},${panelChanges(true, range)}${offset ? "" : `,actions[_class,${PANEL_CHECKOUT_FIELDS}]`}`;
     case "artifacts":

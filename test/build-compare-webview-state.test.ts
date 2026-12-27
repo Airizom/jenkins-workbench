@@ -249,6 +249,25 @@ describe("resolveCompareSectionNavChip", () => {
     });
   });
 
+  it("counts uncomparable parameter rows separately from confirmed differences", () => {
+    const model = createModel({
+      parameters: {
+        status: "available",
+        summaryLabel: "",
+        items: [
+          { name: "INPUT", changeType: "notCompared", baselineValue: "***", targetValue: "***" }
+        ],
+        unchangedCount: 0
+      }
+    });
+    assert.equal(resolveCompareSectionNavChip("parameters", model).text, "1 not compared");
+    model.parameters.items.push({ name: "MODE", changeType: "added", targetValue: "fast" });
+    assert.equal(
+      resolveCompareSectionNavChip("parameters", model).text,
+      "1 changed, 1 not compared"
+    );
+  });
+
   it("states what parameter and commit counts mean", () => {
     const model = createModel({
       parameters: {
@@ -383,4 +402,29 @@ describe("resolveCompareSectionNavChip", () => {
       tone: "failure"
     });
   });
+});
+
+it("accepts the initial parameter section only for its document revision", async () => {
+  const { parseBuildCompareOutgoingMessage } = await import(
+    "../src/panels/buildCompare/shared/BuildComparePanelMessages"
+  );
+  const state = createBuildCompareState(createModel({ revision: 4 }));
+  const parameters = {
+    status: "available",
+    summaryLabel: "1 not compared",
+    items: [{ name: "FIELD", changeType: "notCompared", baselineValue: "***", targetValue: "***" }],
+    unchangedCount: 0
+  };
+  const message = parseBuildCompareOutgoingMessage({
+    type: "updateParameterSection",
+    revision: 4,
+    parameters
+  });
+  assert.ok(message?.type === "updateParameterSection");
+  assert.deepEqual(buildCompareReducer(state, message).model.parameters, parameters);
+  assert.equal(buildCompareReducer(state, { ...message, revision: 3 }), state);
+  assert.equal(
+    parseBuildCompareOutgoingMessage({ ...message, parameters: { ...parameters, items: [null] } }),
+    undefined
+  );
 });

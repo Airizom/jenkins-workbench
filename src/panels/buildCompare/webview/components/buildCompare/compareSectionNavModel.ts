@@ -118,8 +118,13 @@ export function resolveCompareSectionNavChip(
   switch (id) {
     case "tests":
       return resolveTestsChip(model.tests);
-    case "parameters":
-      return { text: `${model.parameters.items.length} changed`, tone: "neutral" };
+    case "parameters": {
+      const { items } = model.parameters;
+      const skipped = items.filter((item) => item.changeType === "notCompared").length;
+      const changed = items.length - skipped;
+      const parts = [changed > 0 && `${changed} changed`, skipped > 0 && `${skipped} not compared`];
+      return { text: parts.filter(Boolean).join(", "), tone: "neutral" };
+    }
     case "source": {
       const { fileCount, commitCount, selectedId } = model.source;
       if (!selectedId) return { text: "select repository", tone: "muted" };
