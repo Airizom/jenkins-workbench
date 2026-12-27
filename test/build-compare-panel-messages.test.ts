@@ -1,3 +1,4 @@
+import { initialSourceModel } from "../src/panels/buildCompare/shared/SourceChanges";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { compareSectionStatuses } from "../src/panels/buildCompare/shared/BuildCompareContracts";
@@ -33,6 +34,7 @@ function createBuild(number: number): Record<string, unknown> {
 function createModel() {
   return {
     title: "Build Compare",
+    source: initialSourceModel(),
     baseline: createBuild(1),
     target: createBuild(2),
     tests: {

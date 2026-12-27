@@ -8,9 +8,12 @@ import {
   validateEnvironmentScopedPanelState
 } from "../../shared/webview/WebviewPanelState";
 
+import type { SourceLayout, SourceView } from "./SourceChanges";
+
 const BUILD_COMPARE_SECTION_IDS = [
   "tests",
   "parameters",
+  "source",
   "changesets",
   "stages",
   "console"
@@ -24,6 +27,8 @@ export type BuildCompareSectionId = (typeof BUILD_COMPARE_SECTION_IDS)[number];
  * recorded explicitly.
  */
 export interface BuildComparePanelUiState {
+  sourceView?: SourceView;
+  sourceLayout?: SourceLayout;
   collapsedSections?: BuildCompareSectionId[];
   expandedSections?: BuildCompareSectionId[];
 }
@@ -119,6 +124,12 @@ export function normalizeBuildComparePanelUiState(value: unknown): BuildCompareP
     (id) => !collapsedSections.includes(id)
   );
   return {
+    ...((value.sourceView === "commits" || value.sourceView === "files") && {
+      sourceView: value.sourceView
+    }),
+    ...((value.sourceLayout === "flat" || value.sourceLayout === "tree") && {
+      sourceLayout: value.sourceLayout
+    }),
     ...(collapsedSections.length > 0 ? { collapsedSections } : {}),
     ...(expandedSections.length > 0 ? { expandedSections } : {})
   };

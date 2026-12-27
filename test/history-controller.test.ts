@@ -334,7 +334,13 @@ describe("history panel coordination", () => {
       status: "available",
       custom: true,
       jobUrl,
-      build: { number: 7, url: "https://internal/job/main/7/", result: "SUCCESS", building: false }
+      build: {
+        number: 7,
+        timestamp: 123,
+        url: "https://internal/job/main/7/",
+        result: "SUCCESS",
+        building: false
+      }
     });
     h.controller.setContext(environment, `${environment.url}job/a/`);
     await vi.waitFor(() => expect(h.latest().baseline?.build).toBeDefined());
@@ -353,6 +359,7 @@ describe("history panel coordination", () => {
         `${environment.url}job/a/`
       )
     );
+    expect(h.compare.mock.calls[0][3].get(`${jobUrl}7/`).timestamp).toBe(123);
     h.controller.dispose();
   });
 

@@ -56,6 +56,7 @@ export function useCollapsedSections(): {
     }
     persistedRef.current = overrides;
     writeBuildCompareUiState({
+      ...readBuildCompareUiState(),
       collapsedSections: [...overrides.collapsed],
       expandedSections: [...overrides.expanded]
     });

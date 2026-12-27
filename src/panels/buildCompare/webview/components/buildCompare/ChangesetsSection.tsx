@@ -14,7 +14,7 @@ export function ChangesetsSection({
   const hasItems = section.baselineItems.length > 0 || section.targetItems.length > 0;
   return (
     <SectionCard
-      title="Commits"
+      title="Jenkins Changelog"
       summary={section.summaryLabel}
       detail={section.detail}
       status={section.status}

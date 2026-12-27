@@ -3,6 +3,15 @@ import type { BuildCompareViewModel } from "../../../src/panels/buildCompare/sha
 const regression: BuildCompareViewModel = {
   access: "sameJob",
   revision: 1,
+  source: {
+    generation: 1,
+    status: "unavailable",
+    summaryLabel: "Open a local Git checkout with a matching remote, then retry.",
+    repositories: [],
+    notices: [],
+    commits: [],
+    files: []
+  },
   title: "Compare web-app » main #1481 with #1482",
   baseline: {
     roleLabel: "Baseline",

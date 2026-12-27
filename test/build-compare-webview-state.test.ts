@@ -45,6 +45,15 @@ function createModel(overrides: Partial<BuildCompareViewModel> = {}): BuildCompa
       unchangedCount: 0
     },
     parameters: { status: "empty", summaryLabel: "", items: [], unchangedCount: 0 },
+    source: {
+      status: "unavailable",
+      summaryLabel: "Cannot compare",
+      generation: 0,
+      notices: [],
+      files: [],
+      commits: [],
+      repositories: []
+    },
     changesets: { status: "empty", summaryLabel: "", baselineItems: [], targetItems: [] },
     stages: { status: "empty", summaryLabel: "", items: [] },
     console: { status: "loading", summaryLabel: "", baselineLines: [], targetLines: [] },
@@ -54,6 +63,24 @@ function createModel(overrides: Partial<BuildCompareViewModel> = {}): BuildCompa
 }
 
 describe("buildCompareReducer", () => {
+  it("accepts source updates only for the current revision and a newer generation", () => {
+    const model = createModel({ revision: 7 });
+    const state = createBuildCompareState(model);
+    const update = {
+      type: "updateSourceChanges",
+      revision: 7,
+      source: { ...model.source, generation: 3 }
+    } as const;
+    const changed = buildCompareReducer(state, update);
+    assert.equal(changed.model.source, update.source);
+    assert.equal(changed.model.console, model.console);
+    assert.equal(buildCompareReducer(changed, update), changed);
+    assert.equal(
+      buildCompareReducer(changed, { ...update, source: { ...update.source, generation: 2 } }),
+      changed
+    );
+    assert.equal(buildCompareReducer(state, { ...update, revision: 6 }), state);
+  });
   it("ignores overlapping actions and clears a cancelled operation without a toast or error", () => {
     const state = createBuildCompareState(createModel());
     const pending = buildCompareReducer(state, { type: "startAction", action: "target" });
@@ -118,6 +145,21 @@ describe("buildCompareReducer", () => {
 });
 
 describe("normalizeBuildComparePanelUiState", () => {
+  it("persists source view and layout choices while discarding stale action data", () => {
+    const ui = {
+      sourceLayout: "tree",
+      sourceView: "files",
+      collapsedSections: ["source", "changesets"]
+    };
+    assert.deepEqual(
+      normalizeBuildComparePanelUiState({ ...ui, selectedId: "secret", query: "old" }),
+      ui
+    );
+    assert.deepEqual(
+      normalizeBuildComparePanelUiState({ sourceLayout: "bogus", sourceView: "command" }),
+      {}
+    );
+  });
   it("keeps only known, unique section ids", () => {
     assert.deepEqual(
       normalizeBuildComparePanelUiState({

@@ -22,6 +22,7 @@ import {
 } from "./components/buildCompare/compareSectionNavModel";
 import { ParameterDiffSection } from "./components/buildCompare/ParameterDiffSection";
 import { StageTimingSection } from "./components/buildCompare/StageTimingSection";
+import { SourceChangesSection } from "./components/buildCompare/source/SourceChangesSection";
 import { TestDiffSection } from "./components/buildCompare/TestDiffSection";
 import { useBuildCompareMessages } from "./hooks/useBuildCompareMessages";
 import { useCollapsedSections } from "./hooks/useCollapsedSections";
@@ -38,6 +39,7 @@ const { useEffect, useReducer, useRef } = React;
 const SECTION_ORDER: BuildCompareSectionId[] = [
   "tests",
   "parameters",
+  "source",
   "changesets",
   "stages",
   "console"
@@ -109,6 +111,19 @@ function ComparisonActionError({
   );
 }
 
+function sectionErrors(model: BuildCompareViewModel) {
+  // Each failed section explains itself in place; the banner only names them
+  // so the same message is not shown twice.
+  const failedSectionTitles = SECTION_ORDER.filter(
+    (id) => id !== "source" && model[id].status === "error"
+  ).map((id) => COMPARE_SECTION_TITLES[id]);
+  return failedSectionTitles.length > 0
+    ? [
+        `${SECTION_LIST_FORMAT.format(failedSectionTitles)} could not be compared. Each section below explains why.`
+      ]
+    : [];
+}
+
 export function BuildCompareApp({ initialState }: { initialState: BuildCompareViewModel }) {
   const [state, dispatch] = useReducer(buildCompareReducer, initialState, createBuildCompareState);
   const { model, busyAction, actionError, completedAction, replacing } = state;
@@ -141,7 +156,7 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
   };
 
   const disclosure = (id: BuildCompareSectionId) => ({
-    open: isOpen(id, !QUIET_STATUSES.has(model[id].status)),
+    open: isOpen(id, id === "source" || !QUIET_STATUSES.has(model[id].status)),
     onOpenChange: (open: boolean) => setOpen(id, open)
   });
 
@@ -151,6 +166,22 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
   const sectionContent: Record<BuildCompareSectionId, React.ReactNode> = {
     tests: <TestDiffSection pairKey={pairKey} section={model.tests} {...disclosure("tests")} />,
     parameters: <ParameterDiffSection section={model.parameters} {...disclosure("parameters")} />,
+    source: (
+      <SourceChangesSection
+        section={model.source}
+        busy={pending || model.revision === undefined}
+        request={(request) => {
+          if (!pending && model.revision !== undefined)
+            postMessage({
+              type: "sourceAction",
+              revision: model.revision,
+              generation: model.source.generation,
+              request
+            });
+        }}
+        {...disclosure("source")}
+      />
+    ),
     changesets: <ChangesetsSection section={model.changesets} {...disclosure("changesets")} />,
     stages: <StageTimingSection section={model.stages} {...disclosure("stages")} />,
     console: (
@@ -165,22 +196,15 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
     )
   };
 
-  // Each failed section explains itself in place; the banner only names them
-  // so the same message is not shown twice.
-  const failedSectionTitles = SECTION_ORDER.filter((id) => model[id].status === "error").map(
-    (id) => COMPARE_SECTION_TITLES[id]
-  );
-  const sectionErrors =
-    failedSectionTitles.length > 0
-      ? [
-          `${SECTION_LIST_FORMAT.format(failedSectionTitles)} could not be compared. Each section below explains why.`
-        ]
-      : [];
-  const isLoading = SECTION_ORDER.some((id) => model[id].status === "loading");
+  // Source Changes has independent loading, errors and retry controls.
+  const isLoading = SECTION_ORDER.some((id) => id !== "source" && model[id].status === "loading");
   // The console scan runs after the rest of the comparison and can take a while;
   // it must not lock Refresh or Swap (both restart it anyway).
   const actionsBusy =
-    pending || SECTION_ORDER.some((id) => id !== "console" && model[id].status === "loading");
+    pending ||
+    SECTION_ORDER.some(
+      (id) => id !== "source" && id !== "console" && model[id].status === "loading"
+    );
   const busy = isLoading || pending;
 
   const navItems: CompareSectionNavItem[] = SECTION_ORDER.map((id) => ({
@@ -218,7 +242,7 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
           runAction={runAction}
         />
         <PanelErrorList
-          errors={[...model.errors, ...sectionErrors]}
+          errors={[...model.errors, ...sectionErrors(model)]}
           title="Comparison errors"
           className="flex flex-col gap-1"
           onRetry={actionsBusy ? undefined : () => runAction("refresh")}

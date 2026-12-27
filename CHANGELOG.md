@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- feat(build-compare): inspect Git commits and changed files between verified build revisions in **Source Changes**. Open read-only historical diffs in VS Code and review each build’s **Jenkins Changelog** separately.
+
 ## [1.78.0] - 2026-12-26
 
 ### Added

@@ -63,6 +63,7 @@ export interface BuildActionGuard {
 
 export interface BuildSourceObservation {
   number: number;
+  timestamp?: number;
   queueId?: number;
   building?: boolean;
   result?: string;

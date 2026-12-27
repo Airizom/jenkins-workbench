@@ -43,6 +43,7 @@ function selectedTarget(state: BuildDetailsPanelState): BuildActionTarget | unde
     isBuilding: run.completed ? false : details.building,
     result: run.result ?? details.result,
     queueId: run.queueId,
+    ...(run.timestamp && { timestamp: run.timestamp }),
     pipeline: className ? isPipelineRun(className) : state.currentPipelineRun ? true : undefined
   };
 }

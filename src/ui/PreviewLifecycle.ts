@@ -91,7 +91,7 @@ function onPreviewTabsClosed(uri: vscode.Uri, release: () => void): vscode.Dispo
   });
 }
 
-function isUriOpenInTabs(uri: vscode.Uri): boolean {
+export function isUriOpenInTabs(uri: vscode.Uri): boolean {
   return vscode.window.tabGroups.all.some((group) =>
     group.tabs.some((tab) => tabReferencesUri(tab, uri))
   );

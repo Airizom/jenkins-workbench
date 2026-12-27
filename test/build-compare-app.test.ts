@@ -55,6 +55,15 @@ function createState(
       items: [],
       unchangedCount: 0
     },
+    source: {
+      status: "unavailable",
+      summaryLabel: "Cannot compare",
+      generation: 0,
+      notices: [],
+      files: [],
+      commits: [],
+      repositories: []
+    },
     changesets: {
       status: status("changesets"),
       summaryLabel: "Changes",
@@ -117,7 +126,7 @@ describe("BuildCompareApp global loading state", () => {
 
     assert.match(html, /Tests<span[^>]*>·<\/span><span[^>]*>no data</);
     assert.match(html, /Parameters<span[^>]*>·<\/span><span[^>]*>no changes</);
-    assert.match(html, /Commits<span[^>]*>·<\/span><span[^>]*>error</);
+    assert.match(html, /Jenkins Changelog<span[^>]*>·<\/span><span[^>]*>error</);
   });
 
   it("nests each expandable section's disclosure button inside its heading", () => {
@@ -129,7 +138,7 @@ describe("BuildCompareApp global loading state", () => {
       /<h3[^>]*><button[^>]*aria-describedby="[^"]+"[^>]*>.*?Tests<\/span><\/button><\/h3>/
     );
     // Sections with nothing to show render a plain heading instead of a dead toggle.
-    for (const title of ["Parameters", "Commits", "Stages", "Console"]) {
+    for (const title of ["Parameters", "Jenkins Changelog", "Stages", "Console"]) {
       assert.match(html, new RegExp(`<h3[^>]*><span[^>]*>${title}</span></h3>`));
     }
   });
@@ -150,6 +159,19 @@ describe("BuildCompareApp global loading state", () => {
     assert.equal(isGloballyLoading(html), true);
   });
 
+  it("places source changes before the Jenkins changelog without blocking swap and refresh", () => {
+    const model = createState({});
+    model.source.status = "loading";
+    const html = render(model);
+    assert.ok(
+      html.indexOf("Source Changes") >= 0 &&
+        html.indexOf("Source Changes") < html.indexOf("Jenkins Changelog")
+    );
+    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="Refresh comparison"/);
+    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="Swap sides"/);
+    model.source.status = "error";
+    assert.doesNotMatch(render(model), /Source Changes could not be compared/);
+  });
   it("disables Refresh and Swap while other sections are still loading", () => {
     const html = render(createState({ tests: "loading" }));
 

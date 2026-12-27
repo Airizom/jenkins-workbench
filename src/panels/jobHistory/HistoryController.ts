@@ -519,8 +519,20 @@ export class HistoryController {
         reverse ? second.url : first.url,
         reverse ? first.url : second.url,
         new Map([
-          [first.url, selectedBuildRun(older)],
-          [second.url, selectedBuildRun(newer)]
+          [
+            first.url,
+            {
+              ...selectedBuildRun(older),
+              ...(isBuildTimestamp(older.timestamp) && { timestamp: older.timestamp })
+            }
+          ],
+          [
+            second.url,
+            {
+              ...selectedBuildRun(newer),
+              ...(isBuildTimestamp(newer.timestamp) && { timestamp: newer.timestamp })
+            }
+          ]
         ]),
         sameJob ? undefined : jobUrl
       );

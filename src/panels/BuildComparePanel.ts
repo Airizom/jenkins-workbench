@@ -24,6 +24,7 @@ import {
   isBuildComparePanelState,
   updateBuildComparePanelState
 } from "./buildCompare/shared/BuildComparePanelWebviewState";
+import { isSourceAction } from "./buildCompare/shared/SourceChanges";
 import { disposePanelResources } from "./shared/PanelRuntimeHelpers";
 import { getWebviewAssetsRoot } from "./shared/webview/WebviewAssets";
 import {
@@ -187,7 +188,13 @@ export class BuildComparePanel {
         if (isRefreshBuildCompareMessage(message) && message.revision === revision) {
           void this.run("refresh");
         } else if (revision !== undefined) {
-          if (isSwapBuildsMessage(message) && message.revision === revision) {
+          if (
+            isSourceAction(message) &&
+            message.revision === revision &&
+            this.current(this.pair.environment)
+          ) {
+            this.controller.handleSourceAction(message);
+          } else if (isSwapBuildsMessage(message) && message.revision === revision) {
             void this.swapBuilds();
           } else if (isOpenBuildDetailsMessage(message) && message.revision === revision) {
             void this.openBuildDetails(message.side);

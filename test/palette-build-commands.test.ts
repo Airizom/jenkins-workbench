@@ -763,11 +763,26 @@ describe("comparison and sharing", () => {
     expect(browserSignInAllowed()).toBe(true);
   });
 
+  it("keeps a pinned target timestamp when changing the baseline", async () => {
+    const { palette, getBuildsForJob } = setup(/#6$/);
+    getBuildsForJob.mockResolvedValue([run(8, { queueId: undefined }), run(6)]);
+    const pair = comparisonPair(
+      buildTarget(job, run(7)),
+      buildTarget(job, run(8, { timestamp: 120, queueId: undefined }))
+    );
+    const next = await new BuildComparisonSelection(palette).change(
+      pair,
+      "baseline",
+      new AbortController().signal
+    );
+    expect(next?.expectedRuns?.get(run(8).url)?.timestamp).toBe(120);
+  });
+
   it("retains queue evidence learned while choosing a new target", async () => {
     const { palette, getBuildDetails } = setup(/#9$/);
     getBuildDetails.mockResolvedValueOnce(run(7, { queueId: undefined }));
     const pair = comparisonPair(
-      buildTarget(job, run(7, { queueId: undefined })),
+      buildTarget(job, run(7, { queueId: undefined, timestamp: 123 })),
       buildTarget(job, run(8))
     );
     const next = await new BuildComparisonSelection(palette).change(
@@ -775,7 +790,7 @@ describe("comparison and sharing", () => {
       "target",
       new AbortController().signal
     );
-    expect(next?.expectedRuns?.get(run(7).url)?.queueId).toBe(2007);
+    expect(next?.expectedRuns?.get(run(7).url)).toMatchObject({ queueId: 2007, timestamp: 123 });
   });
 
   it("selects a replacement when a retained baseline was recycled", async () => {

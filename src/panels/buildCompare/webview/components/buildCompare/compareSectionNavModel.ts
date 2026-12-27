@@ -17,7 +17,8 @@ export interface CompareSectionNavChip {
 export const COMPARE_SECTION_TITLES: Record<BuildCompareSectionId, string> = {
   tests: "Tests",
   parameters: "Parameters",
-  changesets: "Commits",
+  source: "Source Changes",
+  changesets: "Jenkins Changelog",
   stages: "Stages",
   console: "Console"
 };
@@ -119,6 +120,16 @@ export function resolveCompareSectionNavChip(
       return resolveTestsChip(model.tests);
     case "parameters":
       return { text: `${model.parameters.items.length} changed`, tone: "neutral" };
+    case "source": {
+      const { fileCount, commitCount, selectedId } = model.source;
+      if (!selectedId) return { text: "select repository", tone: "muted" };
+      if (fileCount !== undefined && (fileCount > 0 || !commitCount))
+        return { text: plural(fileCount, "file"), tone: "neutral" };
+      return {
+        text: commitCount !== undefined ? plural(commitCount, "commit") : "partial",
+        tone: "neutral"
+      };
+    }
     case "changesets":
       return resolveChangesetsChip(model.changesets);
     case "stages":

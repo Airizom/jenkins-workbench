@@ -10,10 +10,12 @@ import { LoadTokenTracker } from "../shared/PanelRuntimeHelpers";
 import { createNonce } from "../shared/webview/WebviewNonce";
 import type { BuildCompareOptions, BuildCompareRunExpectations } from "./BuildCompareOptions";
 import { BuildComparePanelView } from "./BuildComparePanelView";
+import { type SourceRuns, sourceRun, sourceRuns } from "./BuildCompareSourceRuns";
 import {
   loadBuildCompareConsoleViewModel,
   loadBuildCompareViewModel
 } from "./BuildCompareViewModel";
+import { SourceChangesCoordinator } from "./SourceChangesCoordinator";
 import type {
   BuildCompareConsoleSectionViewModel,
   BuildCompareViewModel
@@ -23,6 +25,7 @@ import type {
   UpdateBuildCompareMessage
 } from "./shared/BuildComparePanelMessages";
 import type { BuildComparePanelSerializedState } from "./shared/BuildComparePanelWebviewState";
+import type { SourceActionMessage } from "./shared/SourceChanges";
 
 export interface BuildComparePanelLoadOptions {
   label?: string;
@@ -71,9 +74,27 @@ export class BuildComparePanelController {
   private consoleRead?: AbortController;
   private loadedConsoleSection?: BuildCompareConsoleSectionViewModel;
   private hasRenderedComparison = false;
-  private ready = false;
   private committedUpdate?: UpdateBuildCompareMessage;
   private pendingNotice?: BuildCompareOutgoingMessage;
+  private ready = false;
+  private source?: SourceChangesCoordinator;
+  private preferredRepository?: string;
+  private sourcePair?: readonly string[];
+
+  private pairMatches(baseline: string, target: string) {
+    return this.sourcePair?.includes(baseline) && this.sourcePair.includes(target);
+  }
+
+  handleSourceAction(message: SourceActionMessage) {
+    this.source?.handle(message);
+  }
+
+  private commitSource(source: SourceChangesCoordinator, preserve = false) {
+    this.preferredRepository = preserve ? this.source?.repository : undefined;
+    this.source?.dispose();
+    this.source = source;
+    if (this.ready) source.ready(this.preferredRepository);
+  }
 
   constructor(
     private readonly panel: vscode.WebviewPanel,
@@ -91,6 +112,8 @@ export class BuildComparePanelController {
   private resetComparison() {
     const token = this.loadTokenTracker.next();
     this.consoleRead?.abort();
+    this.source?.dispose();
+    this.source = undefined;
     this.consoleLoadToken = undefined;
     this.loadedConsoleSection = undefined;
     this.hasRenderedComparison = false;
@@ -122,6 +145,7 @@ export class BuildComparePanelController {
       if (replacement) await this.post(replacement);
       const notice = this.pendingNotice;
       if (notice && (await this.post(notice))) this.pendingNotice = undefined;
+      this.source?.ready(this.preferredRepository);
       if (this.loadedConsoleSection)
         await this.post({
           type: "updateConsoleSection",
@@ -168,8 +192,9 @@ export class BuildComparePanelController {
     }
 
     let model: BuildCompareViewModel;
+    let source: SourceChangesCoordinator;
     try {
-      model = await this.loadModel(
+      ({ model, source } = await this.loadModel(
         token,
         backend,
         compareOptions,
@@ -177,7 +202,7 @@ export class BuildComparePanelController {
         baselineBuildUrl,
         targetBuildUrl,
         options
-      );
+      ));
     } catch (error) {
       if (!this.loadTokenTracker.isCurrent(token)) {
         return { status: "ok" };
@@ -203,6 +228,8 @@ export class BuildComparePanelController {
     });
     this.hasRenderedComparison = true;
     this.consoleLoadToken = token;
+    this.commitSource(source);
+    this.sourcePair = [baselineBuildUrl, targetBuildUrl];
     void this.loadConsoleSection(
       token,
       backend,
@@ -229,6 +256,7 @@ export class BuildComparePanelController {
   ): Promise<boolean> {
     const token = this.loadTokenTracker.next();
 
+    this.source?.cancelAction();
     const active = () =>
       !this.disposed && !options.signal?.aborted && this.loadTokenTracker.isCurrent(token);
     if (options.external) {
@@ -242,8 +270,9 @@ export class BuildComparePanelController {
       if (!active()) return false;
     }
     let model: BuildCompareViewModel;
+    let source: SourceChangesCoordinator;
     try {
-      model = await this.loadModel(
+      ({ model, source } = await this.loadModel(
         token,
         backend,
         compareOptions,
@@ -251,7 +280,7 @@ export class BuildComparePanelController {
         baselineBuildUrl,
         targetBuildUrl,
         options
-      );
+      ));
     } catch (error) {
       return this.deliver(async () => {
         if (!active()) return false;
@@ -303,6 +332,11 @@ export class BuildComparePanelController {
       this.consoleLoadToken = token;
       this.loadedConsoleSection = undefined;
       options.commit?.(update.panelState);
+      this.commitSource(
+        source,
+        !options.external && this.pairMatches(baselineBuildUrl, targetBuildUrl)
+      );
+      this.sourcePair = [baselineBuildUrl, targetBuildUrl];
       this.view.setTitle(
         options.label ?? `${model.baseline.displayName} vs ${model.target.displayName}`
       );
@@ -342,9 +376,32 @@ export class BuildComparePanelController {
       this.loadTokenTracker.isCurrent(token) &&
       !options?.signal?.aborted &&
       (options?.isCurrent?.() ?? true);
+    let runs: SourceRuns | undefined;
     const model = await withoutBrowserSignIn(() =>
       loadBuildCompareViewModel(backend, {
         expectedRuns,
+        onVerifiedPair: (baseline, target) => {
+          try {
+            runs = sourceRuns(
+              sourceRun(
+                backend,
+                environment,
+                baselineBuildUrl,
+                baseline,
+                expectedRuns?.get(baselineBuildUrl)
+              ),
+              sourceRun(
+                backend,
+                environment,
+                targetBuildUrl,
+                target,
+                expectedRuns?.get(targetBuildUrl)
+              )
+            );
+          } catch {
+            // Invalid SCM metadata must never block the Jenkins comparison.
+          }
+        },
         historyJobUrl: options?.historyJobUrl,
         authorizeHistoryOwner: options?.authorizeHistoryOwner,
         isCurrent,
@@ -366,7 +423,15 @@ export class BuildComparePanelController {
         // Unknown or unverified pairs never enable the ad hoc selection actions.
       }
     }
-    return model;
+    const source = new SourceChangesCoordinator(
+      token,
+      runs,
+      () => !this.disposed && this.revision === token && (options?.isCurrent?.() ?? true),
+      (message) => {
+        void this.post(message);
+      }
+    );
+    return { model, source };
   }
 
   private async loadConsoleSection(

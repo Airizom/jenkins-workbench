@@ -159,6 +159,18 @@ Automatic history discovery searches up to the latest **500 summaries** in pages
 
 In **Actions…**, change either side, use the previous or last successful shortcut, open either run in Build Details, or [copy a comparison link](#comparison-links). Changing the target keeps an eligible baseline and prompts for another when needed. Cancelling or failing to load a replacement leaves the current comparison available. **Swap sides** explicitly reverses the displayed differences.
 
+##### Git changes between builds
+
+**Source Changes** compares the two revisions Jenkins checked out. For example, comparing builds #425 and #428 includes commits introduced through #426 and #427. **Jenkins Changelog** keeps the separate lists Jenkins recorded for #425 and #428. Those lists can omit intermediate commits.
+
+Open the matching local repository in a trusted workspace. Workbench starts the comparison automatically for one matching checkout. Choose a repository when several match, then choose a local checkout if you have multiple clones. Each repository needs a full, unambiguous checkout SHA on both builds. For pull requests that tested a merge, Workbench uses the tested merge commit and identifies the source SHA separately when available.
+
+- **Commits** shows commits reachable from the target and absent from the baseline (`baseline..target`), including merge commits. Search by author, message or SHA. Expand a commit to read its message, copy its SHA, or open it on GitHub.com, GitLab.com or Bitbucket.org.
+- **Changed Files** compares the exact trees at the two revisions. Search either path of a rename, filter by status, switch between a list and folders, or copy a relative path. Select a file to open a read-only VS Code diff with the baseline on the left. An added or deleted file has a blank side. Binary files show sizes and blob IDs. Line totals exclude binary files.
+- When the baseline is **not an ancestor** of the target, files can also reflect changes made only on the baseline branch. A file can differ even if the commit list is empty. **Swap sides** reverses the tree comparison and recalculates which commits are unique to the new target.
+
+Workbench uses VS Code’s selected Git executable and local objects only. It disables lazy fetching, external diff programs and text conversion. It leaves the checkout, branches, index and working files untouched. File contents load only when you open a diff. The comparison displays up to 500 commits and 5,000 files. Search covers the displayed data. Git output is limited to 4 MiB per command, with 15 seconds per command and 45 seconds per comparison. Text diffs allow 2 MiB per side. Large comparisons can have incomplete rename detection or unavailable statistics.
+
 ![Build Compare panel contrasting two branch builds: one new test failure, one still failing, three added tests, commits, a regressed stage, and a diverging console.](docs/images/compare.png)
 
 #### Related Builds
@@ -1021,6 +1033,13 @@ Select **Verify certificates (recommended)** to restore verification. Changing t
 - Adjust `jobSearchConcurrency` based on your Jenkins server capacity
 - Increase `jobSearchBackoffBaseMs` if you see rate limiting
 - Large Jenkins instances may take longer to index
+
+### Source Changes Is Unavailable
+
+- Check workspace trust, the built-in Git extension and support for `git --no-lazy-fetch`. Open a local clone whose remote matches the repository Jenkins checked out.
+- Check **Build Details → Changes** for both runs. Missing, conflicting or ambiguous checkout evidence cannot be resolved from branch names, changelog entries or the current workspace revision.
+- Make both commits and their objects available locally, then retry Source Changes. A temporary PR merge may exist only on the Jenkins agent. Shallow clones can show exact file differences while commit history is unavailable.
+- For time or output limits, try a closer pair of builds. Other comparison sections remain available independently.
 
 ### Build Diagnostics Do Not Open Source
 

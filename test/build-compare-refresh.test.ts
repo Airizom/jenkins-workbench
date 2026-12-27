@@ -205,6 +205,7 @@ describe("BuildComparePanelController.refresh", () => {
     vi.spyOn(backend.status, "getBuildDetails").mockImplementation(async (_, url) => ({
       number: url === BASELINE_URL ? 1 : 2,
       url,
+      timestamp: url === BASELINE_URL ? 123 : undefined,
       queueId: url === BASELINE_URL ? queueId : 54,
       building: false,
       result: "SUCCESS"
@@ -216,7 +217,7 @@ describe("BuildComparePanelController.refresh", () => {
     vi.spyOn(BuildComparePanelView.prototype, "renderModel").mockImplementation(() => {});
     const expectedRuns = new Map([
       [BASELINE_URL, { buildNumber: 1, completion: {} }],
-      [TARGET_URL, { buildNumber: 2, completion: {} }]
+      [TARGET_URL, { buildNumber: 2, timestamp: 456, completion: {} }]
     ]);
     if (!seeded) expectedRuns.clear();
     try {
@@ -225,11 +226,13 @@ describe("BuildComparePanelController.refresh", () => {
       });
       assert.deepEqual(expectedRuns.get(BASELINE_URL), {
         buildNumber: 1,
+        timestamp: 123,
         queueId: 53,
         completion: { result: "SUCCESS" }
       });
       assert.deepEqual(expectedRuns.get(TARGET_URL), {
         buildNumber: 2,
+        ...(seeded && { timestamp: 456 }),
         queueId: 54,
         completion: { result: "SUCCESS" }
       });
@@ -299,7 +302,10 @@ describe("BuildComparePanelController.refresh", () => {
       assert.equal(updates.length, 1);
       assert.equal(updates[0].console.status, "available");
       await controller.handleWebviewReady();
-      assert.deepEqual(posted.at(-1), updates[0]);
+      assert.deepEqual(
+        messages.filter((message) => message.type === "updateConsoleSection"),
+        [updates[0], updates[0]]
+      );
     }
   );
 
@@ -321,7 +327,10 @@ describe("BuildComparePanelController.refresh", () => {
     await completeConsole();
     assert.equal(posted.length, messageCount);
     await controller.handleWebviewReady();
-    assert.deepEqual(posted.at(-1), updates[0]);
+    assert.deepEqual(
+      messages.filter((message) => message.type === "updateConsoleSection"),
+      [updates[0], updates[0]]
+    );
   });
 
   it("posts the new comparison instead of reloading the webview", async () => {

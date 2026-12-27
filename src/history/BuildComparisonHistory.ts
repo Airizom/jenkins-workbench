@@ -6,6 +6,7 @@ import {
   type BuildActionGuard,
   buildResultsCompatible,
   isBuildQueueId,
+  isBuildTimestamp,
   matchesBuildActionRun,
   observeBuildSource
 } from "../shared/build/BuildCompletionEvidence";
@@ -69,6 +70,7 @@ export function mergeBuildObservation(previous: JenkinsBuild | undefined, build:
   if (!evidence) throw new ComparisonBuildChangedError(build.number);
   return {
     ...build,
+    ...(isBuildTimestamp(previous.timestamp) && { timestamp: previous.timestamp }),
     queueId: evidence.queueId,
     building: evidence.isBuilding,
     result: evidence.result

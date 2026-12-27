@@ -18,6 +18,7 @@ import type {
 import { copyComparisonLink } from "../../services/links/ComparisonShareLinks";
 import {
   type BuildActionGuard,
+  isBuildTimestamp,
   observeBuildSource
 } from "../../shared/build/BuildCompletionEvidence";
 import { type PickerFlow, selectionError } from "../../ui/PickerFlow";
@@ -43,7 +44,9 @@ function reconcileRun(known: BuildActionTarget, candidate: BuildActionTarget) {
     building: candidate.isBuilding,
     result: candidate.result
   });
-  return evidence && { ...candidate, ...evidence };
+  return (
+    evidence && { ...candidate, ...evidence, timestamp: known.timestamp ?? candidate.timestamp }
+  );
 }
 
 /** A corrected input can still have supplied evidence about either side.
@@ -58,7 +61,7 @@ function verifiedPair(
     const evidence = observed && observeBuildSource(run, observed);
     if (cache?.excluded?.has(run.buildNumber) || (observed && !evidence))
       throw new ComparisonBuildChangedError(run.buildNumber);
-    return { ...run, ...evidence };
+    return { ...run, ...evidence, timestamp: run.timestamp ?? observed?.timestamp };
   };
   return comparisonPair(verify(baseline), verify(target));
 }
@@ -144,6 +147,7 @@ export class BuildComparisonSelection {
         number: run.buildNumber,
         url: run.buildUrl,
         queueId: run.queueId,
+        timestamp: run.timestamp,
         building: run.isBuilding,
         result: run.result
       });
@@ -303,7 +307,12 @@ export class BuildComparisonSelection {
       if (!observed) return true;
       const evidence = observeBuildSource(target, observed);
       if (!evidence) return false;
-      target = { ...target, ...evidence };
+      target = {
+        ...target,
+        ...evidence,
+        ...(isBuildTimestamp(observed.timestamp) &&
+          !target.timestamp && { timestamp: observed.timestamp })
+      };
       return true;
     };
     const current = () => ({

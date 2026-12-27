@@ -32,6 +32,7 @@ export interface BuildActionTarget {
   readonly jobNameHint?: string;
   readonly isBuilding: boolean | undefined;
   readonly queueId?: number;
+  readonly timestamp?: number;
   readonly result?: string;
   readonly pipeline?: boolean;
 }
@@ -99,6 +100,7 @@ export function treeBuildActionTarget(
     jobNameHint,
     isBuilding: treeBuildingState(item),
     result: item.result,
+    ...(item.timestamp && { timestamp: item.timestamp }),
     queueId,
     jobUrl: parseBuildUrl(buildUrl, environment.url)?.jobUrl,
     label: resolveTreeItemLabel(item) ?? `#${buildNumber}`

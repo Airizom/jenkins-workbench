@@ -4,6 +4,7 @@ import type {
   BuildCompareViewModel
 } from "../../shared/BuildCompareContracts";
 import type { ComparisonAction } from "../../shared/BuildComparePanelMessages";
+import type { SourceUpdateMessage } from "../../shared/SourceChanges";
 
 /** Host round trips the webview starts; the header disables both while one runs. */
 export type BuildCompareBusyAction = "refresh" | "swap" | ComparisonAction;
@@ -25,6 +26,7 @@ export interface BuildCompareState {
 }
 
 export type BuildCompareAction =
+  | SourceUpdateMessage
   | { type: "updateConsoleSection"; console: BuildCompareConsoleSectionViewModel }
   | { type: "replacementStarted" }
   | { type: "replaceComparison"; model: BuildCompareViewModel; external?: boolean }
@@ -41,6 +43,13 @@ export function buildCompareReducer(
   action: BuildCompareAction
 ): BuildCompareState {
   switch (action.type) {
+    case "updateSourceChanges":
+      if (
+        action.revision !== state.model.revision ||
+        action.source.generation <= state.model.source.generation
+      )
+        return state;
+      return { ...state, model: { ...state.model, source: action.source } };
     case "updateConsoleSection":
       return { ...state, model: { ...state.model, console: action.console } };
     case "replacementStarted":

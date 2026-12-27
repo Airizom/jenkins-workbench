@@ -1,6 +1,7 @@
 import type { JenkinsChangesetViewModel } from "../../../jenkins/changesets/JenkinsChangesetViewModel";
 import type { BuildHeaderViewModel } from "../../../shared/build/BuildHeaderLabels";
 import type { StatusVisualTone } from "../../shared/TestStatusStyles";
+import type { SourceChangesModel } from "./SourceChanges";
 
 export const compareSectionStatuses = [
   "loading",
@@ -141,6 +142,7 @@ export interface BuildCompareViewModel {
   target: BuildCompareBuildViewModel;
   tests: BuildCompareTestsSectionViewModel;
   parameters: BuildCompareParametersSectionViewModel;
+  source: SourceChangesModel;
   changesets: BuildCompareChangesetsSectionViewModel;
   stages: BuildCompareStagesSectionViewModel;
   console: BuildCompareConsoleSectionViewModel;

@@ -19,7 +19,9 @@ const api = {
 };
 const getGitApi = vi.fn(async () => api);
 const run =
-  vi.fn<(path: string, args: string[], options: { cwd: string }) => Promise<{ stdout: string }>>();
+  vi.fn<
+    (path: string, args: string[], options: { cwd: string }) => Promise<{ stdout: string | Buffer }>
+  >();
 const disposeProvider = vi.fn();
 const disposeListener = vi.fn();
 const workspace = {
@@ -161,5 +163,116 @@ describe("local build revisions", () => {
     await openLocalRevision(repository, sha, "history", vi.fn(), abort.signal);
     expect(run).toHaveBeenCalledTimes(3);
     expect(window.showTextDocument).not.toHaveBeenCalled();
+  });
+});
+
+const { createGitReader, localGit, selectRepository } = await import("../src/git/LocalGit");
+
+async function reader(signal = new AbortController().signal) {
+  const git = await localGit(signal);
+  return createGitReader(git, git.repositories[0], repository, vi.fn(), signal);
+}
+
+describe("local comparison Git reader", () => {
+  it("requires trust before activating Git and an absolute executable", async () => {
+    workspace.isTrusted = false;
+    await expect(localGit()).rejects.toThrow(/trusted workspace/);
+    expect(getGitApi).not.toHaveBeenCalled();
+    workspace.isTrusted = true;
+    getGitApi.mockResolvedValueOnce({ ...api, git: { path: "git" } });
+    await expect(localGit()).rejects.toThrow(/Git is unavailable/);
+    getGitApi.mockRejectedValueOnce(new Error("secret"));
+    await expect(localGit()).rejects.toThrow(/Git is unavailable/);
+    await expect(selectRepository(await localGit(), "github.com/other/project")).rejects.toThrow(
+      /No matching local repository/
+    );
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("rechecks repository membership and executable selection after reads", async () => {
+    const git = await reader();
+    run.mockReset().mockImplementationOnce(async () => {
+      api.repositories = [];
+      return { stdout: sha };
+    });
+    await expect(git.verify(sha)).rejects.toThrow(/repository changed/);
+    api.repositories = [matched("/work")];
+    const path = api.git.path;
+    try {
+      api.git.path = resolve("/some/other/git");
+      expect(git.check).toThrow(/executable changed/);
+    } finally {
+      api.git.path = path;
+    }
+    workspace.isTrusted = false;
+    expect(git.check).toThrow(/trusted workspace/);
+  });
+
+  it("rejects malformed revisions before execution and mismatched full IDs", async () => {
+    const git = await reader();
+    await expect(git.verify("--help")).rejects.toThrow(/Invalid Git revision/);
+    await expect(git.isAncestor(sha.slice(0, 12), sha)).rejects.toThrow(/Invalid Git revision/);
+    expect(run).not.toHaveBeenCalled();
+    await expect(git.verify(sha + "a".repeat(24))).rejects.toThrow(/exact commit/);
+  });
+
+  it("distinguishes a negative ancestry result from a failed read", async () => {
+    const git = await reader();
+    run.mockRejectedValueOnce({ code: 1 });
+    run.mockRejectedValueOnce({ code: 128, stderr: "private" });
+    await expect(git.isAncestor(parent, sha)).resolves.toBe(true);
+    await expect(git.isAncestor(sha, parent)).resolves.toBe(false);
+    await expect(git.isAncestor(parent, sha)).rejects.toThrow(/could not read/);
+    expect(run.mock.calls[0][1].slice(-4)).toEqual(["merge-base", "--is-ancestor", parent, sha]);
+  });
+
+  it.each([
+    [{ killed: true }, "timeout"],
+    [{ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "limit"],
+    [{ code: "ENOENT" }, "unavailable"],
+    [{ code: 129 }, "unavailable"],
+    [{ code: 128 }, "missing"]
+  ] as const)("sanitizes process failures %o", async (error, code) => {
+    const git = await reader();
+    run.mockReset().mockRejectedValue({ ...error, message: "secret", stderr: "secret" });
+    const failure = git.verify(sha);
+    await expect(failure).rejects.toMatchObject({
+      code,
+      message: expect.not.stringContaining("secret")
+    });
+  });
+
+  it("bounds output and execution, discards inherited Git overrides and preserves binary data", async () => {
+    vi.stubEnv("GIT_DIR", "/other-directory");
+    vi.stubEnv("GIT_CONFIG_COUNT", "9");
+    try {
+      const signal = new AbortController().signal;
+      const git = await reader(signal);
+      const bytes = Buffer.from([0, 13, 128, 255]);
+      run.mockReset().mockResolvedValue({ stdout: bytes });
+      expect(await git.bytes("cat-file", "blob", sha)).toEqual(bytes);
+      const [path, args, options] = run.mock.calls[0];
+      expect(path).toBe(api.git.path);
+      expect(args).toEqual(
+        expect.arrayContaining([
+          "--no-lazy-fetch",
+          "--no-pager",
+          "--no-replace-objects",
+          "core.fsmonitor=false"
+        ])
+      );
+      expect(options).toMatchObject({
+        signal,
+        cwd: "/work",
+        encoding: "buffer",
+        timeout: 15000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "" }
+      });
+      expect(options).not.toHaveProperty("env.GIT_DIR");
+      expect(options).not.toHaveProperty("env.GIT_CONFIG_COUNT");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

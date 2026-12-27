@@ -19,7 +19,11 @@ import {
   resolveBuildMutationTarget
 } from "../../jenkins/urls";
 import type { PipelineNodeSelection } from "../../panels/BuildDetailsPanelLauncher";
-import { isBuildQueueId, observeBuildSource } from "../../shared/build/BuildCompletionEvidence";
+import {
+  isBuildQueueId,
+  isBuildTimestamp,
+  observeBuildSource
+} from "../../shared/build/BuildCompletionEvidence";
 import type { PickerFlow } from "../../ui/PickerFlow";
 import type { BuildActionTarget, JenkinsJobTarget } from "../build/BuildCommandTargets";
 import {
@@ -50,6 +54,7 @@ export function buildTarget(job: JenkinsJobTarget, run: JenkinsBuild): PickedBui
     label: `${job.label} #${run.number} · ${displayEnvironment(job.environment)}`,
     isBuilding: run.building,
     result: run.result,
+    ...(isBuildTimestamp(run.timestamp) && { timestamp: run.timestamp }),
     queueId: isBuildQueueId(run.queueId) ? run.queueId : undefined,
     sourceUrlKind: "configured"
   };
@@ -214,6 +219,7 @@ export async function readComparisonNumber(
       number,
       url: build.buildUrl,
       queueId: build.queueId,
+      timestamp: build.timestamp,
       building: build.isBuilding,
       result: build.result
     });

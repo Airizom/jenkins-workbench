@@ -9,6 +9,7 @@ import {
   type BuildComparePanelSerializedState,
   isBuildComparePanelState
 } from "./BuildComparePanelWebviewState";
+import { isSourceModel, type SourceActionMessage, type SourceUpdateMessage } from "./SourceChanges";
 
 const comparisonActions = [
   "baseline",
@@ -77,10 +78,12 @@ export interface BuildCompareRefreshFailedMessage {
 export type BuildCompareOutgoingMessage =
   | { type: "comparisonActionEnded"; revision: number }
   | { type: "replacementStarted"; revision: number }
+  | SourceUpdateMessage
   | UpdateConsoleSectionMessage
   | UpdateBuildCompareMessage
   | BuildCompareRefreshFailedMessage;
 export type BuildCompareIncomingMessage =
+  | SourceActionMessage
   | ComparisonActionMessage
   | SwapBuildsMessage
   | OpenBuildDetailsMessage
@@ -116,6 +119,8 @@ export function parseBuildCompareOutgoingMessage(
       return isRevision(record.revision)
         ? { type: record.type, revision: record.revision }
         : undefined;
+    case "updateSourceChanges":
+      return parseSourceUpdate(record);
     case "updateConsoleSection":
       return isBuildCompareConsoleSectionViewModel(record.console)
         ? { type: "updateConsoleSection", console: record.console, ...revision }
@@ -129,6 +134,12 @@ export function parseBuildCompareOutgoingMessage(
     default:
       return undefined;
   }
+}
+
+function parseSourceUpdate(record: Record<string, unknown>): SourceUpdateMessage | undefined {
+  return isRevision(record.revision) && isSourceModel(record.source)
+    ? { type: "updateSourceChanges", revision: record.revision, source: record.source }
+    : undefined;
 }
 
 function parseComparisonUpdate(
@@ -191,7 +202,7 @@ function isBuildCompareViewModelShape(value: unknown): value is BuildCompareView
       return false;
     }
   }
-  return isBuildCompareConsoleSectionViewModel(value.console);
+  return isSourceModel(value.source) && isBuildCompareConsoleSectionViewModel(value.console);
 }
 
 function isBuildShape(value: unknown): boolean {

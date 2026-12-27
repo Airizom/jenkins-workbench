@@ -2,7 +2,11 @@ import { completionTime } from "../../history/HistoryAnalysis";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import { normalizeJenkinsUrlForComparison, resolveBuildMutationTarget } from "../../jenkins/urls";
-import { isBuildQueueId, matchesSelectedRun } from "../../shared/build/BuildCompletionEvidence";
+import {
+  isBuildQueueId,
+  isBuildTimestamp,
+  matchesSelectedRun
+} from "../../shared/build/BuildCompletionEvidence";
 import type { BuildInspectionBackend as BuildCompareBackend } from "../shared/backend/BuildInspectionBackend";
 import { buildChangesetsSection } from "./BuildCompareChangesetsSection";
 import {
@@ -17,8 +21,10 @@ import { buildBuildViewModel } from "./BuildCompareSectionShared";
 import { buildStagesSection } from "./BuildCompareStagesSection";
 import { buildTestsSection } from "./BuildCompareTestsSection";
 import type { BuildCompareViewModel } from "./shared/BuildCompareContracts";
+import { initialSourceModel } from "./shared/SourceChanges";
 
 interface BuildCompareLoadOptions {
+  onVerifiedPair?: (baseline: JenkinsBuildDetails, target: JenkinsBuildDetails) => void;
   compareOptions: BuildCompareOptions;
   environment: JenkinsEnvironmentRef;
   expectedRuns?: BuildCompareRunExpectations;
@@ -29,7 +35,7 @@ interface BuildCompareLoadOptions {
   authorizeHistoryOwner?: (owner: string) => Promise<boolean>;
 }
 
-function matchesRunIdentity(
+export function matchesRunIdentity(
   environment: JenkinsEnvironmentRef,
   url: string,
   buildNumber: number,
@@ -56,6 +62,11 @@ function matchesRunIdentity(
   );
 }
 
+function pinnedTimestamp(previous?: number, observed?: number) {
+  const timestamp = isBuildTimestamp(previous) ? previous : observed;
+  return isBuildTimestamp(timestamp) ? { timestamp } : {};
+}
+
 function pinRunEvidence(
   options: BuildCompareLoadOptions,
   url: string,
@@ -67,6 +78,7 @@ function pinRunEvidence(
     hasQueue && isBuildQueueId(expected.queueId) && details.queueId !== expected.queueId;
   options.expectedRuns?.set(url, {
     ...expected,
+    ...pinnedTimestamp(expected.timestamp, details.timestamp),
     queueId: expected.queueId ?? (hasQueue ? details.queueId : undefined),
     ...(conflict && { requireQueueId: true }),
     ...(!expected.completion?.result &&
@@ -188,11 +200,15 @@ export async function loadBuildCompareViewModel(
       targetDetails,
       options.compareOptions.parameterRedaction
     ),
+    source: initialSourceModel(),
     changesets: buildChangesetsSection(baselineDetails, targetDetails),
     stages: buildStagesSection(baselineWorkflowRun, targetWorkflowRun),
     console: createLoadingConsoleComparisonSection(),
     errors: []
   };
+
+  // Capture original selection constraints before promoting partial details.
+  options.onVerifiedPair?.(baselineDetails, targetDetails);
 
   // Only a successful, current pair establishes trusted completion.
   if (options.expectedRuns && options.isCurrent?.() !== false) {
@@ -205,6 +221,7 @@ export async function loadBuildCompareViewModel(
       const previous = options.expectedRuns.get(url);
       options.expectedRuns.set(url, {
         buildNumber: details.number,
+        ...pinnedTimestamp(previous?.timestamp, details.timestamp),
         queueId: isBuildQueueId(details.queueId) ? details.queueId : previous?.queueId,
         completion:
           details.building === false

@@ -8,6 +8,7 @@ import {
   resolveLiteralBuildZeroUrl
 } from "../../jenkins/urls";
 import type { BuildComparePanelLaunchRequest } from "../../panels/BuildComparePanelLauncher";
+import { isBuildTimestamp } from "../../shared/build/BuildCompletionEvidence";
 import type { BuildActionTarget } from "./BuildCommandTargets";
 
 export const MISSING_JOB = "The selected build URL could not be resolved to its Jenkins job.";
@@ -33,7 +34,12 @@ export function comparisonRun(target: BuildActionTarget) {
     ...run,
     jobUrl,
     canonicalJobUrl: new URL("../", run.identity).href,
-    expectation: { buildNumber, queueId: target.queueId, completion: { result: target.result } }
+    expectation: {
+      buildNumber,
+      queueId: target.queueId,
+      ...(isBuildTimestamp(target.timestamp) && { timestamp: target.timestamp }),
+      completion: { result: target.result }
+    }
   };
 }
 
@@ -106,6 +112,7 @@ export function comparisonSides(pair: BuildComparePanelLaunchRequest) {
       label: `${jobNameHint} #${expected.buildNumber}`,
       isBuilding: false,
       queueId: expected.queueId,
+      timestamp: expected.timestamp,
       result: expected.completion.result
     };
   }

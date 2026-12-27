@@ -40,6 +40,9 @@ function reduceBuildCompareMessage(
     case "comparisonActionEnded":
       dispatch({ type: "actionEnded" });
       return;
+    case "updateSourceChanges":
+      dispatch(message);
+      return;
     case "updateConsoleSection":
       dispatch({ type: "updateConsoleSection", console: message.console });
       return;
