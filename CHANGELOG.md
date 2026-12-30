@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.79.2] - 2026-12-30
+
+### Fixed
+
+- fix: save job configuration and build description drafts before closing them after submission. Keep the editor open if saving fails or the draft contains newer edits.
+- fix: show decoded branch names in labels while preserving the original Jenkins job URLs.
+- fix(history): keep the stage matrix at the same scroll position when **Job History → Stages** refreshes.
+
+### Changed
+
+- refactor: share queue fields, checkout metadata and configuration readers across Jenkins workflows, and reuse pipeline step filters and console follow behavior across panels.
+
 ## [1.79.1] - 2026-12-27
 
 ### Security
