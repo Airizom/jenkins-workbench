@@ -130,6 +130,34 @@ describe("NodeAgentLogController", () => {
     controller.dispose();
   });
 
+  it("reuses the log on empty polls and clears it on an empty reset", async () => {
+    const { controller, reader, state } = setup();
+    reader.mockResolvedValueOnce(logResult("tail", 10, false, true));
+    controller.setVisible(true);
+    controller.setActive(true);
+    await settle();
+
+    reader.mockResolvedValueOnce({ ...logResult("", 20), catchingUp: true });
+    const encode = vi.spyOn(Buffer, "from");
+    try {
+      await vi.advanceTimersByTimeAsync(3_000);
+      assert.ok(!encode.mock.calls.some(([input]) => input === "tail"));
+    } finally {
+      encode.mockRestore();
+    }
+    assert.equal(state().text, "tail");
+    assert.equal(state().omitted, true);
+    assert.equal(state().loading, false);
+    assert.equal(state().catchingUp, true);
+
+    reader.mockResolvedValueOnce(logResult("", 0, true));
+    await vi.advanceTimersByTimeAsync(3_000);
+    assert.equal(reader.mock.calls[2][0].start, 20);
+    assert.equal(state().text, "");
+    assert.equal(state().omitted, false);
+    controller.dispose();
+  });
+
   it("replaces output after a remote reset and records truncation", async () => {
     const { controller, reader, state } = setup();
     controller.setVisible(true);

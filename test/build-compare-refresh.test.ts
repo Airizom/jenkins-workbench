@@ -8,7 +8,10 @@ import type {
   BuildComparePanelLaunchRequest,
   BuildComparePanelLauncherOptions
 } from "../src/panels/BuildComparePanelLauncher";
-import { restoreComparison } from "../src/panels/buildCompare/BuildCompareRestore";
+import {
+  authorizeHistoryOwner,
+  restoreComparison
+} from "../src/panels/buildCompare/BuildCompareRestore";
 import { BuildComparePanel } from "../src/panels/BuildComparePanel";
 import type { BuildCompareOptions } from "../src/panels/buildCompare/BuildCompareOptions";
 import { BuildComparePanelController } from "../src/panels/buildCompare/BuildComparePanelController";
@@ -1201,6 +1204,31 @@ describe("editing the committed comparison", () => {
       assert.ok(!resolve.mock.calls.some(([, url]) => url === hint));
     }
   });
+  it.each(["match", "wrong owner", "wrong baseline", "superseded"])(
+    "checks history relationships during restoration and reciprocal authorization (%s)",
+    async (scenario) => {
+      const owner = new URL("../", branchUrl).href;
+      const state = { ...panelState, targetBuildUrl: branchUrl };
+      const pair = { ...state, environment: ENVIRONMENT, historyJobUrl: job };
+      let active = true;
+      const current = () => active;
+      const resolve = vi.fn(async () => {
+        active = scenario !== "superseded";
+        return {
+          ownerUrl: scenario === "wrong owner" ? job : owner,
+          baselineUrl: scenario === "wrong baseline" ? owner : job
+        };
+      });
+      const matches = scenario === "match";
+      const restored = await restoreComparison(ENVIRONMENT, state, resolve, current);
+      assert.equal(restored?.historyJobUrl, matches ? owner : undefined);
+      if (scenario === "superseded") assert.equal(resolve.mock.calls.length, 1);
+
+      active = true;
+      assert.equal(await authorizeHistoryOwner(pair, owner, resolve, current), matches);
+      assert.equal(pair.historyJobUrl, matches ? owner : job);
+    }
+  );
   it("verifies both orientations of a saved cross-job relationship and rejects unrelated jobs", async () => {
     const state = { ...panelState, baselineBuildUrl: branchUrl };
     const result = await restoreComparison(

@@ -84,7 +84,10 @@ function resolvePanelAssets(
     return resolveWebviewAssets(panel.webview, extensionUri, entryName);
   } catch {
     if (errorOptions) {
-      assignWebviewPanelManifestErrorHtml(panel, extensionUri, entryName, errorOptions);
+      assignWebviewPanelManifestErrorHtml(panel, extensionUri, entryName, {
+        ...errorOptions,
+        styleUris: []
+      });
     }
     return undefined;
   }

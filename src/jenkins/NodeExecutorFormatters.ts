@@ -14,6 +14,14 @@ export function formatExecutorStatusLabel(isIdle: boolean): string {
   return isIdle ? "Idle" : "Busy";
 }
 
+export function isExecutorBusy(executor: JenkinsNodeExecutor): boolean {
+  return (
+    executor.currentExecutable != null ||
+    executor.currentWorkUnit != null ||
+    executor.idle === false
+  );
+}
+
 export function buildBaseNodeExecutorSummaries(
   executors: JenkinsNodeExecutor[] | undefined,
   labelPrefix: string
@@ -24,7 +32,7 @@ export function buildBaseNodeExecutorSummaries(
 
   return executors.map((executor, index) => {
     const work = executor.currentExecutable ?? executor.currentWorkUnit ?? undefined;
-    const isIdle = !work && executor.idle !== false;
+    const isIdle = !isExecutorBusy(executor);
     const fallbackLabel = `${labelPrefix} ${index + 1}`;
 
     return {

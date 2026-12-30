@@ -103,6 +103,41 @@ const AUTH_HEADER = "Basic dXNlcjp0b2tlbg==";
 const CUSTOM_HEADERS = { Cookie: "session=abc", "X-Auth-Token": "secret" };
 
 describe("redirect credential forwarding", () => {
+  it("restores JSON and stream Accept defaults after a cross-origin redirect", async () => {
+    const seen: http.IncomingHttpHeaders[] = [];
+    const target = await startServer((req, res) => {
+      seen.push(req.headers);
+      res.end("{}");
+    });
+    const origin = await startServer((req, res) => {
+      seen.push(req.headers);
+      res.writeHead(302, { Location: target.url });
+      res.end();
+    });
+
+    try {
+      const options = {
+        parseJson: true,
+        headers: { Accept: "text/plain" },
+        authHeader: AUTH_HEADER
+      };
+      await request(origin.url, options);
+      await text((await requestJenkinsStream(origin.url, options)).stream);
+      assert.deepEqual(
+        seen.map(({ accept, authorization }) => [accept, authorization]),
+        [
+          ["text/plain", AUTH_HEADER],
+          ["application/json", undefined],
+          ["text/plain", AUTH_HEADER],
+          ["*/*", undefined]
+        ]
+      );
+    } finally {
+      await origin.close();
+      await target.close();
+    }
+  });
+
   it("strips auth headers and cookies when following a cross-origin redirect", async () => {
     let targetHeaders: http.IncomingHttpHeaders | undefined;
     const target = await startServer((req, res) => {

@@ -63,28 +63,27 @@ export function mapJenkinsBuildResult(result?: string): JenkinsTaskRunResult {
   const normalized = result?.trim().toUpperCase();
   switch (normalized) {
     case "SUCCESS":
-      return resultFor(JENKINS_TASK_EXIT_CODES.success, "success", normalized);
+      return resultFor("success", normalized);
     case "UNSTABLE":
-      return resultFor(JENKINS_TASK_EXIT_CODES.unstable, "unstable", normalized);
+      return resultFor("unstable", normalized);
     case "FAILURE":
     case "FAILED":
     case "ERROR":
-      return resultFor(JENKINS_TASK_EXIT_CODES.failure, "failure", normalized);
+      return resultFor("failure", normalized);
     case "NOT_BUILT":
-      return resultFor(JENKINS_TASK_EXIT_CODES.notBuilt, "notBuilt", normalized);
+      return resultFor("notBuilt", normalized);
     case "ABORTED":
-      return resultFor(JENKINS_TASK_EXIT_CODES.aborted, "aborted", normalized);
+      return resultFor("aborted", normalized);
     default:
-      return resultFor(JENKINS_TASK_EXIT_CODES.error, "error", normalized);
+      return resultFor("error", normalized);
   }
 }
 
 function resultFor(
-  exitCode: number,
-  outcome: JenkinsTaskRunResult["outcome"],
+  outcome: keyof typeof JENKINS_TASK_EXIT_CODES,
   jenkinsResult?: string
 ): JenkinsTaskRunResult {
-  return { exitCode, outcome, jenkinsResult };
+  return { exitCode: JENKINS_TASK_EXIT_CODES[outcome], outcome, jenkinsResult };
 }
 
 export function buildUrlFor(jobUrl: string, buildNumber: number): string {

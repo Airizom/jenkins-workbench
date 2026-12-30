@@ -6,6 +6,7 @@ import {
   isSameEnvironmentRecordsRef,
   NO_RECORDS_COPIED
 } from "./EnvironmentRecordCopy";
+import type { EnvironmentRecordStore } from "./EnvironmentRecordParticipant";
 import type { EnvironmentScope } from "./JenkinsEnvironmentStore";
 import { createSerialTaskQueue } from "./SerialTaskQueue";
 import { getScopedMemento } from "./StorageScope";
@@ -28,13 +29,37 @@ export function mergeScopedJobEntryMetadata<TEntry extends ScopedJobStoreEntry>(
   };
 }
 
-export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> {
+function collectJobUrls(
+  entries: readonly ScopedJobStoreEntry[],
+  environmentId: string
+): Set<string> {
+  const urls = new Set<string>();
+  for (const entry of entries) {
+    if (entry.environmentId === environmentId) urls.add(entry.jobUrl);
+  }
+  return urls;
+}
+
+export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry>
+  implements EnvironmentRecordStore
+{
   private readonly mutationQueue = createSerialTaskQueue();
 
   protected constructor(
     protected readonly context: vscode.ExtensionContext,
     private readonly storageKey: string
   ) {}
+
+  copyEnvironmentRecords(
+    from: EnvironmentRecordsRef,
+    to: EnvironmentRecordsRef
+  ): Promise<EnvironmentRecordsCopy> {
+    return this.copyForEnvironment(from, to);
+  }
+
+  removeEnvironmentRecords(ref: EnvironmentRecordsRef): Promise<void> {
+    return this.removeForEnvironment(ref.scope, ref.environmentId);
+  }
 
   protected async listWithScope<TPublic extends TEntry & { scope: EnvironmentScope }>(
     toScoped: (scope: EnvironmentScope, entry: TEntry) => TPublic
@@ -48,10 +73,7 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
   }
 
   protected async getJobUrls(scope: EnvironmentScope, environmentId: string): Promise<Set<string>> {
-    const entries = this.readEntries(scope);
-    return new Set(
-      entries.filter((entry) => entry.environmentId === environmentId).map((entry) => entry.jobUrl)
-    );
+    return collectJobUrls(this.readEntries(scope), environmentId);
   }
 
   protected async isTracked(
@@ -147,10 +169,11 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
 
     return this.mutationQueue(() =>
       this.removeMatchingEntries(scope, (entry) => {
+        if (this.usesExactJobUrls) {
+          return entry.environmentId === environmentId && jobUrls.has(entry.jobUrl);
+        }
         for (const jobUrl of jobUrls) {
-          if (this.isSameJob(entry, { environmentId, jobUrl })) {
-            return true;
-          }
+          if (this.isSameJob(entry, { environmentId, jobUrl })) return true;
         }
         return false;
       })
@@ -294,16 +317,23 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
     }
     return this.mutationQueue(async () => {
       const targetEntries = this.readEntries(to.scope);
+      const targetUrls = this.usesExactJobUrls
+        ? collectJobUrls(targetEntries, to.environmentId)
+        : undefined;
       const copied: TEntry[] = [];
       for (const entry of this.readEntries(from.scope)) {
+        if (entry.environmentId !== from.environmentId) continue;
         const copy = { ...entry, environmentId: to.environmentId };
-        if (
-          entry.environmentId === from.environmentId &&
-          !targetEntries.some((existing) => this.isSameJob(existing, copy)) &&
-          !copied.some((existing) => this.isSameJob(existing, copy))
+        if (targetUrls) {
+          if (targetUrls.has(entry.jobUrl)) continue;
+          targetUrls.add(entry.jobUrl);
+        } else if (
+          targetEntries.some((existing) => this.isSameJob(existing, copy)) ||
+          copied.some((existing) => this.isSameJob(existing, copy))
         ) {
-          copied.push(copy);
+          continue;
         }
+        copied.push(copy);
       }
       if (copied.length === 0) {
         return NO_RECORDS_COPIED;
@@ -317,6 +347,11 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry> 
         }
       };
     });
+  }
+
+  // An overridden comparator may consider different URL strings equivalent.
+  private get usesExactJobUrls(): boolean {
+    return this.isSameJob === JenkinsScopedJobStore.prototype.isSameJob;
   }
 
   protected isSameJob(entry: TEntry, other: { environmentId: string; jobUrl: string }): boolean {

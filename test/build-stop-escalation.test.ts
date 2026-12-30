@@ -296,6 +296,22 @@ describe("BuildStopEscalation", () => {
     );
   });
 
+  it("polls and escalates only running builds on their configured routes", async () => {
+    const h = harness({ 1: { className: PIPELINE, building: true } });
+    const env = { ...environment, url: "https://public/job/" };
+    const item: BuildActionTarget = {
+      ...build(1, env),
+      buildUrl: `${env.url}custom-runs/job/demo/1/`,
+      sourceUrlKind: "configured"
+    };
+    warning.mockResolvedValueOnce("Terminate");
+    await settle(h.escalation.followUp("stop", [item, { ...build(2, env), isBuilding: false }]));
+    for (const call of h.getBuildStopState.mock.calls) {
+      assert.deepEqual(call, [env, item.buildUrl]);
+    }
+    assert.deepEqual(h.runAction.mock.calls, [["terminate", [item], { confirmed: true }]]);
+  });
+
   it("polls the exact proxy-reported folder build and its distinct same-number sibling", async () => {
     const h = harness({ 7: { className: PIPELINE, building: false } });
     const env = { ...environment, url: "https://public/job/" };

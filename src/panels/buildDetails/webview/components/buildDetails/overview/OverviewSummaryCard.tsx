@@ -1,15 +1,15 @@
 import type * as React from "react";
 import { ResultBadge } from "../../../../../shared/webview/components/ResultBadge";
-import { Button } from "../../../../../shared/webview/components/ui/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle
 } from "../../../../../shared/webview/components/ui/card";
-import { GaugeIcon, TerminalIcon, WorkflowIcon } from "../../../../../shared/webview/icons";
+import { GaugeIcon } from "../../../../../shared/webview/icons";
 import type { BuildDetailsTab } from "../../../hooks/useBuildDetailsTabs";
 import { BuildDetailsMetaFields } from "../BuildDetailsMetaFields";
+import { OverviewNavigation } from "./OverviewNavigation";
 
 type OverviewSummaryCardProps = {
   resultLabel: string;
@@ -32,7 +32,6 @@ export function OverviewSummaryCard({
   hasPipelineStages,
   onNavigateTab
 }: OverviewSummaryCardProps): React.JSX.Element {
-  const isRunning = resultClass === "running";
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-2 pb-3">
@@ -51,22 +50,9 @@ export function OverviewSummaryCard({
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         />
         <p className="text-xs text-muted-foreground">
-          {isRunning
-            ? "Tests, coverage, changes, and artifacts appear here as the build reports them."
-            : "This build reported no tests, coverage, changes, or artifacts."}
+          This build reported no tests, coverage, changes, or artifacts.
         </p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={() => onNavigateTab("console")}>
-            <TerminalIcon className="h-3.5 w-3.5" />
-            View console
-          </Button>
-          {hasPipelineStages ? (
-            <Button variant="secondary" size="sm" onClick={() => onNavigateTab("pipeline")}>
-              <WorkflowIcon className="h-3.5 w-3.5" />
-              View pipeline
-            </Button>
-          ) : null}
-        </div>
+        <OverviewNavigation hasPipelineStages={hasPipelineStages} onNavigateTab={onNavigateTab} />
       </CardContent>
     </Card>
   );

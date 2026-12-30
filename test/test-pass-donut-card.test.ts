@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type { BuildTestsSummaryViewModel } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
 import { TestPassDonutCard } from "../src/panels/buildDetails/webview/components/buildDetails/overview/TestPassDonutCard";
+import * as testResults from "../src/panels/buildDetails/webview/components/buildDetails/testResults/testResultsUtils";
 import {
   describeTestOutcome,
   formatPassRate
@@ -26,6 +27,19 @@ function summary(overrides: Partial<BuildTestsSummaryViewModel>): BuildTestsSumm
 }
 
 describe("TestPassDonutCard", () => {
+  it("skips the distribution calculation for failed and empty runs", () => {
+    const distribution = vi.spyOn(testResults, "getTestDistribution");
+    try {
+      const empty = summary({ totalCount: 0, failedCount: 0, passedCount: 0 });
+      for (const run of [summary({}), empty]) {
+        renderToStaticMarkup(createElement(TestPassDonutCard, { summary: run }));
+      }
+      assert.equal(distribution.mock.calls.length, 0);
+    } finally {
+      distribution.mockRestore();
+    }
+  });
+
   it("shows the skipped count in the ring when every test was skipped", () => {
     const html = renderToStaticMarkup(
       createElement(TestPassDonutCard, {

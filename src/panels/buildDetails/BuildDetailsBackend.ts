@@ -5,10 +5,10 @@ import type {
   JenkinsPipelineRestartRuntimeSurface
 } from "../../jenkins/JenkinsDataServiceRuntimeSurfaces";
 import {
-  BuildInspectionBackendAdapter,
   type BuildInspectionConsoleBackend,
   type BuildInspectionStatusBackend,
-  type BuildInspectionTestsBackend
+  type BuildInspectionTestsBackend,
+  createBuildInspectionBackend
 } from "../shared/backend/BuildInspectionBackend";
 
 export type {
@@ -51,7 +51,7 @@ export class BuildDetailsBackendAdapter implements BuildDetailsBackend {
   constructor(readonly inspection: JenkinsDataService) {
     const dataService = this.inspection;
     this.relationships = dataService;
-    const backend = new BuildInspectionBackendAdapter(dataService);
+    const backend = createBuildInspectionBackend(dataService);
     this.status = {
       // Panel reads establish the current run at a permalink or a recycled numbered URL.
       getBuildDetails: (environment, url, options) =>

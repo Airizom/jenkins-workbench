@@ -22,19 +22,14 @@ function reduceNodeDetailsMessage(
       dispatch({ type: "updateNodeAgentLog", payload: message.payload });
       break;
     case "copyNodeAgentLogResult":
-      if (message.success) {
-        toast({
-          title: "Copied",
-          description: "Displayed agent log copied to clipboard.",
-          variant: "success"
-        });
-      }
-      break;
     case "copyNodeJsonResult":
       if (message.success) {
         toast({
           title: "Copied",
-          description: "Node JSON copied to clipboard.",
+          description:
+            message.type === "copyNodeAgentLogResult"
+              ? "Displayed agent log copied to clipboard."
+              : "Node JSON copied to clipboard.",
           variant: "success"
         });
       }

@@ -187,7 +187,7 @@ function enabledBuiltInParsers(
 ): ReadonlySet<BuiltInDiagnosticParserId> {
   const enabled = new Set(builtIns ?? BROAD_CORE_DIAGNOSTIC_PARSERS);
   for (const matcher of customMatchers) {
-    if (matcher.base) {
+    if (matcher.base && matcher.patterns.length === 0) {
       enabled.add(matcher.base);
     }
   }

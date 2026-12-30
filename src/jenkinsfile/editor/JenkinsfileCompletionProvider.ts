@@ -343,7 +343,7 @@ function createLibraryMemberItem(
     ? new vscode.MarkdownString(member.documentation)
     : undefined;
   item.insertText = isMethod
-    ? new vscode.SnippetString(`${escapeSnippetText(member.name)}($0)`)
+    ? new vscode.SnippetString().appendText(`${member.name}(`).appendTabstop(0).appendText(")")
     : member.name;
   item.sortText = `b:${member.name}`;
   return item;
@@ -371,10 +371,6 @@ function describeLibraryRoot(rootUri: string): string {
   } catch {
     return rootUri;
   }
-}
-
-function escapeSnippetText(value: string): string {
-  return value.replace(/[$}\\]/g, "\\$&");
 }
 
 function buildStepSnippet(step: JenkinsfileStepDefinition): vscode.SnippetString {

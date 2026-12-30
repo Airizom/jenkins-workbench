@@ -1,7 +1,6 @@
 import { LIMITS } from "../../../git/GitLimits";
 import { isPlainRecord } from "../../../shared/runtimeGuards";
-import type { CompareSectionBaseViewModel } from "./BuildCompareContracts";
-import { type CompareSectionStatus, compareSectionStatuses } from "./BuildCompareContracts";
+import { type CompareSectionBaseViewModel, isSectionBaseShape } from "./BuildCompareContracts";
 
 export type SourceView = "commits" | "files";
 export type SourceLayout = "flat" | "tree";
@@ -16,9 +15,12 @@ export interface SourceCommit {
   web: boolean;
 }
 
+const sourceFileStatuses = ["added", "deleted", "modified", "renamed", "typeChanged"] as const;
+type SourceFileStatus = (typeof sourceFileStatuses)[number];
+
 export interface SourceFile {
   id: string;
-  status: "added" | "deleted" | "modified" | "renamed" | "typeChanged";
+  status: SourceFileStatus;
   path: string;
   oldPath?: string;
   additions?: number;
@@ -126,10 +128,8 @@ function optionalText(value: unknown) {
 
 export function isSourceModel(value: unknown): value is SourceChangesModel {
   return (
-    isPlainRecord(value) &&
+    isSectionBaseShape(value) &&
     count(value.generation) &&
-    compareSectionStatuses.includes(value.status as CompareSectionStatus) &&
-    typeof value.summaryLabel === "string" &&
     optionalText(value.detail) &&
     (value.selectedId === undefined || id(value.selectedId)) &&
     [value.fileCount, value.commitCount, value.additions, value.deletions].every(
@@ -173,9 +173,7 @@ export function isSourceModel(value: unknown): value is SourceChangesModel {
         optionalText(item.modeChange) &&
         optionalText(item.unavailable) &&
         [item.additions, item.deletions].every((n) => n === undefined || count(n)) &&
-        ["added", "deleted", "modified", "renamed", "typeChanged"].some(
-          (status) => status === item.status
-        )
+        sourceFileStatuses.includes(item.status as SourceFileStatus)
     )
   );
 }

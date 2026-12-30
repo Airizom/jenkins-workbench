@@ -1,7 +1,8 @@
 import * as React from "react";
 import type {
   NodeCapacityExecutorViewModel,
-  NodeCapacityNodeViewModel
+  NodeCapacityNodeViewModel,
+  NodeCapacityPoolViewModel
 } from "../../../../shared/nodeCapacity/NodeCapacityContracts";
 import { EmptyState } from "../../../shared/webview/components/EmptyState";
 import { SectionHeading } from "../../../shared/webview/components/SectionHeading";
@@ -17,6 +18,12 @@ import { TruncatedText } from "../../../shared/webview/components/ui/truncated-t
 import { AlertTriangleIcon, ExternalLinkIcon, ServerIcon } from "../../../shared/webview/icons";
 import { resolveNodeStatusStyle } from "../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../shared/webview/lib/utils";
+import {
+  filterPoolNodes,
+  getVisiblePoolNodes,
+  isNodeListCapped,
+  orderPoolNodes
+} from "../state/nodeCapacityView";
 import type {
   OpenBuildDetailsHandler,
   OpenExternalHandler,
@@ -24,41 +31,39 @@ import type {
   RetryExecutorsHandler
 } from "./NodeCapacityViewTypes";
 
-/**
- * Memoized so toggling a pool open/closed does not re-render every node row;
- * capacity data updates always replace the `nodes` array, so real changes
- * still re-render.
- */
+/** Mounted only for expanded pools so collapsed pools skip filtering and sorting. */
 export const NodeCapacityNodeList = React.memo(function NodeCapacityNodeList({
-  nodes,
-  totalCount,
-  poolNodeCount,
-  capped,
-  canCollapse,
+  pool,
+  nodeQuery,
+  showAllNodes,
   wide,
-  onShowAllChange,
+  onShowAllNodesChange,
   onOpenNodeDetails,
   onOpenBuildDetails,
   onOpenExternal,
   onRetryExecutors
 }: {
-  nodes: readonly NodeCapacityNodeViewModel[];
-  /** Nodes that pass the filter. */
-  totalCount: number;
-  /** Every node in the pool, to say when the filter narrowed the list. */
-  poolNodeCount: number;
-  /** More nodes exist than `nodes` shows. */
-  capped: boolean;
-  /** Every node shows and the list could be capped again. */
-  canCollapse: boolean;
+  pool: NodeCapacityPoolViewModel;
+  nodeQuery: string;
+  showAllNodes: boolean;
   /** Full width (no queue column), so rows flow into two columns. */
   wide: boolean;
-  onShowAllChange: (showAll: boolean) => void;
+  onShowAllNodesChange: (poolId: string, showAll: boolean) => void;
   onOpenNodeDetails: OpenNodeDetailsHandler;
   onOpenBuildDetails: OpenBuildDetailsHandler;
   onOpenExternal: OpenExternalHandler;
   onRetryExecutors: RetryExecutorsHandler;
 }): React.JSX.Element {
+  const matchingNodes = React.useMemo(() => filterPoolNodes(pool, nodeQuery), [pool, nodeQuery]);
+  const orderedNodes = React.useMemo(() => orderPoolNodes(matchingNodes), [matchingNodes]);
+  const nodes = React.useMemo(
+    () => getVisiblePoolNodes(orderedNodes, showAllNodes),
+    [orderedNodes, showAllNodes]
+  );
+  const totalCount = orderedNodes.length;
+  const poolNodeCount = pool.nodes.length;
+  const capped = isNodeListCapped(totalCount, showAllNodes);
+
   if (totalCount === 0) {
     return (
       <section>
@@ -92,8 +97,13 @@ export const NodeCapacityNodeList = React.memo(function NodeCapacityNodeList({
           />
         ))}
       </div>
-      {capped || canCollapse ? (
-        <Button variant="ghost" size="sm" className="mt-2" onClick={() => onShowAllChange(capped)}>
+      {isNodeListCapped(totalCount, false) ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mt-2"
+          onClick={() => onShowAllNodesChange(pool.id, capped)}
+        >
           {capped ? `Show all ${totalCount} nodes` : "Show fewer nodes"}
         </Button>
       ) : null}
@@ -246,11 +256,13 @@ function NodeRunningWork({
   onOpenExternal: OpenExternalHandler;
   onRetryExecutors: RetryExecutorsHandler;
 }): React.JSX.Element | null {
-  const hasLoadedBusyWork =
-    node.executorsLoaded && node.executors.some((executor) => !executor.isIdle);
   // Offline nodes only list work while a draining build is still running; keep
   // request status visible while that work is loading, failed, or stale.
-  if (node.isOffline && !hasLoadedBusyWork && node.busyExecutors === 0) {
+  if (
+    node.isOffline &&
+    node.busyExecutors === 0 &&
+    !(node.executorsLoaded && node.executors.some((executor) => !executor.isIdle))
+  ) {
     return null;
   }
   const nodeUrl = node.nodeUrl;

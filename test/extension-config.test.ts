@@ -141,16 +141,25 @@ describe("discrete count configuration", () => {
 });
 
 describe("ExtensionConfig current branch pull request job patterns", () => {
-  it("uses the contributed configuration default when the setting is absent", () => {
+  it("returns fresh copies of the contributed defaults for missing or blank patterns", () => {
     const contributedDefault =
       packageJson.contributes.configuration.properties[
         "jenkinsWorkbench.currentBranch.pullRequestJobNamePatterns"
       ].default;
 
-    assert.deepEqual(
-      getCurrentBranchPullRequestJobNamePatterns(createConfig({})),
-      contributedDefault
-    );
+    for (const value of [undefined, [], ["  "]]) {
+      const config = createConfig({ "currentBranch.pullRequestJobNamePatterns": value });
+      const patterns = getCurrentBranchPullRequestJobNamePatterns(config);
+      assert.deepEqual(patterns, contributedDefault);
+      assert.notEqual(patterns, getCurrentBranchPullRequestJobNamePatterns(config));
+    }
+  });
+
+  it("keeps configured patterns after trimming and removing blank entries", () => {
+    const config = createConfig({
+      "currentBranch.pullRequestJobNamePatterns": [" ^MR- ", " ", "^Review-"]
+    });
+    assert.deepEqual(getCurrentBranchPullRequestJobNamePatterns(config), ["^MR-", "^Review-"]);
   });
 });
 

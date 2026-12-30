@@ -152,11 +152,21 @@ describe("useConsoleSearch", () => {
     assert.equal(render("log").showSearchToolbar, false);
   });
 
-  it("keeps focus in the open toolbar when Clear empties the query", () => {
+  it("refocuses the input on Clear and returns focus to the toggle on Escape", () => {
     const state = render("log");
     state.openSearchToolbar();
     render("log").handleSearchChange({ target: { value: "lo" } } as never);
-    const inputFocus = vi.fn();
+    const toggleFocus = vi.fn();
+    state.searchToggleRef.current = {
+      isConnected: true,
+      focus: toggleFocus
+    } as unknown as HTMLButtonElement;
+    state.searchToolbarRef.current = {
+      contains: (element: unknown) => element === state.searchInputRef.current
+    } as unknown as HTMLDivElement;
+    const inputFocus = vi.fn(() => {
+      fakeDocument.activeElement = state.searchInputRef.current;
+    });
     state.searchInputRef.current = { focus: inputFocus } as unknown as HTMLInputElement;
 
     render("log").handleClearSearch();
@@ -165,5 +175,10 @@ describe("useConsoleSearch", () => {
     const cleared = render("log");
     assert.equal(cleared.searchQuery, "");
     assert.equal(cleared.showSearchToolbar, true);
+    assert.equal(toggleFocus.mock.calls.length, 0);
+
+    pressEscape();
+    assert.equal(render("log").showSearchToolbar, false);
+    assert.equal(toggleFocus.mock.calls.length, 1);
   });
 });

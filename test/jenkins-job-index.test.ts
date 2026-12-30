@@ -29,7 +29,10 @@ describe("JenkinsJobIndex", () => {
     const a = "https://jenkins.example.com/job/a/";
     const b = "https://jenkins.example.com/job/b/";
     const jobUrl = new URL("job/leaf/", a).href;
-    const getRootJobs = vi.fn(async () => [{ ...job("leaf", jobUrl, "job"), buildable: false }]);
+    const getRootJobs = vi.fn(async () => [
+      { ...job("leaf", jobUrl, "job"), buildable: false },
+      job("other", `${environment.url}job/other/`, "job")
+    ]);
     const getFolderJobs = vi.fn(async (_url: string) => []);
     const client = { getRootJobs, getFolderJobs, classifyJob: () => "job" };
     const data = new JenkinsDataService(
@@ -44,7 +47,9 @@ describe("JenkinsJobIndex", () => {
         }
       }
     );
-    assert.equal((await data.getAllJobsForEnvironment(environment))[0].buildable, false);
+    const [leaf, other] = await data.getAllJobsForEnvironment(environment);
+    assert.equal(leaf.buildable, false);
+    assert.ok(!("buildable" in other));
     await data.getJobsForFolder(environment, a);
     await data.getJobsForFolder(environment, b);
     const changes = new WatchedJobChanges(environment, [{ jobUrl, name: "leaf", color: "red" }]);

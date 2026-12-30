@@ -71,6 +71,12 @@ Use a valid API token for the local instance if its persisted credentials differ
 
 To check denied replay access, also supply `JENKINS_REPLAY_READER_USER` and `JENKINS_REPLAY_READER_TOKEN` for your own fixture account that can read the job/build but cannot replay it. The fixture script does not create accounts or change authorization. Both reader variables are optional; omit them to skip this permission check.
 
+## Job History validation
+
+Run [history-validation.groovy](history-validation.groovy) once in the disposable controller's Script Console. It creates a multibranch project with a completed main baseline and three feature builds, then runs 501 empty freestyle builds to exercise the history lookup limit. It refuses to overwrite existing history jobs.
+
+Run `JENKINS_HISTORY_LIVE=1 npm run test:integration` to check the reports, baseline timing, and history limit. Add `JENKINS_HISTORY_LIVE_COMPLETION=1` to check a visible build through completion and queue a second run. Let both finish before repeating the test. Use `JENKINS_HISTORY_URL`, `JENKINS_HISTORY_USER`, and `JENKINS_HISTORY_TOKEN` for a different local fixture connection.
+
 ## Build relationship validation
 
 Run [relationship-validation.groovy](relationship-validation.groovy) in the local Jenkins Script Console. It creates a dedicated folder and seeds a Pipeline fan-out with two builds of one child job plus a child in a nested folder, and a freestyle parent/child pair. Existing fixture jobs and history are preserved.

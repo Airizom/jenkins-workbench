@@ -3,8 +3,11 @@ import {
   type BuildCompareConsoleSectionViewModel,
   type BuildCompareParametersSectionViewModel,
   type BuildCompareViewModel,
-  type CompareSectionStatus,
-  compareSectionStatuses
+  type ComparisonAccess,
+  comparisonAccessModes,
+  isSectionBaseShape,
+  type ParameterChangeType,
+  parameterChangeTypes
 } from "./BuildCompareContracts";
 import {
   type BuildComparePanelSerializedState,
@@ -200,11 +203,10 @@ function isBuildCompareViewModelShape(value: unknown): value is BuildCompareView
   if (value.revision !== undefined && !isRevision(value.revision)) return false;
   if (
     value.access !== undefined &&
-    value.access !== "history" &&
-    value.access !== "sameJob" &&
-    value.access !== "readOnly"
-  )
+    !comparisonAccessModes.includes(value.access as ComparisonAccess)
+  ) {
     return false;
+  }
   if (!isBuildShape(value.baseline) || !isBuildShape(value.target)) {
     return false;
   }
@@ -232,14 +234,6 @@ function isBuildShape(value: unknown): boolean {
   );
 }
 
-function isSectionBaseShape(value: unknown): value is Record<string, unknown> {
-  return (
-    isPlainRecord(value) &&
-    compareSectionStatuses.includes(value.status as CompareSectionStatus) &&
-    typeof value.summaryLabel === "string"
-  );
-}
-
 function isParameterSection(value: unknown): value is BuildCompareParametersSectionViewModel {
   return (
     isSectionBaseShape(value) &&
@@ -249,10 +243,7 @@ function isParameterSection(value: unknown): value is BuildCompareParametersSect
       (item) =>
         isPlainRecord(item) &&
         typeof item.name === "string" &&
-        (item.changeType === "added" ||
-          item.changeType === "removed" ||
-          item.changeType === "changed" ||
-          item.changeType === "notCompared") &&
+        parameterChangeTypes.includes(item.changeType as ParameterChangeType) &&
         isOptionalString(item.baselineValue) &&
         isOptionalString(item.targetValue)
     )

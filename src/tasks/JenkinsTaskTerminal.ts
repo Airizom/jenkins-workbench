@@ -9,10 +9,7 @@ import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import { toJenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import { parseJobUrl } from "../jenkins/urls";
-import type {
-  EnvironmentWithScope,
-  JenkinsEnvironmentStore
-} from "../storage/JenkinsEnvironmentStore";
+import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { JenkinsTaskRunner } from "./JenkinsTaskRunner";
 import { JENKINS_TASK_EXIT_CODES } from "./JenkinsTaskRunnerContracts";
 import {
@@ -229,23 +226,17 @@ export class JenkinsTaskTerminal implements vscode.Pseudoterminal {
       return { environment: toJenkinsEnvironmentRef(resolved) };
     }
 
-    const matches = environments
-      .map((environment) => {
-        const normalized = normalizeEnvironmentUrl(environment.url);
-        return normalized ? { environment, normalized } : undefined;
-      })
-      .filter((match): match is { environment: EnvironmentWithScope; normalized: string } =>
-        Boolean(match)
-      )
-      .filter((match) => match.normalized === target);
+    const matches = environments.filter(
+      (environment) => normalizeEnvironmentUrl(environment.url) === target
+    );
 
     if (matches.length === 0) {
       return { error: `No Jenkins environment matches ${target}.` };
     }
 
-    const workspaceMatches = matches.filter((match) => match.environment.scope === "workspace");
+    const workspaceMatches = matches.filter((match) => match.scope === "workspace");
     if (workspaceMatches.length === 1) {
-      return { environment: toJenkinsEnvironmentRef(workspaceMatches[0].environment) };
+      return { environment: toJenkinsEnvironmentRef(workspaceMatches[0]) };
     }
     if (workspaceMatches.length > 1) {
       return {
@@ -254,7 +245,7 @@ export class JenkinsTaskTerminal implements vscode.Pseudoterminal {
     }
 
     if (matches.length === 1) {
-      return { environment: toJenkinsEnvironmentRef(matches[0].environment) };
+      return { environment: toJenkinsEnvironmentRef(matches[0]) };
     }
 
     return {

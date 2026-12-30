@@ -9,7 +9,6 @@ import type { BuildTooltipOptions } from "../tree/BuildTooltips";
 import type { TreeViewCurationOptions } from "../tree/TreeViewCuration";
 import * as definitions from "./ExtensionConfigDefinitions";
 import {
-  getBoundedIntegerConfigValue,
   getClampedIntegerConfigValue,
   getFiniteNumberConfigValue,
   normalizeStringList
@@ -120,7 +119,7 @@ export function getJenkinsTaskRunnerOptions(
   return {
     pollIntervalMs:
       Math.max(definitions.MIN_TASK_RUNNER_POLL_INTERVAL_SECONDS, pollIntervalSeconds) * 1000,
-    maxConsecutiveErrors: getBoundedIntegerConfigValue(
+    maxConsecutiveErrors: getClampedIntegerConfigValue(
       config,
       definitions.CONFIG_KEYS.taskRunnerMaxConsecutiveErrors,
       definitions.DEFAULT_TASK_RUNNER_MAX_CONSECUTIVE_ERRORS,
@@ -238,7 +237,7 @@ export function getArtifactPreviewCacheMaxEntries(config: vscode.WorkspaceConfig
 }
 
 export function getArtifactPreviewCacheMaxBytes(config: vscode.WorkspaceConfiguration): number {
-  const maxMegabytes = getBoundedIntegerConfigValue(
+  const maxMegabytes = getClampedIntegerConfigValue(
     config,
     "artifactPreviewCacheMaxMb",
     definitions.DEFAULT_ARTIFACT_PREVIEW_CACHE_MAX_MB,
@@ -248,7 +247,7 @@ export function getArtifactPreviewCacheMaxBytes(config: vscode.WorkspaceConfigur
 }
 
 export function getArtifactPreviewCacheTtlMs(config: vscode.WorkspaceConfiguration): number {
-  const ttlSeconds = getBoundedIntegerConfigValue(
+  const ttlSeconds = getClampedIntegerConfigValue(
     config,
     "artifactPreviewCacheTtlSeconds",
     definitions.DEFAULT_ARTIFACT_PREVIEW_CACHE_TTL_SECONDS,
@@ -300,13 +299,13 @@ export function getBuildParameterRedactionOptions(
 export function getBuildCompareOptions(config: vscode.WorkspaceConfiguration): BuildCompareOptions {
   return {
     console: {
-      maxBytes: getBoundedIntegerConfigValue(
+      maxBytes: getClampedIntegerConfigValue(
         config,
         "buildCompare.console.maxBytes",
         definitions.DEFAULT_BUILD_COMPARE_CONSOLE_MAX_BYTES,
         1024
       ),
-      maxLines: getBoundedIntegerConfigValue(
+      maxLines: getClampedIntegerConfigValue(
         config,
         "buildCompare.console.maxLines",
         definitions.DEFAULT_BUILD_COMPARE_CONSOLE_MAX_LINES,
@@ -419,10 +418,7 @@ export function getCurrentBranchPullRequestJobNamePatterns(
   const configuredValue = config.get<unknown>(
     definitions.CONFIG_KEYS.currentBranchPullRequestJobNamePatterns
   );
-  const patterns =
-    typeof configuredValue === "undefined"
-      ? DEFAULT_CURRENT_BRANCH_PULL_REQUEST_JOB_NAME_PATTERNS
-      : normalizeStringList(configuredValue);
+  const patterns = normalizeStringList(configuredValue);
   return [
     ...(patterns.length > 0 ? patterns : DEFAULT_CURRENT_BRANCH_PULL_REQUEST_JOB_NAME_PATTERNS)
   ];

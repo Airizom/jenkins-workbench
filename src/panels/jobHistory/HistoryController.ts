@@ -30,6 +30,18 @@ import {
   isHistoryWindowSize
 } from "./shared/HistoryContracts";
 
+function areTestsTruncated(builds: HistoryBuild[], displayedCount: number): boolean {
+  if (builds.some(({ report }) => report.truncated)) return true;
+  const keys = new Set<string>();
+  for (const { report } of builds) {
+    for (const test of report.cases) {
+      keys.add(test.key);
+      if (keys.size > displayedCount) return true;
+    }
+  }
+  return false;
+}
+
 function stageRun(build: JenkinsBuild) {
   return pipelineLogRun({ ...selectedBuildRun(build), timestamp: build.timestamp });
 }
@@ -312,10 +324,7 @@ export class HistoryController {
     if (!request.active()) return;
     this.observations = result.builds;
     const tests = analyzeTests(result.builds);
-    const testsTruncated =
-      result.builds.some((item) => item.report.truncated) ||
-      new Set(result.builds.flatMap((item) => item.report.cases.map((test) => test.key))).size >
-        tests.length;
+    const testsTruncated = areTestsTruncated(result.builds, tests.length);
     this.model = {
       ...this.model,
       builds: result.builds.map(({ build, report }) => ({
@@ -539,8 +548,7 @@ export class HistoryController {
     };
     // Within one job the older build is always the baseline, whichever row was clicked.
     if (selected && selected.url !== build.url) {
-      const [older, newer] = build.number < selected.number ? [build, selected] : [selected, build];
-      await compare(older, newer);
+      await compare(build, selected);
     } else if (selected && this.model.baseline?.build && this.model.baseline.jobUrl)
       await compare(this.model.baseline.build, selected, this.model.baseline.jobUrl);
   }

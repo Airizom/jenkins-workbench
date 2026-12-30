@@ -7,12 +7,7 @@ export async function request<T>(url: string, options: JenkinsRequestOptions): P
   return executeRequestLifecycle<JenkinsRequestOptions, T>({
     url,
     options,
-    buildHeaders: (requestOptions) =>
-      buildRequestHeaders({
-        parseJson: requestOptions.parseJson,
-        headers: requestOptions.headers,
-        authHeader: requestOptions.authHeader
-      }),
+    buildHeaders: buildRequestHeaders,
     onResponse: ({ response, statusCode, options: requestOptions, redirectDecision }) => {
       const responsePlan = buildRequestResponsePlan(requestOptions, redirectDecision);
       if (responsePlan.type === "resolveImmediately") {

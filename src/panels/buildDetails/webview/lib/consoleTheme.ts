@@ -5,9 +5,9 @@ import {
   type ThemeColorReader,
   watchThemeColors
 } from "../../../shared/webview/lib/themeColors";
+import { ANSI_COLORS } from "./consoleAnsiStyles";
 
-const ANSI_COLORS = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
-const ANSI_KEYS = ["", "Bright"].flatMap((brightness) =>
+export const ANSI_KEYS: readonly string[] = ["", "Bright"].flatMap((brightness) =>
   ANSI_COLORS.map((color) => `--vscode-terminal-ansi${brightness}${color}`)
 );
 const MATCH_KEYS = ["--vscode-editor-findMatch", "--vscode-editor-findMatchHighlight"];

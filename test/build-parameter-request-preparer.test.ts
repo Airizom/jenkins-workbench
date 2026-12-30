@@ -7,6 +7,28 @@ vi.mock("node:fs/promises", () => ({
   readFile: vi.fn(async () => Buffer.from("file contents"))
 }));
 
+describe("BuildParameterRequestPreparerService URLSearchParams", () => {
+  const preparer = new BuildParameterRequestPreparerService();
+
+  it("treats empty search params as no parameters", async () => {
+    assert.deepEqual(await preparer.prepareBuildParameters(new URLSearchParams()), {
+      hasParameters: false
+    });
+  });
+
+  it("serializes the original params directly, preserving order and encoding", async () => {
+    const body = "tag=a+b&empty=&tag=%2B%26%3D";
+    const params = new URLSearchParams(body);
+    const serialize = vi.spyOn(params, "toString");
+
+    assert.deepEqual(await preparer.prepareBuildParameters(params), {
+      hasParameters: true,
+      request: { body, headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+    });
+    assert.equal(serialize.mock.calls.length, 1);
+  });
+});
+
 describe("BuildParameterRequestPreparerService multipart headers", () => {
   const preparer = new BuildParameterRequestPreparerService();
 

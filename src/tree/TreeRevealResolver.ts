@@ -12,7 +12,11 @@ import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 import { type BuildPageRequest, MAX_TREE_BUILDS } from "./loader/TreeBuildChildrenLoader";
 import { retryOnTreeChange } from "./TreeChangeRetry";
 import { isLoadingPlaceholder } from "./TreeDataProviderUtils";
-import type { TreeBuildResolution, TreeBuildRevealTarget } from "./TreeNavigator";
+import {
+  type TreeBuildResolution,
+  type TreeBuildRevealTarget,
+  toBuildSourceObservation
+} from "./TreeNavigator";
 
 type GetChildrenInternal = (element?: WorkbenchTreeElement) => Promise<WorkbenchTreeElement[]>;
 
@@ -109,12 +113,7 @@ export class JenkinsTreeRevealResolver {
         (row) =>
           row.buildNumber === target.buildNumber &&
           sameController(row.environment, job.environment) &&
-          matchesSelectedRun(target, {
-            number: row.buildNumber,
-            queueId: row.queueId,
-            building: row.isBuilding,
-            result: row.result
-          }) &&
+          matchesSelectedRun(target, toBuildSourceObservation(row)) &&
           runIdentity(base, row, "reported") === expected
       );
       if (match) return match;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { Readable } from "node:stream";
 import { describe, it, vi } from "vitest";
@@ -42,6 +43,20 @@ function progressive(body: string, moreData?: string) {
 }
 
 describe("Jenkins indexing log API", () => {
+  it.each([
+    ["abc", "bc", true],
+    ["a🚀b", "🚀b", true],
+    ["🚀b", "🚀b", false]
+  ] as const)("keeps the last two code points of %s", async (body, text, truncated) => {
+    const result = await progressive(body).api.getMultibranchScanLog(FOLDER, { maxChars: 2 });
+    assert.equal(result.text, text);
+    assert.equal(result.truncated, truncated);
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([Buffer.byteLength(body), body, text]))
+      .digest("hex");
+    assert.equal(result.fingerprint, fingerprint);
+  });
+
   it.each([undefined, "false"])(
     "recognizes completed progressive logs with header %s",
     async (header) => {

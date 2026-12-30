@@ -28,6 +28,21 @@ function waitForDebounce(): Promise<void> {
 }
 
 describe("TreeDataProviderRefreshCoordinator", () => {
+  it("tolerates repeated waiter cleanup and resolves outstanding waiters on disposal", async () => {
+    const { coordinator } = createCoordinator();
+    const first = coordinator.createRefreshWaiter();
+    const second = coordinator.createRefreshWaiter();
+
+    coordinator.resolveRefreshWaiter(first.token);
+    coordinator.resolveRefreshWaiter(first.token);
+    first.dispose();
+    first.dispose();
+    await first.promise;
+
+    coordinator.dispose();
+    await second.promise;
+  });
+
   it("debounces repeated scheduled refreshes into one full-tree notification", async () => {
     const { coordinator, notified } = createCoordinator();
 

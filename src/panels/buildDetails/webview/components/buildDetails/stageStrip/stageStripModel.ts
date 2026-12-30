@@ -20,35 +20,28 @@ const PAUSED_STATUS_LABEL = "Waiting for input";
 // Lower index = worse outcome; success, neutral, and unknown statuses share the fallback rank.
 const STATUS_SEVERITY = ["failure", "unstable", "running", "aborted"];
 
-type StageStatus = {
-  statusClass: string;
-  statusLabel: string;
-};
-
 function severityOf(statusClass: string): number {
   const index = STATUS_SEVERITY.indexOf(statusClass);
   return index === -1 ? STATUS_SEVERITY.length : index;
 }
 
-function worstBranchStatus(stage: PipelineStageViewModel): StageStatus {
-  let worst: StageStatus = {
-    statusClass: stage.statusClass,
-    statusLabel: stage.statusLabel
-  };
-  for (const branch of stage.parallelBranches) {
-    const candidate = worstBranchStatus(branch);
-    if (severityOf(candidate.statusClass) < severityOf(worst.statusClass)) {
-      worst = candidate;
+function summarizeBranches(stage: PipelineStageViewModel) {
+  const canEscalate = stage.statusClass === "success" || stage.statusClass === "neutral";
+  let worst = stage;
+  let branchCount = 0;
+
+  function visit(parent: PipelineStageViewModel): void {
+    for (const branch of parent.parallelBranches) {
+      branchCount++;
+      if (canEscalate && severityOf(branch.statusClass) < severityOf(worst.statusClass)) {
+        worst = branch;
+      }
+      visit(branch);
     }
   }
-  return worst;
-}
 
-function countBranches(stage: PipelineStageViewModel): number {
-  return stage.parallelBranches.reduce(
-    (total, branch) => total + countBranches(branch),
-    stage.parallelBranches.length
-  );
+  visit(stage);
+  return { branchCount, statusClass: worst.statusClass, statusLabel: worst.statusLabel };
 }
 
 /**
@@ -60,13 +53,7 @@ export function buildStageStripSegments(
   awaitingInput = false
 ): StageStripSegment[] {
   return stages.map((stage) => {
-    // Jenkins usually rolls branch results into the parent stage; escalate only
-    // when the parent reads as fine but a nested branch ended worse.
-    let statusClass = stage.statusClass;
-    let statusLabel = stage.statusLabel;
-    if (statusClass === "success" || statusClass === "neutral") {
-      ({ statusClass, statusLabel } = worstBranchStatus(stage));
-    }
+    const { branchCount, statusClass, statusLabel } = summarizeBranches(stage);
     const paused = awaitingInput && statusClass === "running";
     return {
       key: stage.key,
@@ -74,7 +61,7 @@ export function buildStageStripSegments(
       statusClass,
       statusLabel: paused ? PAUSED_STATUS_LABEL : statusLabel,
       durationLabel: stage.durationLabel,
-      branchCount: countBranches(stage),
+      branchCount,
       logTarget: stage.logTarget,
       ...(paused ? { paused } : {})
     };

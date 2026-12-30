@@ -120,9 +120,13 @@ export function renderConsoleHtmlWithHighlights(
     activeMatchIndex,
     cursor: 0,
     matchPointer: 0,
-    sourceReferences: normalizeConsoleSourceReferences(sourceReferences, model.text.length).map(
-      (reference) => ({ start: reference.startOffset, end: reference.endOffset, reference })
-    ),
+    sourceReferences: onOpenDiagnosticSource
+      ? normalizeConsoleSourceReferences(sourceReferences, model.text.length).map((reference) => ({
+          start: reference.startOffset,
+          end: reference.endOffset,
+          reference
+        }))
+      : [],
     sourcePointer: 0,
     keyIndex: 0,
     onOpenExternal,

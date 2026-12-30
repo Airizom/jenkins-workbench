@@ -81,14 +81,20 @@ describe("CurrentBranchRepositoryResolver", () => {
   it("prefers the deepest repository containing the active editor over selected UI state", () => {
     const parent = createGitRepository("/workspace/app", { selected: true });
     const nested = createGitRepository("/workspace/app/packages/service");
-    const resolver = createRepositoryResolver([parent, nested]);
+    const repositories = [parent, nested];
+    const resolver = createRepositoryResolver(repositories);
     vscodeMock.window.activeTextEditor = {
       document: { uri: TestUri.file("/workspace/app/packages/service/src/index.ts") }
     };
 
-    const resolved = resolver.resolveActiveRepository();
+    assert.equal(resolver.resolveActiveRepository()?.repository, nested);
+    repositories.reverse();
+    assert.equal(resolver.resolveActiveRepository()?.repository, nested);
 
-    assert.equal(resolved?.repositoryUriString, nested.rootUri.toString());
+    vscodeMock.window.activeTextEditor = {
+      document: { uri: TestUri.file("/workspace/other/index.ts") }
+    };
+    assert.equal(resolver.resolveActiveRepository()?.repository, parent);
     resolver.dispose();
   });
 
@@ -163,10 +169,10 @@ describe("CurrentBranchTargetResolver", () => {
         number: 42,
         title: "Add deployment",
         url: "https://github.example/pull/42",
-        headBranch: "feature/deploy"
+        headBranch: "feature/remote"
       },
       jobs: [
-        { name: "feature%2Fdeploy", url: "job/main/job/feature%2Fdeploy/", color: "blue" },
+        { name: "feature%2Fremote", url: "job/main/job/feature%2Fremote/", color: "blue" },
         { name: "PR-42", url: "job/main/job/PR-42/", color: "yellow" }
       ],
       matcher: (jobs, context) =>
@@ -176,13 +182,15 @@ describe("CurrentBranchTargetResolver", () => {
     const resolution = await fixture.resolver.resolve(fixture.localState, {});
 
     assert.equal(resolution.kind, "selected");
+    assert.ok(resolution.cacheKey.endsWith("::target:pullRequest:job/main/job/PR-42/"));
+    assert.equal(resolution.target.branchName, fixture.localState.branchName);
     assert.equal(resolution.target.selectedTarget.kind, "pullRequest");
     assert.equal(resolution.target.selectedTarget.jobUrl, "job/main/job/PR-42/");
     assert.deepEqual(resolution.target.selectedTarget.pullRequest, {
       number: 42,
       title: "Add deployment",
       url: "https://github.example/pull/42",
-      headBranch: "feature/deploy"
+      headBranch: "feature/remote"
     });
   });
 
@@ -232,6 +240,9 @@ describe("CurrentBranchTargetResolver", () => {
     const resolution = await fixture.resolver.resolve(fixture.localState, {});
 
     assert.equal(resolution.kind, "selected");
+    assert.ok(
+      resolution.cacheKey.endsWith("::target:branch:job/main/job/feature%2Fdeployment-v2/")
+    );
     assert.equal(resolution.target.branchName, "feature/deployment-v2");
     assert.equal(resolution.target.selectedTarget.kind, "branch");
     assert.equal(resolution.target.selectedTarget.jobUrl, "job/main/job/feature%2Fdeployment-v2/");
@@ -257,6 +268,7 @@ describe("CurrentBranchTargetResolver", () => {
     const missingResolution = await missing.resolver.resolve(missing.localState, {});
 
     assert.equal(missingResolution.kind, "branchMissing");
+    assert.ok(missingResolution.cacheKey.endsWith("::target:missing:feature/deploy"));
     assert.equal(missingResolution.branchName, "feature/deploy");
   });
 
@@ -663,7 +675,11 @@ describe("CurrentBranchJenkinsService", () => {
         name: state.branchName,
         commit: "c".repeat(40)
       };
+      const gitState = fixture.localState.repository.repository.state;
+      const readRemotes = vi.fn().mockReturnValue(gitState.remotes);
+      Object.defineProperty(gitState, "remotes", { get: readRemotes });
       fixture.repositoryChanged();
+      assert.equal(readRemotes.mock.calls.length, 1);
       const current = fixture.service.getState();
       assert.equal(current.kind, "matched");
       assert.equal(current.kind === "matched" && current.jobUrl, state.jobUrl);

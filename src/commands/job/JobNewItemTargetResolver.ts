@@ -19,19 +19,11 @@ export class JobNewItemTargetResolver {
 
   resolveFromTreeItem(item: JobNewItemTreeTarget): JobNewItemTarget | undefined {
     if (item instanceof InstanceTreeItem) {
-      return {
-        environment: item,
-        parentUrl: item.url,
-        locationLabel: formatEnvironmentTargetLabel(item)
-      };
+      return createEnvironmentRootTarget(item);
     }
 
     if (item instanceof JobsFolderTreeItem) {
-      return {
-        environment: item.environment,
-        parentUrl: item.environment.url,
-        locationLabel: formatEnvironmentTargetLabel(item.environment)
-      };
+      return createEnvironmentRootTarget(item.environment);
     }
 
     if (item.folderKind === "multibranch") {
@@ -71,13 +63,16 @@ export class JobNewItemTargetResolver {
       return undefined;
     }
 
-    const environmentRef = toJenkinsEnvironmentRef(selected.environment);
-    return {
-      environment: environmentRef,
-      parentUrl: environmentRef.url,
-      locationLabel: formatEnvironmentTargetLabel(environmentRef)
-    };
+    return createEnvironmentRootTarget(toJenkinsEnvironmentRef(selected.environment));
   }
+}
+
+function createEnvironmentRootTarget(environment: JenkinsEnvironmentRef): JobNewItemTarget {
+  return {
+    environment,
+    parentUrl: environment.url,
+    locationLabel: formatEnvironmentTargetLabel(environment)
+  };
 }
 
 function formatEnvironmentTargetLabel(environment: JenkinsEnvironmentRef): string {

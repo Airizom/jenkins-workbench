@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
-import type { CompareSectionStatus } from "../../../../shared/BuildCompareContracts";
-import { SectionCard, type SectionCardDisclosureProps } from "./SectionCard";
+import {
+  SectionCard,
+  type SectionCardDisclosureProps,
+  type SectionCardHeadingProps
+} from "./SectionCard";
 
-type CompareItemsSectionProps<TItem> = {
-  title: string;
-  summary: string;
-  detail?: string;
-  status: CompareSectionStatus;
-  items: TItem[];
-  renderItems: (items: TItem[]) => ReactNode;
-} & SectionCardDisclosureProps;
+type CompareItemsSectionProps<TItem> = SectionCardHeadingProps &
+  SectionCardDisclosureProps & {
+    items: TItem[];
+    renderItems: (items: TItem[]) => ReactNode;
+  };
 
 /**
  * A section listing changed items. Without items, the heading's summary and
@@ -17,17 +17,9 @@ type CompareItemsSectionProps<TItem> = {
  * empty-state box is rendered.
  */
 export function CompareItemsSection<TItem>({
-  title,
-  summary,
-  detail,
-  status,
   items,
   renderItems,
-  ...disclosure
+  ...cardProps
 }: CompareItemsSectionProps<TItem>): React.JSX.Element {
-  return (
-    <SectionCard title={title} summary={summary} detail={detail} status={status} {...disclosure}>
-      {items.length > 0 ? renderItems(items) : null}
-    </SectionCard>
-  );
+  return <SectionCard {...cardProps}>{items.length > 0 ? renderItems(items) : null}</SectionCard>;
 }

@@ -1,18 +1,8 @@
 import * as vscode from "vscode";
 import { BuildTreeItem, type WorkbenchTreeElement } from "../../tree/TreeItems";
-import { type BulkAction, isBulkActionEligible } from "./BulkActionTargets";
+import { BULK_ACTIONS, isBulkActionEligible } from "./BulkActionTargets";
 
 const CONTEXT_PREFIX = "jenkinsWorkbench.bulkSelection";
-const ACTIONS: readonly BulkAction[] = [
-  "stop",
-  "terminate",
-  "kill",
-  "cancel",
-  "watch",
-  "unwatch",
-  "pin",
-  "unpin"
-];
 
 /** Routes tree menu arguments without making explicit single-item callers depend on selection. */
 export class TreeBulkSelection implements vscode.Disposable {
@@ -66,7 +56,7 @@ export class TreeBulkSelection implements vscode.Disposable {
             (item) => item instanceof BuildTreeItem && item.observedBuilding === false
           )
       ],
-      ...ACTIONS.map((action): [string, boolean] => [
+      ...BULK_ACTIONS.map((action): [string, boolean] => [
         `${CONTEXT_PREFIX}.${action}`,
         selection.some((item) => isBulkActionEligible(action, item))
       ])

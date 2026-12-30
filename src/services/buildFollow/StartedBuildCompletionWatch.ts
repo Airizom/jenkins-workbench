@@ -1,14 +1,11 @@
 import type * as vscode from "vscode";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
-import {
-  type JenkinsBuildUrlSource,
-  normalizeJenkinsUrlForComparison,
-  resolveBuildIdentityForEnvironment
-} from "../../jenkins/urls";
+import { type JenkinsBuildUrlSource, resolveBuildIdentityForEnvironment } from "../../jenkins/urls";
 import {
   isBuildQueueId,
   requestStartedAfterNotice
 } from "../../shared/build/BuildCompletionEvidence";
+import { sameController } from "./BuildFollowRegistry";
 import type { FollowedBuild, FollowedBuildCompletion } from "./BuildFollowTypes";
 
 /** Only remembers notifications overlapping discovery and the user's started-banner choice. */
@@ -27,12 +24,8 @@ export class StartedBuildCompletionWatch implements vscode.Disposable {
     queueId?: number
   ) {
     this.subscription = completions((notice) => {
-      const other = notice.environment;
       if (
-        environment.scope !== other.scope ||
-        environment.environmentId !== other.environmentId ||
-        normalizeJenkinsUrlForComparison(environment.url) !==
-          normalizeJenkinsUrlForComparison(other.url) ||
+        !sameController(environment, notice.environment) ||
         (isBuildQueueId(queueId) && isBuildQueueId(notice.queueId) && queueId !== notice.queueId)
       )
         return;

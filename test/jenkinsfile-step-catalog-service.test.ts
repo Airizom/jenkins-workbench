@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
+import { FALLBACK_JENKINSFILE_STEP_CATALOG } from "../src/jenkinsfile/JenkinsfileFallbackCatalog";
 import { JenkinsfileStepCatalogService } from "../src/jenkinsfile/JenkinsfileStepCatalogService";
 
 describe("JenkinsfileStepCatalogService", () => {
+  it("returns only the fallback catalog and kind when no environment resolves", async () => {
+    const service = new JenkinsfileStepCatalogService(
+      {} as never,
+      { resolveForDocumentSilently: async () => undefined } as never
+    );
+
+    assert.deepEqual(await service.getCatalogForDocument({} as never), {
+      catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
+      kind: "fallback-no-environment"
+    });
+  });
+
   it("returns a normalized Error after catalog loading rejects with a non-Error", async () => {
     const environment = {
       environmentId: "test-environment",

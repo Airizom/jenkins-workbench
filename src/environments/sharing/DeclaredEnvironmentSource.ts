@@ -258,6 +258,8 @@ function collectLevelDeclarations(
   userAllowsInsecureTls?: (declaration: EnvironmentDeclaration) => boolean
 ): DeclaredEnvironment[] {
   const result: DeclaredEnvironment[] = [];
+  // The parser already checked conflicts within this level.
+  const acceptedHere: EnvironmentDeclaration[] = [];
   for (const declaration of declarations) {
     const insecureTlsIgnored = declaration.allowInsecureTls === true && level !== "user";
     if (insecureTlsIgnored) {
@@ -278,7 +280,7 @@ function collectLevelDeclarations(
         `${label} ("${declaration.id}"): "allowInsecureTls" is only honored in user settings; it is ignored.`
       );
     }
-    accepted.push(declaration);
+    acceptedHere.push(declaration);
     result.push(
       toDeclaredEnvironment(
         scope,
@@ -288,6 +290,7 @@ function collectLevelDeclarations(
       )
     );
   }
+  accepted.push(...acceptedHere);
   return result;
 }
 

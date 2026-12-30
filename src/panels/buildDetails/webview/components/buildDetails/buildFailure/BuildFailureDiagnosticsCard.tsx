@@ -145,35 +145,35 @@ function DiagnosticInsightRow({
   onOpenSource: (targetId: string) => void;
 }) {
   const locationLine = [item.locationLabel, item.source, item.code].filter(Boolean).join(" · ");
+  const targetId = item.targetId;
   const content = (
-    <span className="min-w-0 flex-1">
-      <span className="block text-xs text-foreground wrap-break-word">
-        <span className="sr-only">{SEVERITY_PREFIXES[item.severity]} </span>
-        {item.message}
+    <>
+      <DiagnosticSeverityIcon severity={item.severity} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-xs text-foreground wrap-break-word">
+          <span className="sr-only">{SEVERITY_PREFIXES[item.severity]} </span>
+          {item.message}
+        </span>
+        {locationLine ? (
+          <span className="block text-caption text-muted-foreground break-all">{locationLine}</span>
+        ) : null}
       </span>
-      {locationLine ? (
-        <span className="block text-caption text-muted-foreground break-all">{locationLine}</span>
-      ) : null}
-    </span>
+    </>
   );
   const className = "flex w-full min-w-0 items-start gap-2 py-1.5 text-left";
   return (
     <li className="min-w-0">
-      {item.targetId ? (
+      {targetId ? (
         <button
           type="button"
           className={`${className} hover:bg-accent-soft focus-ring`}
           aria-describedby={OPENS_IN_EDITOR_HINT_ID}
-          onClick={() => onOpenSource(item.targetId as string)}
+          onClick={() => onOpenSource(targetId)}
         >
-          <DiagnosticSeverityIcon severity={item.severity} />
           {content}
         </button>
       ) : (
-        <div className={className}>
-          <DiagnosticSeverityIcon severity={item.severity} />
-          {content}
-        </div>
+        <div className={className}>{content}</div>
       )}
     </li>
   );

@@ -110,6 +110,19 @@ describe("history evidence", () => {
       ])[0].intermittent
     ).toBe(false);
   });
+  it("counts transitions on both sides of an unavailable report separately", () => {
+    const [test] = analyzeTests([
+      observation("FAILED", 5),
+      observation("PASSED", 4),
+      {
+        build: { number: 3, url: "https://example.com/job/a/3/" },
+        report: normalizeHistoryReport(undefined)
+      },
+      observation("FAILED", 2),
+      observation("PASSED", 1)
+    ]);
+    expect(test).toMatchObject({ transitions: 2, intermittent: false });
+  });
   it("preserves all outcome counts and transitions in a mixed history", () => {
     const outcomes: HistoryOutcome[] = [
       "passed",

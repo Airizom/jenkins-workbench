@@ -707,9 +707,14 @@ describe("JenkinsStatusPoller", () => {
     const errorCounts: number[] = [];
     fixture.poller.onDidChangeWatchErrorCount((count) => errorCounts.push(count));
 
+    // Pruning scans once per poll. Only the second failure adds a scan.
+    const synchronize = vi.spyOn(fixture.poller, "synchronizeWatchErrorCount");
     await fixture.poller.poll();
+    expect(synchronize).toHaveBeenCalledTimes(1);
     await fixture.poller.poll();
+    expect(synchronize).toHaveBeenCalledTimes(3);
     await fixture.poller.poll();
+    expect(synchronize).toHaveBeenCalledTimes(4);
 
     expect(fixture.notifier.calls.watchError).toMatchObject([
       {

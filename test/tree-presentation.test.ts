@@ -158,11 +158,17 @@ describe("root section items", () => {
       groups: [
         { kind: "awaitingInput", displayedCount: 1, isTruncated: false },
         { kind: "failing", displayedCount: 2, isTruncated: true },
+        { kind: "unstable", displayedCount: 0, isTruncated: false },
         { kind: "running", displayedCount: 1, isTruncated: false }
       ]
     });
     assert.equal(row.description, "Partial scan • 1 awaiting input • 4+ total");
-    assert.match(String(row.tooltip), /Failing: 2\+/);
+    assert.equal(
+      row.tooltip,
+      "Awaiting Input: 1\nFailing: 2+\nRunning: 1\n" +
+        "The scan reached its job or folder limit. More activity may exist.\n\n" +
+        "Lists are capped; + means more may exist."
+    );
   });
 
   it("marks truncated activity counts with a plus", () => {
@@ -226,7 +232,7 @@ describe("InstanceTreeItem", () => {
   });
 
   it("labels a named environment by name and moves the host into the description", () => {
-    const item = new InstanceTreeItem({ ...stored, name: "Production", username: "alice" });
+    const item = new InstanceTreeItem({ ...stored, name: "  Production  ", username: "alice" });
     assert.equal(item.label, "Production");
     assert.equal(item.name, "Production");
     assert.equal(item.description, "jenkins.example • Workspace • alice");

@@ -137,16 +137,19 @@ describe("JenkinsHttpClient crumb retry", () => {
       const url = `${BASE_URL}job/example/build`;
       switch (method) {
         case "post":
-          await client.requestPostWithCrumb(url);
+          assert.deepEqual(await client.requestPostWithCrumb(url, "body"), {});
           break;
         case "void":
-          await client.requestVoidWithCrumb(url);
+          assert.equal(await client.requestVoidWithCrumb(url, "body"), undefined);
           break;
         case "raw":
           await client.requestPostWithCrumbRaw(url, "body", { cookie: "preference=compact" });
           break;
         case "text":
-          await client.requestPostTextWithCrumbRaw(url, "body", { cookie: "preference=compact" });
+          assert.equal(
+            await client.requestPostTextWithCrumbRaw(url, "body", { cookie: "preference=compact" }),
+            "validated"
+          );
           break;
       }
 
@@ -155,6 +158,7 @@ describe("JenkinsHttpClient crumb retry", () => {
       assert.equal(postAttempts.length, 2);
       for (const [index, attempt] of postAttempts.entries()) {
         assert.equal(attempt.options?.allowInsecureTls, true);
+        assert.equal(attempt.headers?.["Content-Length"], "4");
         const suffix = method === "raw" || method === "text" ? "; preference=compact" : "";
         assert.equal(
           attempt.headers?.Cookie,

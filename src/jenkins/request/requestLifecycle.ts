@@ -128,18 +128,16 @@ export function executeRequestLifecycle<TOptions extends RedirectableRequestOpti
       }
     );
 
-    req.on("error", safeReject);
-
-    req.on("timeout", () => {
+    const handleTimeout = (): void => {
       req.destroy();
       safeReject(createTimeoutError(timeoutMs));
-    });
+    };
+
+    req.on("error", safeReject);
+    req.on("timeout", handleTimeout);
 
     if (timeoutMs > 0) {
-      timeoutId = setTimeout(() => {
-        req.destroy();
-        safeReject(createTimeoutError(timeoutMs));
-      }, timeoutMs);
+      timeoutId = setTimeout(handleTimeout, timeoutMs);
     }
 
     if (options.body !== undefined) {

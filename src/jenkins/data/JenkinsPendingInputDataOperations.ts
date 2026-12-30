@@ -45,11 +45,8 @@ export class JenkinsPendingInputDataOperations {
     if (cached && options?.mode !== "refresh") {
       return cached;
     }
-    return this.context.getCache().withWriteGuard(Object.values(keys), async (cache) => {
-      const result = await this.fetchPendingInputActions(environment, buildUrl, keys, cache);
-      this.cachePendingInputActions(keys, result.actions, result.availability, cache);
-      return result.actions;
-    });
+    const { actions } = await this.refreshPendingInputs(environment, buildUrl, keys);
+    return actions;
   }
 
   async getPendingInputSummary(
@@ -165,9 +162,24 @@ export class JenkinsPendingInputDataOperations {
       const cached = this.context.getCache().get<PendingInputSummary>(keys.summaryKey);
       return cached ?? this.cachePendingInputActions(keys, [], "unsupported");
     }
+    const { summary } = await this.refreshPendingInputs(environment, buildUrl, keys);
+    return summary;
+  }
+
+  private refreshPendingInputs(
+    environment: JenkinsEnvironmentRef,
+    buildUrl: string,
+    keys: PendingInputCacheKeys
+  ): Promise<{ actions: PendingInputAction[]; summary: PendingInputSummary }> {
     return this.context.getCache().withWriteGuard(Object.values(keys), async (cache) => {
-      const result = await this.fetchPendingInputActions(environment, buildUrl, keys, cache);
-      return this.cachePendingInputActions(keys, result.actions, result.availability, cache);
+      const { actions, availability } = await this.fetchPendingInputActions(
+        environment,
+        buildUrl,
+        keys,
+        cache
+      );
+      const summary = this.cachePendingInputActions(keys, actions, availability, cache);
+      return { actions, summary };
     });
   }
 

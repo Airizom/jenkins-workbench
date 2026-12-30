@@ -22,17 +22,16 @@ export function promoteAwaitingInputJobs(
   }
 
   const awaiting = groups.get("awaitingInput") ?? [];
+  const running: JobSearchEntry[] = [];
   for (const entry of runningCandidates) {
-    if (awaiting.length >= maxItems) {
-      break;
+    const target = awaitingInputJobUrls.has(entry.url) ? awaiting : running;
+    if (target.length < maxItems) {
+      target.push(entry);
     }
-    if (awaitingInputJobUrls.has(entry.url)) {
-      awaiting.push(entry);
+    if (awaiting.length >= maxItems && running.length >= maxItems) {
+      break;
     }
   }
   groups.set("awaitingInput", awaiting);
-  groups.set(
-    "running",
-    runningCandidates.filter((entry) => !awaitingInputJobUrls.has(entry.url)).slice(0, maxItems)
-  );
+  groups.set("running", running);
 }

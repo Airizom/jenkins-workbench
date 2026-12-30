@@ -51,12 +51,19 @@ class ArtifactIndex {
     this.status = partial ? "partial" : this.files.size ? "available" : "empty";
   }
 
+  retainMissing(artifacts: NonNullable<ArtifactSnapshot["artifacts"]>) {
+    const paths = new Set<string>();
+    for (const file of this.files.values()) paths.add(file.relativePath);
+    this.addFiles(artifacts, undefined, paths);
+    this.status = "partial";
+  }
+
   private addFiles(
     artifacts: NonNullable<ArtifactSnapshot["artifacts"]>,
-    existing: Map<string, string>
+    existing?: Map<string, string>,
+    paths = new Set<string>()
   ) {
     let partial = false;
-    const paths = new Set<string>();
     for (const artifact of artifacts) {
       const path = artifact?.relativePath;
       if (!validArtifactPath(path)) {
@@ -67,7 +74,7 @@ class ArtifactIndex {
       paths.add(path);
       const name = path.slice(path.lastIndexOf("/") + 1);
       const size = artifact.size;
-      const targetId = existing.get(path) ?? randomUUID();
+      const targetId = existing?.get(path) ?? randomUUID();
       this.files.set(targetId, {
         targetId,
         relativePath: path,
@@ -166,13 +173,7 @@ export class ArtifactsSection {
     // is complete. Reissue all IDs, including retained paths.
     this.index = new ArtifactIndex(details);
     if (previous?.artifacts?.length && (this.previewOnly || this.partial || this.unavailable)) {
-      this.index = new ArtifactIndex(
-        {
-          artifacts: Array.isArray(details.artifacts) ? details.artifacts : [],
-          artifactsTruncated: true
-        },
-        new ArtifactIndex(previous)
-      );
+      this.index.retainMissing(previous.artifacts);
       this.previewOnly = true;
     }
   }

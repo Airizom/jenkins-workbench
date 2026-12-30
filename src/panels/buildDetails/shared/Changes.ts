@@ -1,4 +1,4 @@
-import { isPlainRecord } from "../../../shared/runtimeGuards";
+import { isNonNegativeSafeInteger, isPlainRecord } from "../../../shared/runtimeGuards";
 
 export const CHANGE_PAGE_SIZE = 25;
 export const SOURCE_PAGE_SIZE = 10;
@@ -42,10 +42,6 @@ export interface ChangesModel {
   expanded?: { targetId: string; message: string; files: string[]; chunk: number; chunks: number };
 }
 
-function offset(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function target(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 }
@@ -63,8 +59,8 @@ export function isChangesRequest(value: unknown): value is ChangesRequest {
     return (
       (value.query === undefined ||
         (typeof value.query === "string" && value.query.length <= CHANGE_SEARCH_LIMIT)) &&
-      (value.page === undefined || offset(value.page)) &&
-      (value.sourcePage === undefined || offset(value.sourcePage)) &&
+      (value.page === undefined || isNonNegativeSafeInteger(value.page)) &&
+      (value.sourcePage === undefined || isNonNegativeSafeInteger(value.sourcePage)) &&
       (value.refresh === undefined || typeof value.refresh === "boolean")
     );
   }
@@ -72,7 +68,7 @@ export function isChangesRequest(value: unknown): value is ChangesRequest {
     keys.length === 3 &&
     target(value.targetId) &&
     ((value.kind === "action" && action(value.action)) ||
-      (value.kind === "expand" && offset(value.chunk)))
+      (value.kind === "expand" && isNonNegativeSafeInteger(value.chunk)))
   );
 }
 
@@ -85,7 +81,7 @@ function row(value: unknown): boolean {
     isPlainRecord(value) &&
     target(value.targetId) &&
     optionalText(value.revision, value.repository, value.author, value.message) &&
-    offset(value.fileCount) &&
+    isNonNegativeSafeInteger(value.fileCount) &&
     typeof value.expandable === "boolean" &&
     Array.isArray(value.actions) &&
     value.actions.every(action)
@@ -108,7 +104,9 @@ export function isChangesModel(value: unknown): value is ChangesModel {
     Array.isArray(value.rows) &&
     value.rows.length <= CHANGE_PAGE_SIZE &&
     value.rows.every(row) &&
-    [value.total, value.matched, value.page, value.sourceCount, value.sourcePage].every(offset) &&
+    [value.total, value.matched, value.page, value.sourceCount, value.sourcePage].every(
+      isNonNegativeSafeInteger
+    ) &&
     typeof value.query === "string" &&
     value.query.length <= CHANGE_SEARCH_LIMIT &&
     optionalText(value.warning) &&
@@ -119,7 +117,7 @@ export function isChangesModel(value: unknown): value is ChangesModel {
         typeof detail.message === "string" &&
         Array.isArray(detail.files) &&
         detail.files.every((file) => typeof file === "string") &&
-        offset(detail.chunk) &&
-        offset(detail.chunks)))
+        isNonNegativeSafeInteger(detail.chunk) &&
+        isNonNegativeSafeInteger(detail.chunks)))
   );
 }

@@ -1,4 +1,4 @@
-import { isPlainRecord } from "../../../shared/runtimeGuards";
+import { isNonNegativeSafeInteger, isPlainRecord } from "../../../shared/runtimeGuards";
 
 export const PARAMETERS_PAGE_SIZE = 25;
 export const PARAMETER_QUERY_LIMIT = 256;
@@ -30,10 +30,6 @@ export interface ParametersModel {
   items: ParameterItem[];
 }
 
-function index(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function identifier(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
 }
@@ -50,13 +46,13 @@ export function isParametersRequest(value: unknown): value is ParametersRequest 
         Object.keys(value).every((key) => ["kind", "query", "offset", "expanded"].includes(key)) &&
         typeof value.query === "string" &&
         value.query.length <= PARAMETER_QUERY_LIMIT &&
-        index(value.offset) &&
+        isNonNegativeSafeInteger(value.offset) &&
         value.offset % PARAMETERS_PAGE_SIZE === 0 &&
         (value.expanded === undefined ||
           (isPlainRecord(value.expanded) &&
             Object.keys(value.expanded).length === 2 &&
             identifier(value.expanded.id) &&
-            index(value.expanded.chunk) &&
+            isNonNegativeSafeInteger(value.expanded.chunk) &&
             value.expanded.chunk <= Number.MAX_SAFE_INTEGER / PARAMETER_CHUNK_SIZE))
       );
     default:
@@ -74,11 +70,11 @@ function isParameterItem(value: unknown): value is ParameterItem {
     identifier(value.id) &&
     ["String", "Boolean", "Number", "List"].some((kind) => value.kind === kind) &&
     typeof value.value === "string" &&
-    index(value.length) &&
+    isNonNegativeSafeInteger(value.length) &&
     value.value.length <= value.length &&
     value.value.length <= PARAMETER_CHUNK_SIZE + 1 &&
     (value.chunk === undefined ||
-      (index(value.chunk) && value.chunk * PARAMETER_CHUNK_SIZE < value.length))
+      (isNonNegativeSafeInteger(value.chunk) && value.chunk * PARAMETER_CHUNK_SIZE < value.length))
   );
 }
 
@@ -88,10 +84,10 @@ export function isParametersModel(value: unknown): value is ParametersModel {
     ["available", "empty", "partial", "unavailable", "filtered"].some(
       (status) => status === value.status
     ) &&
-    index(value.total) &&
-    index(value.matched) &&
+    isNonNegativeSafeInteger(value.total) &&
+    isNonNegativeSafeInteger(value.matched) &&
     value.matched <= value.total &&
-    index(value.offset) &&
+    isNonNegativeSafeInteger(value.offset) &&
     value.offset <= value.matched &&
     Array.isArray(value.items) &&
     value.items.length <= Math.min(PARAMETERS_PAGE_SIZE, value.matched - value.offset) &&

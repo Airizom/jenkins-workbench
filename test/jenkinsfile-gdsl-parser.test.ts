@@ -11,9 +11,32 @@ import {
   scanMethodCalls
 } from "../src/jenkinsfile/gdsl/JenkinsfileGdslBlockScanner";
 import { readGdslString, skipString } from "../src/jenkinsfile/gdsl/JenkinsfileGdslScannerUtils";
+import { toStepDefinition } from "../src/jenkinsfile/gdsl/JenkinsfileGdslStepBuilder";
 import { GdslTokenizer } from "../src/jenkinsfile/gdsl/JenkinsfileGdslTokenizer";
 
 describe("Jenkinsfile GDSL parser", () => {
+  it("skips unnamed entries and uses the last value in method arguments and bracket maps", () => {
+    const [method] = scanMethodCalls(
+      "method(name: 'old', 'ignored', name: 'echo', params: [message: Object, 42, message: String])"
+    );
+    const step = toStepDefinition(method.call, false);
+    assert.equal(step?.signatures[0].label, "echo(message: String)");
+  });
+
+  it("distinguishes nested calls from identifiers and literals", () => {
+    const [method] = scanMethodCalls("method([parameter(name: 'x'), String, true, false, null])");
+    assert.deepEqual(method.call.args[0].value, [
+      { kind: "call", name: "parameter", args: [{ name: "name", value: "x" }] },
+      "String",
+      true,
+      false,
+      null
+    ]);
+    for (const literal of ["true", "false", "null"]) {
+      assert.throws(() => scanMethodCalls(`method(${literal}())`));
+    }
+  });
+
   it("ignores contributor declarations inside comments and strings", () => {
     const examples = [
       "// contributor(context: 'line') { method(name: 'fake') }",
@@ -454,6 +477,15 @@ contributor(context(type: 'org.jenkinsci.plugins.workflow.cps.CpsScript')) {
     assert.equal(skipString(unterminated, 0), unterminated.length);
     assert.throws(() => new GdslTokenizer(unterminated), /Unterminated GDSL string/);
   });
+});
+
+it("skips to the same GDSL string boundary as decoding", () => {
+  for (const literal of ["'it\\'s'", '"\\u0022"', "'\\u12'", "'''a''b'''", "'unfinished\\"]) {
+    const text = `doc: ${literal}${literal.endsWith("\\") ? "" : ", next"}`;
+    const end = readGdslString(text, 5).end;
+    assert.equal(end, 5 + literal.length);
+    assert.equal(skipString(text, 5), end);
+  }
 });
 
 describe("GDSL directive guards", () => {

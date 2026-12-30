@@ -217,16 +217,7 @@ export class HtmlConsoleStream {
   }
 
   private handleResetChunk(chunk: JenkinsProgressiveConsoleHtml): void {
-    if (!chunk.html) {
-      if (!chunk.moreData) {
-        this.consoleHtmlBufferLength = 0;
-        this.consoleHtmlNeedsReset = false;
-        this.callbacks.onConsoleHtmlSet({
-          html: "",
-          truncated: this.consoleHtmlStart > 0,
-          textRange: this.getTextByteRange()
-        });
-      }
+    if (!chunk.html && chunk.moreData) {
       return;
     }
     this.snapshotLength = chunk.html.length;

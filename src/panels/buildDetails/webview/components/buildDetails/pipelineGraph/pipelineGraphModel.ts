@@ -1,6 +1,7 @@
 import type { PipelineStageViewModel } from "../../../../shared/BuildDetailsContracts";
 import type {
   PipelineGraphEdgeModel,
+  PipelineGraphLayoutResult,
   PipelineGraphModel,
   PipelineGraphNodeModel
 } from "./pipelineGraphTypes";
@@ -19,7 +20,6 @@ interface TraversalResult {
 interface RawNode {
   id: string;
   stage: PipelineStageViewModel;
-  order: number;
 }
 
 interface DurationLogBounds {
@@ -34,7 +34,6 @@ export function buildPipelineGraphModel(stages: PipelineStageViewModel[]): Pipel
   const orderedStageIds: string[] = [];
   const edgeIds = new Set<string>();
   const durationValues: number[] = [];
-  let order = 0;
 
   const addEdge = (source: string, target: string, kind: PipelineGraphEdgeModel["kind"]): void => {
     const id = `${source}->${target}`;
@@ -46,15 +45,11 @@ export function buildPipelineGraphModel(stages: PipelineStageViewModel[]): Pipel
   };
 
   const addStage = (stage: PipelineStageViewModel): TraversalResult => {
-    const id = getStageNodeId(stage, order);
+    const id = getStageNodeId(stage, rawNodes.length);
     if (typeof stage.durationMs === "number" && stage.durationMs >= 0) {
       durationValues.push(stage.durationMs);
     }
-    rawNodes.push({
-      id,
-      stage,
-      order: order++
-    });
+    rawNodes.push({ id, stage });
     stageById.set(id, stage);
     orderedStageIds.push(id);
 
@@ -107,8 +102,7 @@ function toNodeModel(rawNode: RawNode, durationRatio: number): PipelineGraphNode
     id: rawNode.id,
     stage: rawNode.stage,
     width,
-    height: rawNode.stage.parallelBranches.length > 0 ? PARALLEL_NODE_HEIGHT : NODE_HEIGHT,
-    order: rawNode.order
+    height: rawNode.stage.parallelBranches.length > 0 ? PARALLEL_NODE_HEIGHT : NODE_HEIGHT
   };
 }
 
@@ -169,4 +163,16 @@ function buildTopologyKey(orderedStageIds: string[], edges: PipelineGraphEdgeMod
 
 function buildGeometryKey(nodes: PipelineGraphNodeModel[]): string {
   return nodes.map((node) => `${node.id}:${node.width}x${node.height}`).join("|");
+}
+
+export function updateLayoutForModel(
+  previousLayout: PipelineGraphLayoutResult,
+  model: PipelineGraphModel
+): PipelineGraphLayoutResult {
+  const nodes = previousLayout.nodes.map((node) => {
+    const stage = model.stageById.get(node.id);
+    return stage && stage !== node.stage ? { ...node, stage } : node;
+  });
+
+  return { ...previousLayout, model, nodes };
 }

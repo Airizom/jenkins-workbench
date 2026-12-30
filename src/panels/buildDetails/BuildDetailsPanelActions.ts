@@ -61,15 +61,6 @@ interface PendingInputContext {
 }
 
 export class BuildDetailsPanelActions {
-  private readonly controller: BuildDetailsPanelControllerAccess;
-  private readonly getConsoleExporter: () => BuildConsoleExporter;
-  private readonly getRefreshHost: () => EnvironmentScopedRefreshHost | undefined;
-  private readonly getTestSourceNavigationUiService: () =>
-    | TestSourceNavigationUiService
-    | undefined;
-  private readonly completionTracker: BuildDetailsPanelActionsOptions["completionTracker"];
-  private readonly getBuildFollowUp: () => BuildFollowUpService | undefined;
-
   private publishedFollowTarget?: { token: number; buildUrl: string };
 
   private accepted?: { loadToken: number; targetToken: number; requestIds: Set<string> };
@@ -79,35 +70,28 @@ export class BuildDetailsPanelActions {
     guard?: BuildActionGuard;
   };
 
-  constructor(private readonly options: BuildDetailsPanelActionsOptions) {
-    this.controller = options.controller;
-    this.completionTracker = options.completionTracker;
-    this.getConsoleExporter = options.getConsoleExporter;
-    this.getRefreshHost = options.getRefreshHost;
-    this.getTestSourceNavigationUiService = options.getTestSourceNavigationUiService;
-    this.getBuildFollowUp = options.getBuildFollowUp ?? (() => undefined);
-  }
+  constructor(private readonly options: BuildDetailsPanelActionsOptions) {}
 
   postBuildFollowState(source: "details" | "tracker" = "tracker"): void {
-    let target = this.controller.getRunningFollowTarget();
+    let target = this.options.controller.getRunningFollowTarget();
     if (
       source === "tracker" &&
       target?.queueId !== undefined &&
-      this.completionTracker.isFollowingQueueItem(target.environment, target.queueId)
+      this.options.completionTracker.isFollowingQueueItem(target.environment, target.queueId)
     ) {
-      this.completionTracker.observeRunningBuild(target, false);
-      target = this.controller.getRunningFollowTarget();
+      this.options.completionTracker.observeRunningBuild(target, false);
+      target = this.options.controller.getRunningFollowTarget();
     }
-    const state = target && this.completionTracker.getObservedBuildState(target);
+    const state = target && this.options.completionTracker.getObservedBuildState(target);
     const displayed = state === "conflict" ? undefined : target;
-    const followTargetToken = this.controller.getFollowTargetToken();
+    const followTargetToken = this.options.controller.getFollowTargetToken();
     this.publishedFollowTarget = displayed
       ? { token: followTargetToken, buildUrl: displayed.buildUrl }
       : undefined;
-    this.controller.postMessage({
+    this.options.controller.postMessage({
       type: "buildFollowingChanged",
       followTargetToken,
-      loadToken: this.controller.getLoadToken(),
+      loadToken: this.options.controller.getLoadToken(),
       buildNumber: displayed?.buildNumber ?? null,
       ...(displayed?.queueId !== undefined && { queueId: displayed.queueId }),
       following: state === "following"
@@ -115,25 +99,25 @@ export class BuildDetailsPanelActions {
   }
 
   handleSetBuildFollowing(message: SetBuildFollowingMessage): void {
-    if (message.loadToken !== this.controller.getLoadToken()) {
+    if (message.loadToken !== this.options.controller.getLoadToken()) {
       return;
     }
-    const target = this.controller.getRunningFollowTarget();
+    const target = this.options.controller.getRunningFollowTarget();
     if (
       !target ||
       !this.publishedFollowTarget ||
       this.publishedFollowTarget.token !== message.followTargetToken ||
       this.publishedFollowTarget.buildUrl !== target.buildUrl ||
-      this.controller.getFollowTargetToken() !== message.followTargetToken ||
+      this.options.controller.getFollowTargetToken() !== message.followTargetToken ||
       target.buildNumber !== message.buildNumber ||
       target.queueId !== message.queueId
     ) {
       return;
     }
     if (message.following) {
-      this.completionTracker.followObservedBuild(target);
+      this.options.completionTracker.followObservedBuild(target);
     } else {
-      this.completionTracker.stopFollowingObservedBuild(target);
+      this.options.completionTracker.stopFollowingObservedBuild(target);
     }
   }
 
@@ -151,9 +135,9 @@ export class BuildDetailsPanelActions {
 
   private matchesPanel(request: RunBuildActionMessage) {
     return (
-      !this.controller.hasPendingSelection() &&
-      request.loadToken === this.controller.getLoadToken() &&
-      request.targetToken === this.controller.getActionTargetToken()
+      !this.options.controller.hasPendingSelection() &&
+      request.loadToken === this.options.controller.getLoadToken() &&
+      request.targetToken === this.options.controller.getActionTargetToken()
     );
   }
 
@@ -166,7 +150,7 @@ export class BuildDetailsPanelActions {
 
   private getActionContext() {
     if (!this.options.canStartAction()) return;
-    const target = this.controller.getBuildActionTarget();
+    const target = this.options.controller.getBuildActionTarget();
     const service = this.options.getBuildActions();
     if (!target || !service) {
       void vscode.window.showErrorMessage("Build details are not ready.");
@@ -193,22 +177,24 @@ export class BuildDetailsPanelActions {
         !this.options.isCurrentController(target.environment)
       )
         return false;
-      const current = this.controller.getBuildActionTarget();
+      const current = this.options.controller.getBuildActionTarget();
       if (!current) return false;
       const evidence = currentActionEvidence(active.evidence ?? target, current);
       if (!evidence) return false;
       active.evidence = evidence;
       if (
-        !availableBuildActions(current, !!this.controller.getCurrentDetails()?.keepLog).includes(
-          request.action
-        )
+        !availableBuildActions(
+          current,
+          !!this.options.controller.getCurrentDetails()?.keepLog
+        ).includes(request.action)
       )
         return false;
       if (observed) {
         const verified = observeBuildSource(evidence, observed);
         if (!verified) return false;
         active.evidence = verified;
-        if (verified.queueId !== undefined) this.controller.retainActionQueueId(verified.queueId);
+        if (verified.queueId !== undefined)
+          this.options.controller.retainActionQueueId(verified.queueId);
       }
       return true;
     };
@@ -220,7 +206,7 @@ export class BuildDetailsPanelActions {
     const { action, loadToken, targetToken, requestId } = request;
     const complete = () => {
       if (this.matchesPanel(request)) {
-        this.controller.postMessage({
+        this.options.controller.postMessage({
           type: "buildActionComplete",
           loadToken,
           targetToken,
@@ -250,7 +236,7 @@ export class BuildDetailsPanelActions {
       // messages must never evict a receipt for an earlier submission.
       requestIds.add(requestId);
       const refresh = async () => {
-        if (active()) await this.controller.refreshBuildStatus(loadToken);
+        if (active()) await this.options.controller.refreshBuildStatus(loadToken);
       };
       if (await service.execute(action, target, active, controller.signal, refresh))
         await refresh();
@@ -277,8 +263,8 @@ export class BuildDetailsPanelActions {
    * The URL comes from the panel's build, never from the webview.
    */
   async handleOpenPendingInputInJenkins(_message: { inputId: string }): Promise<void> {
-    const buildUrl = this.controller.getBuildActionTarget()?.buildUrl;
-    if (!buildUrl || this.controller.hasPendingSelection()) {
+    const buildUrl = this.options.controller.getBuildActionTarget()?.buildUrl;
+    if (!buildUrl || this.options.controller.hasPendingSelection()) {
       void vscode.window.showErrorMessage("Build details are not ready for input approval.");
       return;
     }
@@ -295,23 +281,23 @@ export class BuildDetailsPanelActions {
   ): Promise<void> {
     try {
       const context = this.getPendingInputContext();
-      const run = this.controller.getBuildActionTarget();
-      const inputs = this.controller
+      const run = this.options.controller.getBuildActionTarget();
+      const inputs = this.options.controller
         .getCurrentPendingInputs()
         .filter((input) => input.id === message.inputId);
       if (
         !context ||
         !run ||
         inputs.length !== 1 ||
-        message.loadToken !== this.controller.getLoadToken() ||
-        message.targetToken !== this.controller.getActionTargetToken()
+        message.loadToken !== this.options.controller.getLoadToken() ||
+        message.targetToken !== this.options.controller.getActionTargetToken()
       ) {
         void vscode.window.showErrorMessage(
           `Build details are not ready for input ${readinessAction}.`
         );
         return;
       }
-      if (message.inputRevision !== this.controller.getInputRevision()) {
+      if (message.inputRevision !== this.options.controller.getInputRevision()) {
         void vscode.window.showErrorMessage(
           "The pending input changed. Review the current input and try again."
         );
@@ -322,12 +308,12 @@ export class BuildDetailsPanelActions {
         expectedAction: inputs[0],
         run,
         isCurrent: () =>
-          this.controller.getLoadToken() === token &&
-          this.controller.getActionTargetToken() === actionToken &&
-          this.controller.getInputRevision() === message.inputRevision &&
-          !this.controller.hasPendingSelection() &&
+          this.options.controller.getLoadToken() === token &&
+          this.options.controller.getActionTargetToken() === actionToken &&
+          this.options.controller.getInputRevision() === message.inputRevision &&
+          !this.options.controller.hasPendingSelection() &&
           this.options.isCurrentController(context.environment) &&
-          this.controller.getBuildUrl() === context.buildUrl,
+          this.options.controller.getBuildUrl() === context.buildUrl,
         dataService: context.pendingInputService,
         environment: context.environment,
         buildUrl: run.buildUrl,
@@ -339,7 +325,7 @@ export class BuildDetailsPanelActions {
     } finally {
       // The webview keeps the input's buttons disabled until this arrives, so a
       // parameter prompt or confirmation left open cannot lead to a double submit.
-      this.controller.postMessage({
+      this.options.controller.postMessage({
         type: "pendingInputActionComplete",
         inputId: message.inputId
       });
@@ -347,24 +333,24 @@ export class BuildDetailsPanelActions {
   }
 
   private async refreshAfterPendingInputAction(environmentId: string): Promise<void> {
-    await this.controller.refreshPendingInputs();
-    await this.controller.refreshBuildStatus(this.controller.getLoadToken());
-    this.getRefreshHost()?.fullEnvironmentRefresh({ environmentId });
+    await this.options.controller.refreshPendingInputs();
+    await this.options.controller.refreshBuildStatus(this.options.controller.getLoadToken());
+    this.options.getRefreshHost()?.fullEnvironmentRefresh({ environmentId });
   }
 
   private getPendingInputContext(): PendingInputContext | undefined {
-    const pendingInputService = this.controller.getBackend()?.pendingInputs;
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
+    const pendingInputService = this.options.controller.getBackend()?.pendingInputs;
+    const environment = this.options.controller.getEnvironment();
+    const buildUrl = this.options.controller.getBuildUrl();
     if (
       !pendingInputService ||
       !environment ||
       !buildUrl ||
-      this.controller.hasPendingSelection()
+      this.options.controller.hasPendingSelection()
     ) {
       return undefined;
     }
-    const details = this.controller.getCurrentDetails();
+    const details = this.options.controller.getCurrentDetails();
     return {
       pendingInputService,
       environment,
@@ -375,10 +361,10 @@ export class BuildDetailsPanelActions {
   }
 
   private restartTarget(stageName: string) {
-    const restartBackend = this.controller.getBackend()?.restart;
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
-    const details = this.controller.getCurrentDetails();
+    const restartBackend = this.options.controller.getBackend()?.restart;
+    const environment = this.options.controller.getEnvironment();
+    const buildUrl = this.options.controller.getBuildUrl();
+    const details = this.options.controller.getCurrentDetails();
     if (!restartBackend || !environment || !buildUrl) {
       void vscode.window.showErrorMessage(
         "Build details are not ready to restart a pipeline from stage."
@@ -408,35 +394,35 @@ export class BuildDetailsPanelActions {
     message: Omit<RestartPipelineFromStageMessage, "type">
   ): Promise<void> {
     if (
-      this.controller.hasPendingSelection() ||
-      message.loadToken !== this.controller.getLoadToken()
+      this.options.controller.hasPendingSelection() ||
+      message.loadToken !== this.options.controller.getLoadToken()
     )
       return;
     const target = this.restartTarget(message.stageName);
     if (!target) return;
     const { restartBackend, environment, details, run } = target;
     const { stageName } = message;
-    if (message.targetToken !== this.controller.getActionTargetToken()) return;
-    const verificationOrder = this.controller.getVerificationOrder();
+    if (message.targetToken !== this.options.controller.getActionTargetToken()) return;
+    const verificationOrder = this.options.controller.getVerificationOrder();
     // A permalink can advance to a different number while confirmation
     // is open. Preserve its pinned source, but never cross a conflict,
     // a reload or a replacement at the same numbered endpoint.
     const authorized = () =>
-      !this.controller.hasPendingSelection() &&
-      this.controller.getLoadToken() === message.loadToken &&
-      this.controller.getVerificationOrder() === verificationOrder &&
+      !this.options.controller.hasPendingSelection() &&
+      this.options.controller.getLoadToken() === message.loadToken &&
+      this.options.controller.getVerificationOrder() === verificationOrder &&
       this.options.isCurrentController(environment) &&
-      (this.controller.getActionTargetToken() === message.targetToken ||
-        (this.controller.getCurrentDetails()?.number !== undefined &&
-          this.controller.getCurrentDetails()?.number !== run.buildNumber));
+      (this.options.controller.getActionTargetToken() === message.targetToken ||
+        (this.options.controller.getCurrentDetails()?.number !== undefined &&
+          this.options.controller.getCurrentDetails()?.number !== run.buildNumber));
     const environmentId = environment.environmentId;
     const label = details.fullDisplayName ?? details.displayName ?? `#${details.number}`;
     if (!authorized() || !(await confirmRestartFromStage(label, stageName)) || !authorized()) {
       return;
     }
-    const loadingRequest = this.controller.beginLoading();
+    const loadingRequest = this.options.controller.beginLoading();
     try {
-      const buildFollowUp = run.buildNumber > 0 ? this.getBuildFollowUp() : undefined;
+      const buildFollowUp = run.buildNumber > 0 ? this.options.getBuildFollowUp?.() : undefined;
       // Read the next build number before submitting so the new build can be told apart.
       const prepared = await buildFollowUp?.prepare({
         kind: "cause",
@@ -451,7 +437,7 @@ export class BuildDetailsPanelActions {
       await restartBackend.restartPipelineFromStage(environment, run.buildUrl, stageName);
       const requestedMessage = `Requested restart from stage "${stageName}" for ${label}`;
       const refresh = () =>
-        this.getRefreshHost()?.fullEnvironmentRefresh({ environmentId: environmentId });
+        this.options.getRefreshHost()?.fullEnvironmentRefresh({ environmentId: environmentId });
       if (buildFollowUp && prepared) {
         buildFollowUp.announceAndFollow(prepared, { requestedMessage, refresh });
       } else {
@@ -463,7 +449,7 @@ export class BuildDetailsPanelActions {
         `Failed to restart ${label} from stage "${stageName}": ${formatActionError(error)}`
       );
     } finally {
-      this.controller.endLoading(loadingRequest);
+      this.options.controller.endLoading(loadingRequest);
     }
   }
 
@@ -480,15 +466,15 @@ export class BuildDetailsPanelActions {
       );
       return false;
     }
-    if (this.controller.getPipelineRestartAvailability() === "unsupported") {
+    if (this.options.controller.getPipelineRestartAvailability() === "unsupported") {
       void vscode.window.showInformationMessage(
         "Restart from stage is not available on this Jenkins instance."
       );
       return false;
     }
     const isRestartable =
-      this.controller.getPipelineRestartEnabled() &&
-      this.controller.getPipelineRestartableStages().includes(stageName);
+      this.options.controller.getPipelineRestartEnabled() &&
+      this.options.controller.getPipelineRestartableStages().includes(stageName);
     if (!isRestartable) {
       void vscode.window.showErrorMessage(
         `Stage "${stageName}" is not restartable for this build. Refresh pipeline details and try again.`
@@ -501,25 +487,25 @@ export class BuildDetailsPanelActions {
 
   handleSelectPipelineLogNode(message: SelectPipelineLogNodeMessage): void {
     if (
-      message.loadToken !== this.controller.getLoadToken() ||
-      message.targetToken !== this.controller.getActionTargetToken() ||
-      this.controller.hasPendingSelection()
+      message.loadToken !== this.options.controller.getLoadToken() ||
+      message.targetToken !== this.options.controller.getActionTargetToken() ||
+      this.options.controller.hasPendingSelection()
     )
       return;
-    this.controller.selectPipelineLogTarget(message.target);
+    this.options.controller.selectPipelineLogTarget(message.target);
   }
 
   handleClearPipelineLogNode(): void {
-    this.controller.clearPipelineLogTarget();
+    this.options.controller.clearPipelineLogTarget();
   }
 
   async handleReloadTestReport(message: { includeCaseLogs?: boolean }): Promise<void> {
-    const details = this.controller.getCurrentDetails();
+    const details = this.options.controller.getCurrentDetails();
     if (!details || details.building) {
       return;
     }
 
-    await this.controller.refreshTestReport(this.controller.getLoadToken(), {
+    await this.options.controller.refreshTestReport(this.options.controller.getLoadToken(), {
       includeCaseLogs: message.includeCaseLogs,
       showLoading: true
     });
@@ -530,9 +516,9 @@ export class BuildDetailsPanelActions {
     className?: string;
     suiteName?: string;
   }): Promise<void> {
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
-    const service = this.getTestSourceNavigationUiService();
+    const environment = this.options.controller.getEnvironment();
+    const buildUrl = this.options.controller.getBuildUrl();
+    const service = this.options.getTestSourceNavigationUiService();
     if (!environment || !buildUrl || !service) {
       void vscode.window.showInformationMessage(
         "Test source navigation is unavailable for this workspace."
@@ -547,15 +533,15 @@ export class BuildDetailsPanelActions {
   }
 
   async handleExportConsole(): Promise<void> {
-    const environment = this.controller.getEnvironment();
-    const buildUrl = this.controller.getBuildUrl();
-    const details = this.controller.getCurrentDetails();
+    const environment = this.options.controller.getEnvironment();
+    const buildUrl = this.options.controller.getBuildUrl();
+    const details = this.options.controller.getCurrentDetails();
     if (!environment || !buildUrl) {
       void vscode.window.showErrorMessage("Build details are not ready to export console output.");
       return;
     }
 
-    const consoleExporter = this.getConsoleExporter();
+    const consoleExporter = this.options.getConsoleExporter();
     const targetUri = await promptLogSaveTarget(
       "Export Jenkins Console Output",
       "Export Logs",
@@ -593,7 +579,7 @@ export class BuildDetailsPanelActions {
   }
 
   async handleExportPipelineNodeLog(): Promise<void> {
-    const log = this.controller.getCurrentPipelineNodeLog();
+    const log = this.options.controller.getCurrentPipelineNodeLog();
     const target = log?.target;
     if (!target) {
       void vscode.window.showErrorMessage("Select a pipeline stage or step log before exporting.");

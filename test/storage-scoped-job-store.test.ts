@@ -76,6 +76,13 @@ class TestScopedJobStore extends JenkinsScopedJobStore<ScopedJobStoreEntry> {
 }
 
 class TrailingSlashInsensitiveStore extends TestScopedJobStore {
+  copy(source: string, destination: string) {
+    return this.copyForEnvironment(
+      { scope: "workspace", environmentId: source },
+      { scope: "workspace", environmentId: destination }
+    );
+  }
+
   tracked(scope: EnvironmentScope, environmentId: string, jobUrl: string): Promise<boolean> {
     return this.isTracked(scope, environmentId, jobUrl);
   }
@@ -211,6 +218,29 @@ describe("JenkinsScopedJobStore mutations", () => {
 
     assert.equal(await store.removeMany("workspace", "env-1", new Set(["job/a"])), 1);
     assert.deepEqual(stored(workspaceState), [{ environmentId: "env-2", jobUrl: "job/a/" }]);
+  });
+
+  it("uses an overridden isSameJob when copying and undoing bulk jobs", async () => {
+    const workspaceState = new InMemoryMemento();
+    const store = new TrailingSlashInsensitiveStore({
+      workspaceState,
+      globalState: new InMemoryMemento()
+    } as unknown as vscode.ExtensionContext);
+    const original = [
+      { environmentId: "source", jobUrl: "job/a/" },
+      { environmentId: "source", jobUrl: "job/b/" },
+      { environmentId: "source", jobUrl: "job/b" },
+      { environmentId: "target", jobUrl: "job/a" }
+    ];
+    await workspaceState.update(STORAGE_KEY, original);
+    const copy = await store.copy("source", "target");
+    assert.equal(copy.copied, 1);
+    assert.deepEqual(stored(workspaceState), [
+      ...original,
+      { environmentId: "target", jobUrl: "job/b/" }
+    ]);
+    await copy.undo();
+    assert.deepEqual(stored(workspaceState), original);
   });
 
   it("persists concurrent adds after an earlier mutation rejects", async () => {

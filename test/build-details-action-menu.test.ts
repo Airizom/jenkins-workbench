@@ -64,6 +64,18 @@ describe("Build Details action menu", () => {
     state.updateDetails({ ...terminal, result: "SUCCESS" });
     assert.notEqual(state.actionTargetToken, token);
   });
+  it("orders actions once and separates only populated groups", () => {
+    const items = buildActionMenuItems(["revealBuild", "replay", "rebuild", "replay"], vi.fn());
+    assert.deepEqual(
+      items.map(({ id, separatorBefore }) => [id, separatorBefore]),
+      [
+        ["rebuild", false],
+        ["replay", false],
+        ["revealBuild", true]
+      ]
+    );
+  });
+
   it("pins a permalink to its displayed run and groups the menu without invoking a workflow", () => {
     const state = display();
     const target = panelBuildActionTarget(state);

@@ -261,6 +261,31 @@ describe("package manifest validator", () => {
       await writeFile(packageJsonPath, JSON.stringify(packageJson));
     };
 
+    it("checks host and webview colors while allowing webview-only imports", async () => {
+      const cwd = await createFixture({ type: "boolean", default: true });
+      await writeSource(cwd, "src/host.ts", 'const color = "jenkinsWorkbench.status.host";');
+      await writeSource(
+        cwd,
+        "src/webview/App.tsx",
+        'import "react"; export const app = <div title="jenkinsWorkbench.coverage.ui" />;'
+      );
+      await writeSource(
+        cwd,
+        "src/webview/app.css",
+        "a { color: var(--vscode-jenkinsWorkbench-css); }"
+      );
+
+      const result = runValidator(cwd);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("uncontributed theme color jenkinsWorkbench.status.host");
+      expect(result.stderr).toContain("uncontributed theme color jenkinsWorkbench.coverage.ui");
+      expect(result.stderr).toContain(
+        "uncontributed theme color variable --vscode-jenkinsWorkbench-css"
+      );
+      expect(result.stderr).not.toContain("imports react");
+      expect(result.stderr).not.toContain("not registered");
+    });
+
     it("accepts vscode, node builtins, declared dependencies, type-only and webview imports", async () => {
       const cwd = await createFixture({ type: "boolean", default: true });
       await setDependencies(cwd, { "@scope/runtime": "1.0.0" });

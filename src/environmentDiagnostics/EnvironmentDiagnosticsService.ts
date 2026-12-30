@@ -15,6 +15,7 @@ import type {
 import {
   buildConnectivityCheck,
   classifyProbeOutcome,
+  containsSecret,
   type DiagnosticAuthContext,
   type ProbeOutcome
 } from "./EnvironmentDiagnosticsProbeClassification";
@@ -32,16 +33,13 @@ interface ProbeContext extends DiagnosticAuthContext {
 }
 type ReportListener = (report: EnvironmentDiagnosticsReport) => void;
 
+const optionalChecks: EnvironmentProbeId[] = ["queue", "nodes", "csrf", "pipeline"];
 const checkOrder: DiagnosticCheckId[] = [
   "connectivity",
   "authentication",
   "api",
-  "queue",
-  "nodes",
-  "csrf",
-  "pipeline"
+  ...optionalChecks
 ];
-const optionalChecks: EnvironmentProbeId[] = ["queue", "nodes", "csrf", "pipeline"];
 
 function isValidEnvironmentUrl(value: string): boolean {
   try {
@@ -224,8 +222,7 @@ class EnvironmentDiagnosticRun {
 
   private captureVersion(value: string | undefined, secrets: string[]): void {
     if (!value || !/^\d+\.\d+(?:\.\d+)?(?:[-+][a-zA-Z0-9.]+)?$/.test(value)) return;
-    // eslint-disable-next-line react-doctor/js-set-map-lookups -- Redaction checks for secret substrings, including inside longer values.
-    if (secrets.some((secret) => secret.length > 0 && value.includes(secret))) return;
+    if (containsSecret(value, secrets)) return;
     this.jenkinsVersion ??= value;
   }
 

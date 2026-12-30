@@ -79,7 +79,7 @@ describe("DefaultTestSourceFileMatchStrategy", () => {
         fileExtensions: ["java"],
         excludeGlob: "",
         maxResultsPerPattern: 10,
-        preferredPathScores: [{ fragment: "src/integrationTest/", score: 50 }]
+        preferredPathScores: [{ fragment: "SRC/IntegrationTest/", score: 50 }]
       })
     });
 

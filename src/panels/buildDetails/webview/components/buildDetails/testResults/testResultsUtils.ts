@@ -11,6 +11,9 @@ export function filterTestResults(
   query: string
 ): BuildTestCaseViewModel[] {
   const trimmedQuery = query.trim();
+  if (statusFilter === "all" && !trimmedQuery) {
+    return items;
+  }
   const normalizedQuery = trimmedQuery.toLowerCase();
 
   return items.filter((item) => {

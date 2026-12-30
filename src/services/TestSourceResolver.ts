@@ -99,16 +99,6 @@ export class TestSourceResolver {
     return { kind: "matches", matches };
   }
 
-  private getLinkedRepositoryRoots(context: TestSourceNavigationContext): readonly vscode.Uri[] {
-    if (!context.multibranchFolderUrl) {
-      return [];
-    }
-
-    return this.repositoryLinkStore
-      .findLinksForMultibranch(context.environment, context.multibranchFolderUrl)
-      .map((link) => vscode.Uri.parse(link.repositoryUri));
-  }
-
   private async getRepositoryRoots(
     context: TestSourceNavigationContext
   ): Promise<readonly vscode.Uri[]> {
@@ -136,7 +126,19 @@ export class TestSourceResolver {
   }
 
   private getLinkedRepositoryRootKeys(context: TestSourceNavigationContext): ReadonlySet<string> {
-    return new Set(this.getLinkedRepositoryRoots(context).map((uri) => toRepositoryRootKey(uri)));
+    const keys = new Set<string>();
+    if (!context.multibranchFolderUrl) {
+      return keys;
+    }
+
+    const links = this.repositoryLinkStore.findLinksForMultibranch(
+      context.environment,
+      context.multibranchFolderUrl
+    );
+    for (const link of links) {
+      keys.add(toRepositoryRootKey(vscode.Uri.parse(link.repositoryUri)));
+    }
+    return keys;
   }
 }
 

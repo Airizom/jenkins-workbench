@@ -5,8 +5,7 @@ import { Button } from "../../../../shared/webview/components/ui/button";
 import { ClockIcon } from "../../../../shared/webview/icons";
 import type { NodeDetailsState } from "../../state/nodeDetailsState";
 import { OverviewCard } from "./OverviewCard";
-
-const PREVIEW_LIMIT = 5;
+import { queuePreviewItems } from "./queueGroups";
 
 type QueuePreviewCardProps = {
   queuedWork: NodeDetailsState["queuedWork"];
@@ -29,12 +28,7 @@ export function QueuePreviewCard({
     );
   }
   const total = countQueuedWorkItems(queuedWork);
-  // Matching-label items are the most relevant to this node, so they lead.
-  const items = [
-    ...queuedWork.matchingQueueItems,
-    ...queuedWork.anyQueueItems,
-    ...queuedWork.selfLabelQueueItems
-  ].slice(0, PREVIEW_LIMIT);
+  const items = queuePreviewItems(queuedWork);
 
   return (
     <OverviewCard
@@ -49,7 +43,7 @@ export function QueuePreviewCard({
             onClick={onShowQueue}
             aria-label="Open the Queue tab"
           >
-            {total > PREVIEW_LIMIT ? `View all (${total})` : "View queue"}
+            {total > items.length ? `View all (${total})` : "View queue"}
           </Button>
         ) : undefined
       }

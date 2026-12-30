@@ -10,6 +10,7 @@ describe("normalizePipelineStatus", () => {
     ["UNSTABLE", "Unstable", "unstable", true],
     ["ABORTED", "Aborted", "aborted", true],
     ["SUCCESS", "Success", "success", false],
+    ["SuCcEsS", "Success", "success", false],
     ["NOT_BUILT", "Not built", "neutral", false],
     ["IN_PROGRESS", "Running", "running", false],
     ["RUNNING", "Running", "running", false],

@@ -70,6 +70,19 @@ function createConsoleSection(overrides: Record<string, unknown> = {}): Record<s
 }
 
 describe("BuildComparePanelMessages", () => {
+  it("rejects invalid statuses and summary labels in source and console updates", () => {
+    for (const invalid of [{ status: "unknown" }, { summaryLabel: 42 }]) {
+      const source = { ...initialSourceModel(), ...invalid };
+      const sourceUpdate = { type: "updateSourceChanges", revision: 1, source };
+      const consoleUpdate = {
+        type: "updateConsoleSection",
+        console: createConsoleSection(invalid)
+      };
+      assert.equal(parseBuildCompareOutgoingMessage(sourceUpdate), undefined);
+      assert.equal(parseBuildCompareOutgoingMessage(consoleUpdate), undefined);
+    }
+  });
+
   it("requires a revision for comparison actions and preserves explicit retries", () => {
     assert.equal(createComparisonActionMessage("previous", undefined, false), undefined);
     for (const retry of [false, true]) {
@@ -177,10 +190,30 @@ describe("BuildComparePanelMessages", () => {
     assert.deepEqual(parseBuildCompareOutgoingMessage(message), message);
   });
 
+  it("checks parameter changes and source file statuses on section updates", () => {
+    const parameters = (changeType: string) => ({
+      type: "updateParameterSection",
+      revision: 1,
+      parameters: { ...createModel().parameters, items: [{ name: "MODE", changeType }] }
+    });
+    const source = (status: string) => ({
+      type: "updateSourceChanges",
+      revision: 1,
+      source: {
+        ...initialSourceModel(),
+        files: [{ id: "12345678-1234-1234-1234-123456789abc", path: "file", status }]
+      }
+    });
+    assert.ok(parseBuildCompareOutgoingMessage(parameters("changed")));
+    assert.equal(parseBuildCompareOutgoingMessage(parameters("unknown")), undefined);
+    assert.ok(parseBuildCompareOutgoingMessage(source("modified")));
+    assert.equal(parseBuildCompareOutgoingMessage(source("unknown")), undefined);
+  });
+
   it("accepts whole-comparison updates with a valid panel state", () => {
     const message = {
       type: "updateBuildCompare",
-      model: createModel(),
+      model: { ...createModel(), access: "readOnly" },
       panelState: PANEL_STATE
     };
 

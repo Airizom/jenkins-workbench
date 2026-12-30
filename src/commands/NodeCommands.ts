@@ -14,16 +14,6 @@ export function registerNodeCommands(
   environmentStore: JenkinsEnvironmentStore,
   palette?: PaletteTargets
 ): void {
-  const treeActions = {
-    takeNodeOffline: handlers.takeNodeOffline,
-    bringNodeOnline: handlers.bringNodeOnline,
-    launchNodeAgent: handlers.launchNodeAgent,
-    editNodeLabels: handlers.editNodeLabels,
-    disconnectNodeAgent: handlers.disconnectNodeAgent,
-    copyNode: handlers.copyNode,
-    deleteNode: handlers.deleteNode
-  };
-
   function withNode(
     title: string,
     action: handlers.NodeActionMethod | "showNodeAgentLog" | "showNodeDetails"
@@ -39,7 +29,7 @@ export function registerNodeCommands(
             action === "showNodeAgentLog" ? "agentLog" : undefined
           );
         }
-        return treeActions[action](dataService, refreshHost, item);
+        return handlers[action](dataService, refreshHost, item);
       }
       const target = await palette.run(title, (flow) => pickNode(palette, flow, action));
       if (!target) return;

@@ -148,10 +148,14 @@ function parseStoredStringHeaders(value: unknown): Record<string, string> | unde
     return undefined;
   }
   const record = value as Record<string, unknown>;
-  if (Object.values(record).some((headerValue) => typeof headerValue !== "string")) {
-    return undefined;
+  const headers: Record<string, string> = {};
+  for (const [key, headerValue] of Object.entries(record)) {
+    if (typeof headerValue !== "string") {
+      return undefined;
+    }
+    setNormalizedHeader(headers, key, headerValue);
   }
-  return normalizeUnknownHeaders(record);
+  return headers;
 }
 
 export function buildAuthHeaders(

@@ -48,6 +48,7 @@ export interface BuildDiagnosticCustomMatcherWorkerClientOptions {
 type ClientState = "inactive" | "active" | "disabled" | "finished" | "disposed";
 
 type PendingRequest = {
+  id: number;
   resolve: (diagnostics: RawBuildDiagnostic[]) => void;
   timeout: NodeJS.Timeout | undefined;
 };
@@ -63,7 +64,7 @@ export class BuildDiagnosticCustomMatcherWorkerClient {
   private readonly batchChars: number;
   private readonly onDisabled: ((reason: CustomMatcherWorkerDisableReason) => void) | undefined;
   private readonly onLineTruncated: (() => void) | undefined;
-  private readonly pending = new Map<number, PendingRequest>();
+  private pending: PendingRequest | undefined;
   private worker: CustomMatcherWorkerHandle | undefined;
   private workerReady = false;
   private startupTimeout: NodeJS.Timeout | undefined;
@@ -216,7 +217,7 @@ export class BuildDiagnosticCustomMatcherWorkerClient {
       // Requests posted before the ready handshake queue behind worker startup,
       // so their batch timers start only once the worker can process them.
       const timeout = this.workerReady ? this.startBatchTimer() : undefined;
-      this.pending.set(id, { resolve, timeout });
+      this.pending = { id, resolve, timeout };
       try {
         worker.postMessage(request);
       } catch (error) {
@@ -240,8 +241,8 @@ export class BuildDiagnosticCustomMatcherWorkerClient {
     }
     this.workerReady = true;
     this.clearStartupTimeout();
-    for (const pending of this.pending.values()) {
-      pending.timeout ??= this.startBatchTimer();
+    if (this.pending) {
+      this.pending.timeout = this.startBatchTimer();
     }
   }
 
@@ -262,12 +263,12 @@ export class BuildDiagnosticCustomMatcherWorkerClient {
       });
       return;
     }
-    const pending = this.pending.get(value.id);
-    if (!pending) {
+    const pending = this.pending;
+    if (!pending || pending.id !== value.id) {
       return;
     }
     clearTimeout(pending.timeout);
-    this.pending.delete(value.id);
+    this.pending = undefined;
     // A response proves the worker started even if its ready message was not observed.
     this.markWorkerReady();
     if (!value.ok) {
@@ -294,11 +295,10 @@ export class BuildDiagnosticCustomMatcherWorkerClient {
   }
 
   private resolvePendingWithEmptyResults(): void {
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timeout);
-      pending.resolve([]);
-    }
-    this.pending.clear();
+    const pending = this.pending;
+    this.pending = undefined;
+    clearTimeout(pending?.timeout);
+    pending?.resolve([]);
   }
 
   private terminateWorker(): void {

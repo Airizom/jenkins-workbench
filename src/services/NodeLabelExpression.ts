@@ -41,11 +41,17 @@ export function evaluateLabelExpression(
   expression: LabelExpression,
   labels: Iterable<string>
 ): boolean {
+  return createLabelExpressionEvaluator(labels)(expression);
+}
+
+export function createLabelExpressionEvaluator(
+  labels: Iterable<string>
+): (expression: LabelExpression) => boolean {
   const labelKeys = new Set<string>();
   for (const label of labels) {
     labelKeys.add(normalizeLabelKey(label));
   }
-  return evaluate(expression, labelKeys);
+  return (expression) => evaluate(expression, labelKeys);
 }
 
 function evaluate(expression: LabelExpression, labelKeys: Set<string>): boolean {

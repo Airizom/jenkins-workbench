@@ -9,22 +9,15 @@ import { buildActionUrl } from "../urls";
 import type { JenkinsClientContext } from "./JenkinsClientContext";
 import {
   buildProgressiveConsoleHtmlResult,
+  findTailStart,
   parseHeaderBoolean,
   parseHeaderInteger,
-  readTextPrefixFromStream
+  readTextPrefixFromStream,
+  TextTailByteCollector
 } from "./JenkinsConsoleStream";
 
 const UTF8_BOUNDARY_SLACK_BYTES = 3;
 const MAX_UTF8_BYTES_PER_CHARACTER = 4;
-
-function findTailStart(text: string, maxChars: number): number {
-  let index = text.length;
-  for (let remaining = maxChars; remaining > 0 && index > 0; remaining--) {
-    const code = text.charCodeAt(--index);
-    if (index > 0 && code >= 0xdc00 && code <= 0xdfff) index--;
-  }
-  return index;
-}
 
 export class JenkinsBuildConsoleClient {
   constructor(private readonly context: JenkinsClientContext) {}
@@ -102,33 +95,17 @@ export class JenkinsBuildConsoleClient {
     // Even progressive endpoints can ignore start. Retain only the suffix, including
     // enough slack to discard a partial UTF-8 character at the left boundary.
     const capacity = this.getTailFetchBytes(maxChars);
-    let total = 0;
-    // Grow only as needed for small logs, then overwrite the oldest bytes in place.
-    let ring = Buffer.alloc(0);
+    const collector = new TextTailByteCollector(capacity);
     try {
       for await (const chunk of response.stream) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        const needed = Math.min(capacity, total + bytes.length);
-        if (needed > ring.length) {
-          const next = Buffer.allocUnsafe(Math.min(capacity, Math.max(needed, 2 * ring.length)));
-          ring.copy(next);
-          ring = next;
-        }
-        total += bytes.length;
-        const tail = bytes.subarray(-capacity);
-        const offset = (total - tail.length) % capacity;
-        const copied = tail.copy(ring, offset);
-        if (copied < tail.length) tail.copy(ring, 0, copied);
+        collector.append(chunk);
       }
     } catch (error) {
       response.abort();
       throw error;
     }
-    const end = total % capacity;
-    const suffix =
-      total <= capacity
-        ? ring.toString("utf8", 0, total)
-        : Buffer.concat([ring.subarray(end), ring.subarray(0, end)]).toString("utf8");
+    const total = collector.bytesReceived;
+    const suffix = collector.collect().toString("utf8");
     const index = findTailStart(suffix, maxChars);
     const text = suffix.slice(index);
     const serverSize = parseHeaderInteger(response.headers["x-text-size"]);

@@ -18,6 +18,8 @@ import type { TreeBuildChildrenLoader } from "./TreeBuildChildrenLoader";
 import type { TreeChildrenKeyBuilder } from "./TreeCacheKeys";
 import type { TreeChildrenCacheManager } from "./TreeChildrenCacheManager";
 import {
+  buildBuildArtifactsKey,
+  buildBuildsChildrenKey,
   buildWorkspaceDirectoryChildrenKey,
   buildWorkspaceRootChildrenKey,
   getJobCollectionElement
@@ -130,7 +132,7 @@ export function createTreeElementChildrenHandlers({
           : buildLoader.loadBuildChildren(job),
       invalidate: (job) => {
         cacheManager.clearChildrenCache(
-          buildLoader.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope)
+          buildBuildsChildrenKey(buildChildrenKey, job.environment, job.jobUrl, job.jobScope)
         );
         if (job.presentation === "job") {
           cacheManager.clearWorkspaceChildrenForJob(job.environment, job.jobUrl, job.jobScope);
@@ -144,7 +146,12 @@ export function createTreeElementChildrenHandlers({
     createTreeElementChildrenHandler(BuildTreeItem, {
       getChildren: (build) => {
         return cacheManager.getOrLoadChildren(
-          buildLoader.buildBuildArtifactsKey(build.environment, build.buildUrl, build.jobScope),
+          buildBuildArtifactsKey(
+            buildChildrenKey,
+            build.environment,
+            build.buildUrl,
+            build.jobScope
+          ),
           build,
           (isCurrentLoad) => buildLoader.loadArtifactsForBuild(build, isCurrentLoad),
           "Loading artifacts..."

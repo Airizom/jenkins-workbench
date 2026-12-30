@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { isPipelineRun } from "../../jenkins/types";
-import { resolveBuildMutationTarget, stripUrlCredentials } from "../../jenkins/urls";
+import { stripUrlCredentials } from "../../jenkins/urls";
 import {
   type BuildSourceEvidence,
   isBuildQueueId,
@@ -10,6 +10,7 @@ import {
 } from "../../shared/build/BuildCompletionEvidence";
 import { openExternalHttpUrlWithWarning } from "../../ui/OpenExternalUrl";
 import type { BuildActionTarget } from "../build/BuildCommandTargets";
+import { resolveStopTarget } from "./BulkActionTargets";
 
 export type BuildStopEscalationStage = "stop" | "terminate";
 
@@ -149,15 +150,11 @@ export class BuildStopEscalation implements vscode.Disposable {
   private claimBuilds(items: readonly BuildActionTarget[], run: object): Tracked[] {
     const tracked: Tracked[] = [];
     for (const item of items) {
-      const { environment, buildUrl, buildNumber } = item;
-      const target = resolveBuildMutationTarget(
-        environment.url,
-        buildUrl,
-        buildNumber,
-        item.sourceUrlKind
-      );
-      if (!target) continue;
-      const key = JSON.stringify([environment.scope, environment.environmentId, target.identity]);
+      const resolved = resolveStopTarget(item);
+      if (!resolved) continue;
+      const { target, identity } = resolved;
+      const { environment } = item;
+      const key = JSON.stringify([environment.scope, environment.environmentId, identity]);
       if (this.owners.get(key) === run) continue;
       tracked.push({ item, url: target.url, key });
       this.owners.set(key, run);

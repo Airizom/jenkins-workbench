@@ -260,6 +260,18 @@ describe("global member completion", () => {
     assert.ok(!(await labels(false)).includes("sh"));
   });
 
+  it("reuses RunWrapper entries across current and previous builds", () => {
+    const model = parseJenkinsfileModel("");
+    const current = resolveMemberCompletions(["currentBuild"], model);
+    const previous = resolveMemberCompletions(["currentBuild", "previousBuild"], model);
+    assert.notEqual(previous, current);
+    assert.deepEqual(previous, current);
+    for (const [index, member] of current.entries()) {
+      assert.equal(previous[index], member);
+      assert.equal(member.detail, member.type);
+    }
+  });
+
   it("resolves members from plain data", () => {
     const model = parseJenkinsfileModel("pipeline { environment { A = '1' } }");
     assert.equal(resolveMemberCompletions(["env"], model)[0].name, "A");
@@ -443,10 +455,13 @@ describe("JenkinsfileHoverProvider", () => {
   const fixed = (hover: TestHover | undefined) => ({ provideHover: async () => hover });
 
   it("merges matching hovers from all providers in order", async () => {
+    const narrow = range(2, 5);
+    const contains = vi.spyOn(narrow, "contains");
     const composite = new JenkinsfileHoverProvider([
       fixed(new TestHover(new TestMarkdownString("first"), range(0, 10))),
       fixed(undefined),
-      fixed(new TestHover([new TestMarkdownString("second")], range(2, 5))),
+      fixed(new TestHover([new TestMarkdownString("second")], narrow)),
+      fixed(new TestHover(new TestMarkdownString("unranged"))),
       fixed(new TestHover(new TestMarkdownString("elsewhere"), range(20, 30)))
     ] as never);
 
@@ -458,9 +473,10 @@ describe("JenkinsfileHoverProvider", () => {
 
     assert.deepEqual(
       (hover?.contents as TestMarkdownString[] | undefined)?.map((entry) => entry.value),
-      ["first", "---", "second"]
+      ["first", "---", "second", "---", "unranged"]
     );
-    assert.equal(hover?.range?.start.offset, 2);
+    assert.equal(hover?.range, narrow);
+    assert.equal(contains.mock.calls.length, 1);
   });
 
   it("returns a single hover unchanged and undefined when nothing matches", async () => {

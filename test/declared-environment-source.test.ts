@@ -90,6 +90,32 @@ afterEach(() => {
 });
 
 describe("DeclaredEnvironmentSource levels", () => {
+  it("preserves duplicate diagnostics and workspace precedence after ignoring TLS flags", () => {
+    const app = folder("app");
+    workspace.workspaceFolders = [app];
+    settings.workspace = [
+      { id: "team", url: "https://team.example", allowInsecureTls: true },
+      { id: "team", url: "https://other.example" },
+      { id: "ci", url: "https://ci.example" }
+    ];
+    settings.folders.set(app.uri.toString(), [
+      { id: "team", url: "https://team.example" },
+      { id: "alias", url: "https://ci.example/" }
+    ]);
+
+    const { source } = createSource();
+    const entries = source.getDeclared("workspace");
+    expect(entries.map((entry) => entry.slug)).toEqual(["team", "ci"]);
+    expect(entries[0]).not.toHaveProperty("allowInsecureTls");
+    expect(source.getProblems()).toEqual([
+      expect.stringContaining('Workspace settings entry 2: id "team"'),
+      expect.stringContaining('Workspace settings ("team"): "allowInsecureTls"'),
+      expect.stringContaining(
+        'Folder settings (app): https://ci.example/ is already declared as "ci"'
+      )
+    ]);
+  });
+
   it("maps user settings to global and workspace/folder settings to workspace", () => {
     const app = folder("app");
     workspace.workspaceFolders = [app];

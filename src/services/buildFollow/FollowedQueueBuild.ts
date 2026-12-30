@@ -21,14 +21,13 @@ export interface QueueExecutable extends FollowedBuild {
 
 /** The advertised URL wins unless Jenkins returns 404. The alternative must prove the queue assignment. */
 async function selectQueueExecutable(
-  build: QueueExecutable,
+  preferred: FollowedBuild,
+  fallbackUrl: string,
   id: number,
   read: (build: FollowedBuild) => Promise<RunStatus>,
   stillActive: () => boolean,
   canTryAlternate: () => boolean
 ): Promise<QueueExecutable | undefined> {
-  const { fallbackUrl, ...preferred } = build;
-  if (!fallbackUrl) return preferred;
   let target = preferred;
   let status: RunStatus;
   try {
@@ -36,7 +35,7 @@ async function selectQueueExecutable(
   } catch (error) {
     if (!isNotFoundError(error)) throw error;
     if (!stillActive() || !canTryAlternate()) return undefined;
-    const alternate = resolveAlternateQueueEndpoint(build, fallbackUrl);
+    const alternate = resolveAlternateQueueEndpoint(preferred, fallbackUrl);
     if (!alternate) return undefined;
     target = { ...preferred, buildUrl: alternate.buildUrl };
     status = await read(target);
@@ -44,7 +43,7 @@ async function selectQueueExecutable(
   }
   if (
     !stillActive() ||
-    status.number !== build.buildNumber ||
+    status.number !== preferred.buildNumber ||
     (isBuildQueueId(status.queueId) && status.queueId !== id)
   )
     return undefined;
@@ -148,7 +147,7 @@ export class QueueItemEvidence {
     if (!active()) return undefined;
     const { fallbackUrl, ...preferred } = build;
     if (!fallbackUrl) return preferred;
-    const verification = this.verifyExecutable(build, fallbackUrl, read, active);
+    const verification = this.verifyExecutable(preferred, fallbackUrl, read, active);
     try {
       const selected = await verification.result;
       if (!selected && this.verification === verification) this.verification = undefined;
@@ -173,7 +172,7 @@ export class QueueItemEvidence {
   }
 
   private verifyExecutable(
-    build: QueueExecutable,
+    build: FollowedBuild,
     fallbackUrl: string,
     read: (build: FollowedBuild) => Promise<RunStatus>,
     active: () => boolean
@@ -187,6 +186,7 @@ export class QueueItemEvidence {
       const interests = new Set([active]);
       const result = selectQueueExecutable(
         build,
+        fallbackUrl,
         this.queue.queueId,
         (target) =>
           target.buildUrl === build.buildUrl

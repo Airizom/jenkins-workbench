@@ -21,20 +21,24 @@ export interface DiagnosticAuthContext {
   secrets: string[];
 }
 
+export function containsSecret(value: string, secrets: readonly string[]): boolean {
+  // eslint-disable-next-line react-doctor/js-set-map-lookups -- Redaction checks for secret substrings, including inside longer values.
+  return secrets.some((secret) => secret.length > 0 && value.includes(secret));
+}
+
 function safeIdentity(value: unknown, secrets: string[]): string | undefined {
   if (typeof value !== "string" || !/^[\p{L}\p{N}_.@ -]{1,120}$/u.test(value)) {
     return undefined;
   }
-  // eslint-disable-next-line react-doctor/js-set-map-lookups -- Redaction checks for secret substrings, including inside longer values.
-  return secrets.some((secret) => secret.length > 0 && value.includes(secret)) ? undefined : value;
+  return containsSecret(value, secrets) ? undefined : value;
 }
 
 function classifyIdentity(
+  json: Record<string, unknown>,
   response: EnvironmentProbeResponse,
   auth: DiagnosticAuthContext
 ): DiagnosticCheck {
-  const json = parseProbeJson(response.text);
-  if (json?.anonymous !== true && json?.authenticated === true) {
+  if (json.anonymous !== true && json.authenticated === true) {
     const name = safeIdentity(json.name, auth.secrets);
     return diagnosticCheck(
       "authentication",
@@ -46,7 +50,7 @@ function classifyIdentity(
       [`HTTP ${response.statusCode}`]
     );
   }
-  if (json?.anonymous !== true) {
+  if (json.anonymous !== true) {
     return diagnosticCheck(
       "authentication",
       "unavailable",
@@ -85,7 +89,8 @@ export function classifyProbeOutcome(
   if (failure) {
     return failure;
   }
-  if (!validateCapabilityResponse(id, response)) {
+  const json = id === "pipeline" ? undefined : parseProbeJson(response.text);
+  if (!validateCapabilityResponse(id, response, json)) {
     return diagnosticCheck(
       id,
       "unavailable",
@@ -96,8 +101,8 @@ export function classifyProbeOutcome(
       [`HTTP ${response.statusCode}`]
     );
   }
-  if (id === "authentication") {
-    return classifyIdentity(response, auth);
+  if (id === "authentication" && json) {
+    return classifyIdentity(json, response, auth);
   }
   return diagnosticCheck(
     id,

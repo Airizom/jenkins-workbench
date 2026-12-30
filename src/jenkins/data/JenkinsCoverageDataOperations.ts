@@ -5,7 +5,6 @@ import type {
 import type { JenkinsClient } from "../JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
 import type { JenkinsBuildDetails } from "../types";
-import type { JenkinsDataCache } from "./JenkinsDataCache";
 import { toBuildActionError } from "./JenkinsDataErrors";
 import type { JenkinsDataRuntimeContext } from "./JenkinsDataRuntimeContext";
 
@@ -91,46 +90,26 @@ export class JenkinsCoverageDataOperations {
       }
     };
     if (!cacheKey) return load();
-    const cached = this.getCompletedBuildCacheEntry<T>(cacheKey, completed);
+    const cache = this.runtimeContext.getCache();
+    if (!completed) {
+      cache.delete(cacheKey);
+      return load();
+    }
+
+    const cached = cache.get<T>(cacheKey);
     if (cached !== undefined) {
       return cached;
     }
 
-    return this.runtimeContext.getCache().withWriteGuard([cacheKey], async (cache) => {
+    return cache.withWriteGuard([cacheKey], async (writer) => {
       const value = await load();
-      this.updateCompletedBuildCache(cache, cacheKey, value, completed);
+      if (value !== undefined) {
+        writer.set(cacheKey, value, this.runtimeContext.getCacheTtlMs());
+      } else {
+        writer.delete(cacheKey);
+      }
       return value;
     });
-  }
-
-  private getCompletedBuildCacheEntry<T>(cacheKey: string, buildCompleted: boolean): T | undefined {
-    const cache = this.runtimeContext.getCache();
-    if (buildCompleted) {
-      const cached = cache.get<T>(cacheKey);
-      if (cached !== undefined) {
-        return cached;
-      }
-    } else {
-      cache.delete(cacheKey);
-    }
-    return undefined;
-  }
-
-  private updateCompletedBuildCache<T>(
-    cache: Pick<JenkinsDataCache, "set" | "delete">,
-    cacheKey: string,
-    value: T | undefined,
-    buildCompleted: boolean
-  ): void {
-    if (!buildCompleted) {
-      return;
-    }
-
-    if (value !== undefined) {
-      cache.set(cacheKey, value, this.runtimeContext.getCacheTtlMs());
-    } else {
-      cache.delete(cacheKey);
-    }
   }
 }
 

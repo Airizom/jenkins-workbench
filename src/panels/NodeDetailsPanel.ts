@@ -5,7 +5,7 @@ import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import { canonicalNodeUrl } from "../jenkins/NodeIdentity";
 import type { JenkinsNodeDetails } from "../jenkins/types";
-import { NodeActionService } from "../services/NodeActionService";
+import { NodeActionService, type NodeActionTarget } from "../services/NodeActionService";
 import { NodeAgentLogController } from "../services/NodeAgentLogController";
 import { NodeQueuedWorkService } from "../services/NodeQueuedWorkService";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
@@ -46,21 +46,21 @@ import { configureWebviewPanel } from "./shared/webview/WebviewPanelChrome";
 type NodeDetailsRefreshHost = EnvironmentPanelRefreshHost;
 type NodeQueuedWork = Awaited<ReturnType<NodeQueuedWorkService["getQueuedWorkForNode"]>>;
 
-interface NodeDetailsPanelShowOptions {
+interface NodeDetailsPanelOptions {
   dataService: JenkinsDataService;
-  environment: JenkinsEnvironmentRef;
-  nodeUrl: string;
   extensionUri: vscode.Uri;
-  label?: string;
-  initialTab?: NodeDetailsTab;
   refreshHost?: NodeDetailsRefreshHost;
 }
 
-interface NodeDetailsPanelReviveOptions {
-  dataService: JenkinsDataService;
+interface NodeDetailsPanelShowOptions extends NodeDetailsPanelOptions {
+  environment: JenkinsEnvironmentRef;
+  nodeUrl: string;
+  label?: string;
+  initialTab?: NodeDetailsTab;
+}
+
+interface NodeDetailsPanelReviveOptions extends NodeDetailsPanelOptions {
   environmentStore: JenkinsEnvironmentStore;
-  extensionUri: vscode.Uri;
-  refreshHost?: NodeDetailsRefreshHost;
 }
 
 export class NodeDetailsPanel {
@@ -113,7 +113,7 @@ export class NodeDetailsPanel {
   }
 
   static async show(options: NodeDetailsPanelShowOptions): Promise<void> {
-    const { dataService, environment, nodeUrl, extensionUri, label, refreshHost } = options;
+    const { environment, nodeUrl, extensionUri, label } = options;
 
     if (!NodeDetailsPanel.currentPanel) {
       const panel = vscode.window.createWebviewPanel(
@@ -133,12 +133,9 @@ export class NodeDetailsPanel {
     const activePanel = NodeDetailsPanel.currentPanel;
     activePanel.activeTab = options.initialTab ?? NODE_DETAILS_TABS.OVERVIEW;
     activePanel.logFollowing = true;
-    activePanel.dataService = dataService;
-    activePanel.nodeActionService = new NodeActionService(dataService);
-    activePanel.nodeQueuedWorkService = new NodeQueuedWorkService(dataService);
     activePanel.environment = environment;
     activePanel.nodeUrl = nodeUrl;
-    activePanel.setRefreshHost(refreshHost);
+    activePanel.configure(options);
     activePanel.panel.title = label ? `Node Details: ${label}` : "Node Details";
     activePanel.panel.reveal(undefined, true);
     await activePanel.load();
@@ -154,10 +151,7 @@ export class NodeDetailsPanel {
 
     const revived = new NodeDetailsPanel(panel, options.extensionUri);
     NodeDetailsPanel.currentPanel = revived;
-    revived.dataService = options.dataService;
-    revived.nodeActionService = new NodeActionService(options.dataService);
-    revived.nodeQueuedWorkService = new NodeQueuedWorkService(options.dataService);
-    revived.setRefreshHost(options.refreshHost);
+    revived.configure(options);
 
     const restored = await resolveRestoredPanelEnvironment({
       panel: revived.panel,
@@ -370,29 +364,43 @@ export class NodeDetailsPanel {
     }
   }
 
+  private getActionTarget(): NodeActionTarget | undefined {
+    const { environment, nodeUrl, lastDetails } = this;
+    if (!environment || !nodeUrl) {
+      return undefined;
+    }
+    return {
+      environment,
+      nodeUrl,
+      label: lastDetails?.displayName ?? lastDetails?.name ?? "node",
+      busyExecutors: lastDetails?.busyExecutors
+    };
+  }
+
+  private isCurrentTarget(target: NodeActionTarget): boolean {
+    return (
+      !this.disposed && this.environment === target.environment && this.nodeUrl === target.nodeUrl
+    );
+  }
+
   private async handleNodeAction(
     action: "takeNodeOffline" | "bringNodeOnline" | "launchNodeAgent"
   ): Promise<void> {
-    if (!this.nodeActionService || !this.environment || !this.nodeUrl) {
+    const target = this.getActionTarget();
+    const { nodeActionService, refreshHost } = this;
+    if (!nodeActionService || !target) {
       return;
     }
-    const label = this.lastDetails?.displayName ?? this.lastDetails?.name ?? "node";
-    const target = {
-      environment: this.environment,
-      nodeUrl: this.nodeUrl,
-      label,
-      busyExecutors: this.lastDetails?.busyExecutors
-    };
-    const { nodeActionService, refreshHost } = this;
-    const isCurrentTarget = () =>
-      !this.disposed && this.environment === target.environment && this.nodeUrl === target.nodeUrl;
     // Collect the offline reason before showing progress: a spinner and disabled
     // buttons while the input box is open would suggest work already started,
     // and cancelling must leave the panel untouched.
     let offlineReason: { reason?: string } | undefined;
     if (action === "takeNodeOffline") {
-      offlineReason = await nodeActionService.promptOfflineReason(label, target.busyExecutors);
-      if (!offlineReason || !isCurrentTarget()) {
+      offlineReason = await nodeActionService.promptOfflineReason(
+        target.label,
+        target.busyExecutors
+      );
+      if (!offlineReason || !this.isCurrentTarget(target)) {
         return;
       }
     }
@@ -415,7 +423,7 @@ export class NodeDetailsPanel {
       }
       // Refresh even when the action was a no-op ("already online", "not
       // launchable"): those results mean the panel was showing stale state.
-      if (isCurrentTarget()) {
+      if (this.isCurrentTarget(target)) {
         await this.refreshDetailsWith(this.currentDetailLevel, { skipLoading: true });
       }
     } finally {
@@ -445,21 +453,10 @@ export class NodeDetailsPanel {
   }
 
   private async handleManagementAction(action: NodeManagementAction): Promise<void> {
-    if (
-      !this.hasRendered ||
-      this.managementPending ||
-      !this.nodeActionService ||
-      !this.environment ||
-      !this.nodeUrl
-    ) {
+    const target = this.getActionTarget();
+    if (!this.hasRendered || this.managementPending || !this.nodeActionService || !target) {
       return;
     }
-    const target = {
-      environment: this.environment,
-      nodeUrl: this.nodeUrl,
-      label: this.lastDetails?.displayName ?? this.lastDetails?.name ?? "node",
-      busyExecutors: this.lastDetails?.busyExecutors
-    };
     this.managementPending = true;
     try {
       const changed = await this.nodeActionService[action](target, this.refreshHost);
@@ -467,11 +464,7 @@ export class NodeDetailsPanel {
         NodeDetailsPanel.closeForNode(target.environment, target.nodeUrl);
         return;
       }
-      if (
-        !this.disposed &&
-        this.environment === target.environment &&
-        this.nodeUrl === target.nodeUrl
-      ) {
+      if (this.isCurrentTarget(target)) {
         await this.refreshDetailsWith(this.currentDetailLevel, { skipLoading: true });
       }
     } catch (error) {
@@ -580,8 +573,12 @@ export class NodeDetailsPanel {
     return this.advancedRequested || this.advancedLoaded ? "advanced" : "basic";
   }
 
-  private setRefreshHost(refreshHost?: NodeDetailsRefreshHost): void {
+  private configure(options: NodeDetailsPanelOptions): void {
+    const { dataService, refreshHost } = options;
+    this.dataService = dataService;
     this.refreshHost = refreshHost;
+    this.nodeActionService = new NodeActionService(dataService);
+    this.nodeQueuedWorkService = new NodeQueuedWorkService(dataService);
     this.refreshSubscription = bindEnvironmentRefresh(
       this.refreshSubscription,
       refreshHost,
@@ -608,10 +605,6 @@ export class NodeDetailsPanel {
     if (!this.environment || !this.nodeUrl) {
       return;
     }
-    if (!this.hasRendered) {
-      await this.load();
-      return;
-    }
-    await this.refreshDetailsWith(this.currentDetailLevel);
+    await this.refreshDetails();
   }
 }

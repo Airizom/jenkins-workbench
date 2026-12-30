@@ -27,6 +27,7 @@ import {
   ENVIRONMENT_SUMMARY_CACHE_MAX_ENTRIES,
   ENVIRONMENT_SUMMARY_TTL_MS
 } from "./loader/TreeChildrenConfig";
+import { buildArtifactChildrenKey, buildBuildArtifactsKey } from "./loader/TreeChildrenMapping";
 import type { TreeElementChildrenHandler } from "./loader/TreeElementChildrenHandler";
 import { createTreeElementChildrenHandlers } from "./loader/TreeElementChildrenHandlers";
 import { TreeEnvironmentChildrenLoader } from "./loader/TreeEnvironmentChildrenLoader";
@@ -68,7 +69,7 @@ export class JenkinsTreeChildrenLoader {
     pinStore: JenkinsPinStore,
     treeFilter: JenkinsTreeFilter,
     private viewCurationOptions: TreeViewCurationOptions,
-    private activityOptions: TreeActivityOptions,
+    activityOptions: TreeActivityOptions,
     buildLimit: number,
     private buildTooltipOptions: BuildTooltipOptions,
     private buildListFetchOptions: BuildListFetchOptions,
@@ -101,7 +102,7 @@ export class JenkinsTreeChildrenLoader {
       this.cacheManager,
       jobUrlState,
       buildChildrenKey,
-      this.activityOptions,
+      activityOptions,
       placeholders,
       notifyActivity
     );
@@ -170,7 +171,6 @@ export class JenkinsTreeChildrenLoader {
   }
 
   updateActivityOptions(options: TreeActivityOptions): void {
-    this.activityOptions = options;
     this.activityLoader.updateOptions(options);
   }
 
@@ -335,10 +335,12 @@ export class JenkinsTreeChildrenLoader {
     buildUrl: string,
     jobScope: TreeJobScope = ROOT_TREE_JOB_SCOPE
   ): void {
+    const buildChildrenKey = this.buildChildrenKey.bind(this);
     this.cacheManager.clearChildrenCache(
-      this.buildLoader.buildBuildArtifactsKey(environment, buildUrl, jobScope)
+      buildBuildArtifactsKey(buildChildrenKey, environment, buildUrl, jobScope)
     );
-    const artifactChildrenKey = this.buildLoader.buildArtifactChildrenKey(
+    const artifactChildrenKey = buildArtifactChildrenKey(
+      buildChildrenKey,
       environment,
       buildUrl,
       jobScope

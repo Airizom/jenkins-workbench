@@ -10,6 +10,7 @@ import {
   limitHistoryReport,
   normalizeHistoryReport
 } from "./HistoryAnalysis";
+import { trimHistoryCache } from "./HistoryCache";
 import { StageHistory, type StageHistoryRequest, type StageWindow } from "./StageHistory";
 
 export type { StageWindow } from "./StageHistory";
@@ -221,12 +222,7 @@ export class HistoryService implements vscode.Disposable {
       caseLimit: report.truncated ? caseLimit : undefined,
       expires: Date.now() + (report.status === "available" ? 300_000 : 15_000)
     });
-    let total = [...this.cache.values()].reduce((sum, value) => sum + value.report.cases.length, 0);
-    for (const [oldKey, old] of this.cache) {
-      if (this.cache.size <= 200 && total <= 250_000) break;
-      total -= old.report.cases.length;
-      this.cache.delete(oldKey);
-    }
+    trimHistoryCache(this.cache, 200, 250_000, (entry) => entry.report.cases.length);
   }
 
   private async readReport(

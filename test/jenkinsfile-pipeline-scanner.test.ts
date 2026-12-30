@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
   type CodeMaskState,
-  codeBeforeLineComment,
   maskNonCode,
   scanLineCode
 } from "../src/validation/editor/JenkinsfilePipelineScanner";
@@ -36,7 +35,6 @@ describe("Jenkinsfile pipeline scanner", () => {
       assert.equal(code.slice(tokenIndex, tokenIndex + 5), "agent");
       assert.equal(code[closeIndex], "}");
       assert.equal(code.slice(prefix.length).trim(), "");
-      assert.equal(codeBeforeLineComment(line), prefix);
       assert.deepEqual(scanLineCode(line, start), { lineCommentIndex: prefix.length });
       assert.deepEqual(
         scanLineCode(
@@ -90,7 +88,6 @@ describe("Jenkinsfile pipeline scanner", () => {
   });
 
   it.each(['echo "// } agent', "/* // } agent"])("ignores unterminated non-code in %s", (line) => {
-    assert.equal(codeBeforeLineComment(line), line);
     assert.deepEqual(
       scanLineCode(line, 0, line.length, (index) => line.startsWith("agent", index)),
       {}

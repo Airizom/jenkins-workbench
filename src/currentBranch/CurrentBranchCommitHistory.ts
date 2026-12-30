@@ -9,6 +9,7 @@ import type { JenkinsBuild, JenkinsJob } from "../jenkins/types";
 import type { CurrentBranchCheckout } from "./CurrentBranchCheckout";
 
 export const COMMIT_HISTORY_LIMIT = 50;
+export const COMMIT_HISTORY_MISS_MESSAGE = `No verified build for current commit in the newest ${COMMIT_HISTORY_LIMIT} builds`;
 
 export interface CommitHistory {
   job: JenkinsJob;
@@ -66,9 +67,12 @@ export function assessCommit(
   return {
     kind: reason ? "unverified" : "notFound",
     lastPass,
-    reason:
-      reason ?? `No verified build for current commit in the newest ${COMMIT_HISTORY_LIMIT} builds`
+    reason: reason ?? COMMIT_HISTORY_MISS_MESSAGE
   };
+}
+
+export function jobHistoryKey(environment: JenkinsEnvironmentRef, jobUrl: string): string {
+  return JSON.stringify([environment.scope, environment.environmentId, environment.url, jobUrl]);
 }
 
 /** Shared job reads bound polling traffic, independent of the locally selected HEAD. */
@@ -80,7 +84,7 @@ export class CurrentBranchCommitHistory {
   constructor(private readonly dataService: JenkinsDataService) {}
 
   load(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<CommitHistory> {
-    const key = `${environment.scope}\0${environment.environmentId}\0${environment.url}\0${jobUrl}`;
+    const key = jobHistoryKey(environment, jobUrl);
     const pending = this.pending.get(key);
     if (pending) return pending;
     const request = this.read(environment, jobUrl).finally(() => this.pending.delete(key));

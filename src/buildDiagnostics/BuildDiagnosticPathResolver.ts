@@ -411,10 +411,23 @@ function escapeGlobSegment(value: string): string {
   return value.replace(/[[\]{}*?]/g, (character) => `[${character}]`);
 }
 
+const profileResolutionKeys = new WeakMap<NormalizedDiagnosticProfile, string>();
+
 function profileResolutionKey(profile: NormalizedDiagnosticProfile): string {
-  return JSON.stringify({
+  const cached = profileResolutionKeys.get(profile);
+  if (cached !== undefined) return cached;
+
+  const key = JSON.stringify({
     id: profile.id,
     searchExcludeGlob: profile.searchExcludeGlob,
     pathMappings: serializePathMappings(profile.pathMappings)
   });
+  if (
+    Object.isFrozen(profile) &&
+    Object.isFrozen(profile.pathMappings) &&
+    profile.pathMappings.every(Object.isFrozen)
+  ) {
+    profileResolutionKeys.set(profile, key);
+  }
+  return key;
 }

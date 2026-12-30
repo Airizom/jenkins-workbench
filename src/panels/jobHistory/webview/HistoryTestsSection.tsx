@@ -35,27 +35,20 @@ import {
   HISTORY_PAGE_SIZE,
   HISTORY_SORT_LABELS,
   observationGaps,
+  outcomePresentation,
   selectedBuildIndex,
   testIdentityLabel,
   unavailableReportBuilds
 } from "./historyPresentation";
 
-const BASELINE_LABELS: Record<string, string> = {
-  failed: "Also failing",
-  passed: "Passing",
-  skipped: "Skipped",
-  ambiguous: "Ambiguous",
-  unknown: "Unknown",
-  missing: "Not reported",
-  unavailable: "Unavailable",
-  error: "Unavailable"
-};
-
 function baselineLabel(model: HistoryViewModel, test: TestHistory): string {
   const baseline = model.baseline;
   if (!baseline) return "Resolving…";
   if (baseline.status !== "available") return "Unavailable";
-  return BASELINE_LABELS[model.baselineOutcomes?.[test.key] ?? "missing"] ?? "Unavailable";
+  const outcome = model.baselineOutcomes?.[test.key] ?? "missing";
+  if (outcome === "failed") return "Also failing";
+  if (outcome === "passed") return "Passing";
+  return outcomePresentation(outcome).label;
 }
 
 function FailureRate({ model, test }: { model: HistoryViewModel; test: TestHistory }) {
@@ -329,7 +322,8 @@ export function HistoryTestsSection({
   const detailsHeading = React.useRef<HTMLHeadingElement>(null);
   const focusTop = React.useRef(false);
   const sectionHeading = React.useRef<HTMLSpanElement>(null);
-  const pageScope = JSON.stringify([model.jobUrl, ui.search, ui.filter, ui.sort]);
+  const { search, filter, sort } = ui;
+  const pageScope = JSON.stringify([model.jobUrl, search, filter, sort]);
   const [previousPageScope, setPreviousPageScope] = React.useState(pageScope);
   if (previousPageScope !== pageScope) {
     setPreviousPageScope(pageScope);
@@ -348,7 +342,10 @@ export function HistoryTestsSection({
     // Focusing the heading scrolls the new page's first rows into view and keeps keyboard order.
     sectionHeading.current?.focus();
   }, [page]);
-  const tests = filterTests(model, ui);
+  const tests = React.useMemo(
+    () => filterTests(model, { search, filter, sort }),
+    [model, search, filter, sort]
+  );
   const pageCount = Math.max(1, Math.ceil(tests.length / HISTORY_PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const index = selectedBuildIndex(model);

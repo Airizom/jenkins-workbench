@@ -1,4 +1,4 @@
-import { IconBase } from "./IconBase";
+import { IconBase, MUTED_ICON_CLASS_NAME } from "./IconBase";
 import type { IconProps } from "./types";
 export function CheckCircleIcon(props: IconProps) {
   return (
@@ -37,7 +37,7 @@ export function AlertCircleIcon(props: IconProps) {
 }
 export function InfoIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <circle cx="12" cy="12" r="10" />
       <line x1="12" y1="16" x2="12" y2="12" />
       <line x1="12" y1="8" x2="12.01" y2="8" />

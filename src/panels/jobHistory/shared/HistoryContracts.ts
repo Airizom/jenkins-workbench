@@ -103,9 +103,7 @@ export function normalizeHistoryUi(value: unknown): HistoryUiState {
     open: state.open === true,
     selectedTest: typeof state.selectedTest === "string" ? state.selectedTest : undefined,
     selectedBuild:
-      typeof state.selectedBuild === "number" &&
-      Number.isSafeInteger(state.selectedBuild) &&
-      state.selectedBuild > 0
+      isBuildNumber(state.selectedBuild) && state.selectedBuild > 0
         ? state.selectedBuild
         : undefined
   };

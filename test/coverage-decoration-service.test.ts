@@ -160,6 +160,12 @@ describe("CoverageDecorationService owner activation", () => {
       onDidChange: () => disposable,
       findLinksForMultibranch: () => [{ repositoryUri: "file:///repo-a" }]
     } as unknown as JenkinsRepositoryLinkStore);
+    const resolveFile = vi.spyOn(
+      service as unknown as {
+        resolveWorkspaceFile(path: string, generation: number): Promise<unknown>;
+      },
+      "resolveWorkspaceFile"
+    );
     const applyDecorations = vi.spyOn(
       service as unknown as {
         applyDecorationsToVisibleEditors(generation: number): Promise<void>;
@@ -178,7 +184,8 @@ describe("CoverageDecorationService owner activation", () => {
             {
               path: "src/Feature.ts",
               blocks: [{ startLine: line, endLine: line, type: "covered" }]
-            }
+            },
+            ...(ownerId === "a" ? [{ path: "src/Other.ts", blocks: [] }] : [])
           ]
         });
       }
@@ -192,10 +199,12 @@ describe("CoverageDecorationService owner activation", () => {
         [[new MockRange(1, 0, 1, 0)], [], []]
       );
       setDecorations.mockClear();
+      resolveFile.mockClear();
 
       oldLookup.resolve({ type: 1 });
       await stalePass;
 
+      assert.equal(resolveFile.mock.calls.length, 0);
       assert.equal(setDecorations.mock.calls.length, 0);
     } finally {
       service.dispose();

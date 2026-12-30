@@ -31,14 +31,17 @@ export function delay(ms: number): Promise<void> {
 
 /** An HTTP 4xx response from Jenkins. */
 export function isClientError(error: unknown): boolean {
-  const statusCode = getJenkinsStatusCode(error) ?? 0;
-  return statusCode >= 400 && statusCode < 500;
+  return isClientErrorStatus(getJenkinsStatusCode(error));
 }
 
 /** Explicit queue subscriptions retry timeouts and throttling under the usual error budget. */
 export function isTerminalClientError(error: unknown): boolean {
   const status = getJenkinsStatusCode(error);
-  return isClientError(error) && status !== 408 && status !== 425 && status !== 429;
+  return isClientErrorStatus(status) && status !== 408 && status !== 425 && status !== 429;
+}
+
+function isClientErrorStatus(status: number | undefined): boolean {
+  return status !== undefined && status >= 400 && status < 500;
 }
 
 export function isNotFoundError(error: unknown): boolean {

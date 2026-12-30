@@ -16,11 +16,6 @@ import { canProvideJenkinsfileIntelligence } from "./JenkinsfileEditorSupport";
 /** Blocks that hold stages: `stages`, `parallel`, and `matrix` (whose `stages` nest inside). */
 const STAGE_CONTAINERS = new Set(["stages", "parallel", "matrix"]);
 
-interface PositionedSymbol {
-  start: number;
-  symbol: vscode.DocumentSymbol;
-}
-
 /**
  * Outline for declarative pipelines (sections, nested stages, post conditions), scripted
  * `stage`/`node` blocks, and top-level method declarations.
@@ -53,7 +48,7 @@ class JenkinsfileSymbolBuilder {
     blocks: JenkinsfileBlock[],
     methods: JenkinsfileMethodDeclaration[]
   ): vscode.DocumentSymbol[] {
-    const topLevel: PositionedSymbol[] = [];
+    const topLevel: vscode.DocumentSymbol[] = [];
     const methodSymbols = methods.map((method) => {
       const symbol = this.createSymbol(
         method.name,
@@ -62,7 +57,7 @@ class JenkinsfileSymbolBuilder {
         method.range,
         method.nameRange
       );
-      topLevel.push({ start: method.range.start, symbol });
+      topLevel.push(symbol);
       return { method, symbol };
     });
 
@@ -73,13 +68,11 @@ class JenkinsfileSymbolBuilder {
       if (owner) {
         owner.symbol.children.push(...this.scripted(block.children));
       } else {
-        for (const symbol of this.scripted([block])) {
-          topLevel.push({ start: this.document.offsetAt(symbol.range.start), symbol });
-        }
+        topLevel.push(...this.scripted([block]));
       }
     }
 
-    return topLevel.sort((left, right) => left.start - right.start).map(({ symbol }) => symbol);
+    return topLevel.sort((left, right) => left.range.start.compareTo(right.range.start));
   }
 
   /** Scripted `stage`/`node` blocks at any depth; other blocks are flattened away. */

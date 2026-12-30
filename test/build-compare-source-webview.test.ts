@@ -138,6 +138,8 @@ describe("Source Changes", () => {
     const tree = fileTree(files);
     expect(tree.files).toEqual([removed]);
     expect(tree.folders.get("src")?.files).toEqual([rename]);
+    expect(filterFiles(files, "", "all")).toBe(files);
+    expect(filterFiles(files, "   ", "all")).toBe(files);
     expect(filterFiles(files, "OLD", "all")).toEqual([rename]);
     expect(filterFiles(files, "new", "renamed")).toEqual([rename]);
     expect(filterFiles(files, "old", "added")).toEqual([]);

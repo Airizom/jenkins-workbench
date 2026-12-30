@@ -2,7 +2,7 @@ import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode } from "elkjs/lib/elk-api";
 import * as React from "react";
 import type { PipelineStageViewModel } from "../../../../shared/BuildDetailsContracts";
-import { buildPipelineGraphModel } from "./pipelineGraphModel";
+import { buildPipelineGraphModel, updateLayoutForModel } from "./pipelineGraphModel";
 import type {
   PipelineGraphEdgeModel,
   PipelineGraphLayoutEdge,
@@ -198,30 +198,4 @@ function buildEdgePath(
   const endY = targetNode.y + targetNode.height / 2;
   const midX = startX + (endX - startX) / 2;
   return `M ${startX} ${startY} L ${midX} ${startY} L ${midX} ${endY} L ${endX} ${endY}`;
-}
-
-function updateLayoutForModel(
-  previousLayout: PipelineGraphLayoutResult,
-  model: PipelineGraphModel
-): PipelineGraphLayoutResult {
-  const previousNodeLookup = new Map(previousLayout.nodes.map((node) => [node.id, node]));
-  const nodes = model.nodes.flatMap((node) => {
-    const previousNode = previousNodeLookup.get(node.id);
-    if (!previousNode) {
-      return [];
-    }
-    return {
-      ...node,
-      x: previousNode.x,
-      y: previousNode.y
-    };
-  });
-
-  return {
-    width: previousLayout.width,
-    height: previousLayout.height,
-    model,
-    nodes,
-    edges: previousLayout.edges
-  };
 }

@@ -10,6 +10,7 @@ import {
   assessCommit,
   COMMIT_HISTORY_LIMIT,
   type CurrentBranchCommitHistory,
+  jobHistoryKey,
   type VerifiedCommitBuild
 } from "./CurrentBranchCommitHistory";
 import { verifiedCommitBuildLabel, verifiedCommitSummary } from "./CurrentBranchCommitPresentation";
@@ -152,12 +153,7 @@ export class CurrentBranchCommitWatchService implements vscode.Disposable {
           });
           continue;
         }
-        const key = JSON.stringify([
-          environment.scope,
-          environment.environmentId,
-          environment.url,
-          watch.jobUrl
-        ]);
+        const key = jobHistoryKey(environment, watch.jobUrl);
         let request = histories.get(key);
         if (!request) {
           request = this.history.load(environment, watch.jobUrl);

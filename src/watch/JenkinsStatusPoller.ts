@@ -58,18 +58,12 @@ function watchStatusUpdate(
   };
 }
 
-interface JenkinsStatusPollerRuntimeSurface {
-  readonly onDidChangeWatchErrorCount: vscode.Event<number>;
-  updateMaxConsecutiveErrors(maxConsecutiveErrors: number): void;
-  start(options?: StatusPollerStartOptions): void;
-}
-
 export interface StatusPollerStartOptions {
   /** Delay before the first poll; later polls follow the shared status tick. */
   initialDelayMs?: number;
 }
 
-export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPollerRuntimeSurface {
+export class JenkinsStatusPoller implements vscode.Disposable {
   private tickSubscription: vscode.Disposable | undefined;
   private initialPollHandle: ReturnType<typeof setTimeout> | undefined;
   private isPolling = false;
@@ -484,8 +478,8 @@ export class JenkinsStatusPoller implements vscode.Disposable, JenkinsStatusPoll
         reason: "polling",
         attempts: this.maxConsecutiveErrors
       });
+      this.synchronizeWatchErrorCount();
     }
-    this.synchronizeWatchErrorCount();
 
     return false;
   }

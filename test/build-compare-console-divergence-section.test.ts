@@ -34,6 +34,7 @@ function consoleSection(divergenceLine: number): BuildCompareConsoleSectionViewM
 
 afterEach(() => {
   vi.doUnmock("react");
+  vi.doUnmock("../src/panels/buildCompare/webview/hooks/useMediaQuery");
   vi.doUnmock(
     "../src/panels/buildCompare/webview/components/buildCompare/console/consoleDivergenceScroll"
   );
@@ -42,6 +43,40 @@ afterEach(() => {
 });
 
 describe("ConsoleDivergenceSection", () => {
+  it.each([true, false])("marks only divergent rows (sideBySide=%s)", async (sideBySide) => {
+    vi.doMock("../src/panels/buildCompare/webview/hooks/useMediaQuery", () => ({
+      useMediaQuery: () => sideBySide
+    }));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ConsoleComparison } = await import(
+      "../src/panels/buildCompare/webview/components/buildCompare/console/ConsoleComparison"
+    );
+    const section = consoleSection(10);
+    if (sideBySide) {
+      section.targetLines[0].highlight = false;
+      section.targetLines.push({ lineNumber: 11, text: "extra", highlight: true });
+    }
+    for (const lines of [section.baselineLines, section.targetLines]) {
+      lines.unshift({ lineNumber: 9, text: "same", highlight: false });
+    }
+    const html = renderToStaticMarkup(
+      createElement(ConsoleComparison, {
+        section,
+        baseline: build("Baseline", "#1"),
+        target: build("Target", "#2")
+      })
+    );
+    const rows = html.match(/<div [^>]*console-line[^>]*>/g) ?? [];
+    assert.deepEqual(
+      rows.map((row) => row.includes("data-divergence-line")),
+      sideBySide ? [false, true, true] : [false, true, false, true]
+    );
+    if (sideBySide) {
+      assert.match(html, /<div class="[^"]*"><\/div><div class="[^"]*">.*extra/s);
+    }
+  });
+
   it("re-centers the snippets when new available console data replaces the old", async () => {
     // Single-slot effect runtime: runs the effect only when its dependencies change.
     let previousDeps: Deps;

@@ -230,10 +230,6 @@ export class JenkinsTaskRunner {
         }
       } catch (error) {
         rethrowIfCanceled(error, this.cancelRequested);
-        if (error instanceof QueueCanceledError) {
-          this.stateValue = "completed";
-          throw error;
-        }
         errors = recordConsecutivePollError(error, errors, {
           maxConsecutiveErrors: this.options.maxConsecutiveErrors,
           failureAction: `follow Jenkins queue item ${queueId}`,

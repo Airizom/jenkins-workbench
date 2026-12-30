@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { isValidElement, type MouseEvent as ReactMouseEvent } from "react";
 import { describe, it } from "vitest";
 import {
+  type ConsoleHtmlModel,
   parseConsoleHtml,
   renderConsoleHtmlWithHighlights,
   sanitizeConsoleExternalUrl
@@ -91,6 +92,16 @@ describe("sanitizeConsoleExternalUrl", () => {
       globalThis.DOMParser = originalDOMParser;
       globalThis.Node = originalNode;
     }
+  });
+
+  it("keeps text unsegmented when source navigation is disabled", () => {
+    const text = "Error in src/main.ts:12";
+    const model: ConsoleHtmlModel = { text, nodes: [{ type: "text", value: text }] };
+    const references = [{ targetId: "target-1", startOffset: 9, endOffset: text.length }];
+    assert.deepEqual(
+      renderConsoleHtmlWithHighlights(model, [], -1, undefined, references),
+      renderConsoleHtmlWithHighlights(model, [], -1)
+    );
   });
 
   it("renders sanitized console source ranges around search highlights", () => {

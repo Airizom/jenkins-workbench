@@ -39,15 +39,15 @@ export class EnvironmentSummaryStore {
   }
 
   updateFromJobs(environment: JenkinsEnvironmentRef, jobs: JenkinsJobInfo[]): void {
-    this.updateSummary(environment, "jobs", buildJobsSummary(jobs), areFlatSummariesEqual);
+    this.updateSummary(environment, "jobs", buildJobsSummary(jobs));
   }
 
   updateFromNodes(environment: JenkinsEnvironmentRef, nodes: JenkinsNodeInfo[]): void {
-    this.updateSummary(environment, "nodes", buildNodesSummary(nodes), areFlatSummariesEqual);
+    this.updateSummary(environment, "nodes", buildNodesSummary(nodes));
   }
 
   updateFromQueue(environment: JenkinsEnvironmentRef, items: JenkinsQueueItemInfo[]): void {
-    this.updateSummary(environment, "queue", { total: items.length }, areFlatSummariesEqual);
+    this.updateSummary(environment, "queue", { total: items.length });
   }
 
   clearAll(): void {
@@ -84,15 +84,11 @@ export class EnvironmentSummaryStore {
   private updateSummary<SummaryKey extends keyof EnvironmentSummary>(
     environment: JenkinsEnvironmentRef,
     key: SummaryKey,
-    value: EnvironmentSummary[SummaryKey],
-    areEqual: (
-      left: EnvironmentSummary[SummaryKey],
-      right: EnvironmentSummary[SummaryKey]
-    ) => boolean
+    value: EnvironmentSummary[SummaryKey]
   ): void {
     const cacheKey = this.buildKey(environment);
     const current = this.cache.get<EnvironmentSummary>(cacheKey);
-    if (current && areEqual(current[key], value)) {
+    if (current && areFlatSummariesEqual(current[key], value)) {
       this.cache.set(cacheKey, current);
       return;
     }

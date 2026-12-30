@@ -212,8 +212,6 @@ export class JenkinsNodeDataOperations {
         await client.updateNodeConfigXml(nodeUrl, updateNodeConfigurationLabels(xml, normalized));
       } catch (error) {
         throw toJenkinsActionError(error);
-      } finally {
-        this.context.clearCacheForEnvironment(environment.environmentId);
       }
       return { status: "updated", labels: normalized };
     });
@@ -240,8 +238,6 @@ export class JenkinsNodeDataOperations {
         await client.disconnectNodeAgent(nodeUrl, reason);
       } catch (error) {
         throw toJenkinsActionError(error);
-      } finally {
-        this.context.clearCacheForEnvironment(environment.environmentId);
       }
       return { status: "requested", details };
     });
@@ -271,8 +267,6 @@ export class JenkinsNodeDataOperations {
         await client.deleteNode(nodeUrl);
       } catch (error) {
         throw toJenkinsActionError(error);
-      } finally {
-        this.context.clearCacheForEnvironment(environment.environmentId);
       }
     });
   }
@@ -284,7 +278,7 @@ export class JenkinsNodeDataOperations {
     const xml = buildInboundNodeConfiguration(input);
     const nodeUrl = buildActionUrl(environment.url, `computer/${encodeURIComponent(input.name)}/`);
     return this.runMutation(environment, nodeUrl, async () => {
-      await this.assertNameAvailable(environment, input.name);
+      await this.assertNameAvailable(environment, nodeUrl, input.name);
       const client = await this.currentClient(environment);
       return this.performCreation(environment, nodeUrl, input.name, "created", () =>
         client.createNode(input.name, xml)
@@ -302,7 +296,7 @@ export class JenkinsNodeDataOperations {
     const nodeUrl = buildActionUrl(environment.url, `computer/${encodeURIComponent(name)}/`);
     return this.runMutations(environment, [sourceUrl, nodeUrl], async () => {
       const source = await this.getNodeConfiguration(environment, sourceUrl);
-      await this.assertNameAvailable(environment, name);
+      await this.assertNameAvailable(environment, nodeUrl, name);
       const client = await this.currentClient(environment);
       return this.performCreation(environment, nodeUrl, name, "copied", () =>
         client.copyNode(source.name, name)
@@ -319,13 +313,21 @@ export class JenkinsNodeDataOperations {
     return client.getNodeAgentLog(nodeUrl, options);
   }
 
+  private async nodeExists(
+    environment: JenkinsEnvironmentRef,
+    nodeUrl: string,
+    name: string
+  ): Promise<boolean> {
+    const nodes = await this.getNodes(environment, { mode: "refresh" });
+    return nodes.some((node) => node.name === name || node.nodeUrl === nodeUrl);
+  }
+
   private async assertNameAvailable(
     environment: JenkinsEnvironmentRef,
+    nodeUrl: string,
     name: string
   ): Promise<void> {
-    const nodes = await this.getNodes(environment, { mode: "refresh" });
-    const expectedUrl = buildActionUrl(environment.url, `computer/${encodeURIComponent(name)}/`);
-    if (nodes.some((node) => node.name === name || node.nodeUrl === expectedUrl)) {
+    if (await this.nodeExists(environment, nodeUrl, name)) {
       throw new Error(`A node named "${name}" already exists.`);
     }
   }
@@ -345,16 +347,13 @@ export class JenkinsNodeDataOperations {
     } catch (error) {
       // A dropped response may follow a successful creation. Never retry the POST.
       try {
-        const nodes = await this.getNodes(environment, { mode: "refresh" });
-        if (nodes.some((node) => node.name === name || node.nodeUrl === nodeUrl)) {
+        if (await this.nodeExists(environment, nodeUrl, name)) {
           return { nodeUrl, status: "exists_after_error" };
         }
       } catch {
         /* Preserve the original mutation failure. */
       }
       throw toJenkinsActionError(error);
-    } finally {
-      this.context.clearCacheForEnvironment(environment.environmentId);
     }
   }
 

@@ -19,7 +19,7 @@ export interface SelectedJob extends JenkinsJobTarget {
   current: () => boolean;
 }
 
-function matchesState(
+export function matchesState(
   { color, buildable }: Pick<JobSearchEntry, "color" | "buildable">,
   state?: JobStateFilter
 ) {

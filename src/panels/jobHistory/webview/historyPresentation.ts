@@ -196,7 +196,10 @@ export const HISTORY_SORT_LABELS: Record<HistorySort, string> = {
   name: "Name"
 };
 
-export function filterTests(model: HistoryViewModel, ui: HistoryUiState): TestHistory[] {
+export function filterTests(
+  model: HistoryViewModel,
+  ui: Pick<HistoryUiState, "search" | "filter" | "sort">
+): TestHistory[] {
   const index = selectedBuildIndex(model);
   const search = ui.search.toLowerCase();
   const matchesFilter = FILTERS[ui.filter] ?? FILTERS.all;

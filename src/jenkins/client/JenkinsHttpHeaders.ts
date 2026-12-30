@@ -71,24 +71,17 @@ export function buildHeadersWithCrumb(
   return headers;
 }
 
-export function getHeaderFlags(headers: Record<string, string> | undefined): {
-  hasHeaders: boolean;
-  hasCookie: boolean;
-} {
+export function hasHeaders(headers: Record<string, string> | undefined): boolean {
   if (!headers) {
-    return { hasHeaders: false, hasCookie: false };
+    return false;
   }
 
-  let hasHeaders = false;
   for (const key in headers) {
     if (Object.hasOwn(headers, key)) {
-      hasHeaders = true;
-      if (key.toLowerCase() === "cookie") {
-        return { hasHeaders: true, hasCookie: true };
-      }
+      return true;
     }
   }
-  return { hasHeaders, hasCookie: false };
+  return false;
 }
 
 function getBodyLength(body: string | Uint8Array): number {

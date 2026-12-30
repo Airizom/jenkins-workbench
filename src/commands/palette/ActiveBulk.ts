@@ -5,7 +5,7 @@ import { parseJobUrl, resolveExactJobUrlForEnvironment } from "../../jenkins/url
 import type { PickerFlow } from "../../ui/PickerFlow";
 import type { BulkAction, BulkSelection } from "../bulk/BulkActionTargets";
 import { pickQueueForCancellation, pickRunning } from "./ActiveWork";
-import type { PaletteTargets } from "./PaletteTargets";
+import { createEnvironmentLookup, type PaletteTargets } from "./PaletteTargets";
 
 const titles: Record<BulkAction, string> = {
   stop: "Abort/Stop Build",
@@ -30,13 +30,11 @@ async function storedJobs(palette: PaletteTargets, flow: PickerFlow, action: "un
         palette.store.listEnvironmentsWithScope(),
         action === "unwatch" ? palette.watches.listWatchedJobs() : palette.pins.listPinnedJobs()
       ]);
+      const lookup = createEnvironmentLookup(environments.map(toJenkinsEnvironmentRef));
       const jobs = new Map<string, Extract<BulkSelection, { picked: "job" }>["item"]>();
       for (const entry of entries) {
-        const current = environments.find(
-          (env) => env.scope === entry.scope && env.id === entry.environmentId
-        );
-        if (!current) continue;
-        const environment = toJenkinsEnvironmentRef(current);
+        const environment = lookup(entry);
+        if (!environment) continue;
         const canonical =
           resolveExactJobUrlForEnvironment(environment.url, entry.jobUrl, "comparison") ??
           entry.jobUrl;

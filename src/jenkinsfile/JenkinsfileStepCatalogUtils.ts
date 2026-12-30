@@ -161,11 +161,11 @@ function mergeSignatures(
 ): JenkinsfileStepSignature[] {
   const merged = new Map<string, JenkinsfileStepSignature>();
   for (const signature of nextSignatures) {
-    merged.set(signature.label, normalizeSignature(signature));
+    merged.set(signature.label, signature);
   }
   for (const signature of baseSignatures) {
     if (!merged.has(signature.label)) {
-      merged.set(signature.label, normalizeSignature(signature));
+      merged.set(signature.label, signature);
     }
   }
   return [...merged.values()];

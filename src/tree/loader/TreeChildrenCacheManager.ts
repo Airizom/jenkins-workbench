@@ -193,12 +193,7 @@ export class TreeChildrenCacheManager {
   }
 
   private clearChildrenCacheByPrefix(prefix: string): void {
-    this.clearPendingAndLoadTokensByPrefix(prefix);
-    this.childrenCache.clearByPrefix(prefix);
-  }
-
-  private clearPendingAndLoadTokensByPrefix(prefix: string): void {
-    this.clearPendingAndLoadTokensWhere((key) => key.startsWith(prefix));
+    this.clearChildrenMatching((key) => key.startsWith(prefix));
   }
 
   private clearPendingAndLoadTokensForEnvironment(environmentId: string): void {

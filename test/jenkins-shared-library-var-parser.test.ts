@@ -108,6 +108,25 @@ describe("parseSharedLibraryVar", () => {
     assert.equal(snippetValue(item), "deployApp(${value}) {\n\t$0\n}");
   });
 
+  it("escapes dollar signs in method names and places the cursor inside the call", async () => {
+    const step = parse("def release$Now() {}");
+    const provider = new JenkinsfileCompletionProvider(
+      enabledConfig as never,
+      matchingScope as never,
+      {
+        getCatalogForDocument: async () => ({
+          kind: "fallback-no-environment",
+          catalog: { steps: new Map([[step.name, step]]), directives: new Map() }
+        })
+      } as never
+    );
+    const { document, position } = documentWithCursor("node { deployApp./*cursor*/ }");
+    const result = (await provider.provideCompletionItems(document as never, position as never)) as
+      | TestCompletionList
+      | undefined;
+    assert.equal(snippetValue(result?.items[0]), "release\\$Now($0)");
+  });
+
   it("marks parameters with defaults as optional", () => {
     const step = parse("def call(String name, int retries = 3, flag = false) {\n}");
     assert.deepEqual(

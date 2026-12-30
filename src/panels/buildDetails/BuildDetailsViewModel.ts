@@ -25,7 +25,7 @@ import { splitBuildDetailsErrors } from "./shared/BuildDetailsErrorHelpers";
 
 export type { BuildDetailsViewModel } from "./shared/BuildDetailsContracts";
 
-export interface BuildDetailsViewModelInput {
+export interface BuildDetailsSectionsInput {
   details?: JenkinsBuildDetails;
   preview?: import("./inspection/InspectionCoordinator").Preview;
   buildUrl?: string;
@@ -45,12 +45,6 @@ export interface BuildDetailsViewModelInput {
   coverageLoading?: boolean;
   coverageError?: string;
   coverageEnabled?: boolean;
-  consoleTextResult?: JenkinsConsoleText;
-  consoleHtmlResult?: { html: string; truncated: boolean };
-  consoleError?: string;
-  errors: string[];
-  maxConsoleChars: number;
-  followLog?: boolean;
   pendingInputs?: PendingInputAction[];
   pipelineRestartEnabled?: boolean;
   pipelineRestartableStages?: string[];
@@ -59,40 +53,20 @@ export interface BuildDetailsViewModelInput {
   canOpenTestSource?: (className?: string) => boolean;
 }
 
+export interface BuildDetailsViewModelInput extends BuildDetailsSectionsInput {
+  consoleTextResult?: JenkinsConsoleText;
+  consoleHtmlResult?: { html: string; truncated: boolean };
+  consoleError?: string;
+  errors: string[];
+  maxConsoleChars: number;
+  followLog?: boolean;
+}
+
 const EMPTY_PIPELINE_NODE_LOG: PipelineNodeLogViewModel = {
   text: "",
   truncated: false,
   loading: false
 };
-
-export interface BuildDetailsSectionsInput
-  extends Pick<
-    BuildDetailsViewModelInput,
-    | "details"
-    | "preview"
-    | "buildUrl"
-    | "actionMenu"
-    | "followTargetToken"
-    | "hasEnvironment"
-    | "testReport"
-    | "testReportFetched"
-    | "testReportLogsIncluded"
-    | "testResultsLoading"
-    | "coverageOverview"
-    | "modifiedCoverageFiles"
-    | "coverageActionPath"
-    | "coverageFetched"
-    | "coverageLoading"
-    | "coverageError"
-    | "coverageEnabled"
-    | "pipelineRun"
-    | "pipelineLoading"
-    | "pipelineRestartEnabled"
-    | "pipelineRestartableStages"
-    | "pipelineNodeLog"
-    | "pendingInputs"
-    | "canOpenTestSource"
-  > {}
 
 /** The hero shows more of the description than tree tooltips, behind a "Show more" toggle. */
 const DESCRIPTION_MAX_LENGTH = 2000;

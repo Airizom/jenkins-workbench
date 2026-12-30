@@ -55,6 +55,14 @@ describe("repository-aware commit evidence", () => {
     ).toBe("verified");
   });
 
+  it("verifies a single checkout with multiple remote aliases", () => {
+    const remoteUrls = ["https://github.com/Team/App.git", "git@github.com:team/app.git"];
+    const actions = [{ lastBuiltRevision: { SHA1: head }, remoteUrls }];
+    expect(assessBuildRevision({ ...build(1), actions }, repositories)).toEqual(
+      assessBuildRevision(build(1), repositories)
+    );
+  });
+
   it("requires full SHA and repository evidence", () => {
     expect(assessBuildRevision(build(1), repositories).kind).toBe("verified");
     expect(assessBuildRevision(build(1, head.slice(0, 7)), repositories).kind).toBe("unverified");

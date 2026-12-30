@@ -11,6 +11,32 @@ const environment: JenkinsEnvironmentRef = {
 };
 
 describe("PendingInputRefreshCoordinator", () => {
+  it("starts one queued refresh per freed concurrency slot", async () => {
+    const pending: Array<() => void> = [];
+    const started: string[] = [];
+    const dataService = {
+      refreshPendingInputSummary: (_environment: JenkinsEnvironmentRef, url: string) =>
+        new Promise<PendingInputSummary>((resolve) => {
+          started.push(url);
+          pending.push(() => resolve({ awaitingInput: false, count: 0, fetchedAt: 1 }));
+        })
+    } as unknown as JenkinsDataService;
+    const coordinator = new PendingInputRefreshCoordinator(dataService, { concurrency: 2 });
+    const urls = ["a", "b", "c", "d"];
+    coordinator.queueRefresh(environment, urls, new Map());
+
+    for (const expected of [2, 2, 2, 1]) {
+      assert.equal(pending.length, expected);
+      const finish = pending.shift();
+      assert.ok(finish);
+      finish();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(started, urls);
+    assert.equal(pending.length, 0);
+    coordinator.dispose();
+  });
+
   it("deduplicates queued and foreground refreshes for the same build", async () => {
     const summary: PendingInputSummary = {
       awaitingInput: true,

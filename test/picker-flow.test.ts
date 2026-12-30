@@ -220,6 +220,18 @@ describe("palette environment resolution", () => {
 });
 
 describe("palette job resolution", () => {
+  it("keeps hints scoped when controllers share an ID", async () => {
+    const { palette, environments } = setup();
+    environments[0].id = "1";
+    environments.reverse();
+    const result = palette.run("Open", (flow) => palette.job(flow));
+    await tick();
+    const items = inputs[0].items;
+    const hinted = items.filter((item) => item.description?.includes("Pinned • Watched"));
+    expect(hinted).toHaveLength(1);
+    inputs[0].choose(items.indexOf(hinted[0]));
+    expect((await result)?.environment.scope).toBe("global");
+  });
   it("ranks a selected build and job above the current branch and pinned hints", async () => {
     const { palette, environments, url } = setup();
     const { JobTreeItem, BuildTreeItem } = await import("../src/tree/TreeItems");

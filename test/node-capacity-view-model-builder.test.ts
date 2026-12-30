@@ -81,6 +81,29 @@ describe("NodeCapacityViewModelBuilder", () => {
     assert.deepEqual(viewModel.hiddenLabelQueueItems, []);
   });
 
+  it("keeps shared, case-distinct and queue-only pools separate", () => {
+    const model = buildNodeCapacityViewModel(
+      environment,
+      [
+        buildNode({ assignedLabels: [{ name: " linux " }, { name: "Linux" }] }),
+        buildNode({ name: "second", assignedLabels: [{ name: "linux" }] })
+      ],
+      [{ id: 1, name: "queued", position: 1, assignedLabelName: "windows" }],
+      "2026-06-14T20:00:00.000Z"
+    );
+    const pools = new Map(model.pools.map((pool) => [pool.label, pool]));
+    assert.deepEqual(
+      pools.get("linux")?.nodes.map((node) => node.name),
+      ["agent", "second"]
+    );
+    assert.deepEqual(
+      pools.get("Linux")?.nodes.map((node) => node.name),
+      ["agent"]
+    );
+    assert.equal(pools.get("windows")?.queuedCount, 1);
+    assert.equal(pools.get("windows")?.totalNodes, 0);
+  });
+
   it("matches nodes against compound Jenkins label expressions", () => {
     const nodes: JenkinsNodeInfo[] = [
       buildNode({

@@ -82,6 +82,36 @@ describe("JenkinsfileValidationStatusBar", () => {
 
     statusBar.dispose();
   });
+
+  it("matches and keys an editor once and rechecks eligibility on refresh", () => {
+    activeTextEditor = undefined;
+    const document = createDocument("file:///workspace/Jenkinsfile");
+    const key = vi.spyOn(document.uri, "toString");
+    const matches = vi.fn((candidate: vscode.TextDocument) => candidate === document);
+    const statusBar = new JenkinsfileValidationStatusBar(
+      { matches } as unknown as JenkinsfileMatcher,
+      { getValidationState: () => ({ kind: "no-environment" }) }
+    );
+    statusBarItem.show.mockClear();
+    statusBarItem.hide.mockClear();
+
+    const editor = { document } as vscode.TextEditor;
+    statusBar.handleActiveEditorChange(editor);
+    assert.equal(matches.mock.calls.length, 1);
+    assert.equal(key.mock.calls.length, 1);
+    assert.equal(statusBarItem.show.mock.calls.length, 1);
+
+    const other = createDocument("file:///workspace/README.md");
+    statusBar.handleActiveEditorChange({ document: other } as vscode.TextEditor);
+    assert.equal(statusBarItem.hide.mock.calls.length, 1);
+    statusBar.handleActiveEditorChange(editor);
+    assert.equal(statusBarItem.show.mock.calls.length, 2);
+
+    matches.mockReturnValue(false);
+    statusBar.refresh(document);
+    assert.equal(statusBarItem.hide.mock.calls.length, 2);
+    statusBar.dispose();
+  });
 });
 
 function backgroundColorId(): string | undefined {

@@ -121,15 +121,7 @@ export class MultibranchScanLogViewer implements vscode.Disposable {
   private async attach(editor: LogEditor): Promise<void> {
     try {
       const state = await this.service.attach(editor.target);
-      // A newer state may already have arrived while the attachment was resolving.
-      if (
-        !editor.state ||
-        state.generation > editor.state.generation ||
-        (state.generation === editor.state.generation &&
-          state.observedAt >= editor.state.observedAt)
-      ) {
-        this.update(editor, state);
-      }
+      this.update(editor, state);
     } catch (error) {
       const previous = editor.state ?? this.service.getState(editor.target);
       this.update(editor, {
@@ -212,13 +204,18 @@ export class MultibranchScanLogViewer implements vscode.Disposable {
     const header = this.renderHeader(editor);
     const filter = new JenkinsConsoleNoteFilter();
     const filtered = log ? filter.append(log.text) + filter.finish() : "";
-    const characters = Array.from(filtered);
-    if (log?.truncated || characters.length > MAX_CONSOLE_CHARS) {
+    let text = filtered;
+    if (filtered.length > MAX_CONSOLE_CHARS) {
+      const characters = Array.from(filtered);
+      if (characters.length > MAX_CONSOLE_CHARS) {
+        text = characters.slice(-MAX_CONSOLE_CHARS).join("");
+      }
+    }
+    if (log?.truncated || text.length < filtered.length) {
       header.push(
         `Log output is truncated to at most ${MAX_CONSOLE_CHARS.toLocaleString()} characters. Open the Jenkins link above for the full log.`
       );
     }
-    const text = characters.slice(-MAX_CONSOLE_CHARS).join("");
     return `${header.join("\n")}\n\n--- Jenkins indexing output ---\n${text || "No indexing output is available yet.\n"}`;
   }
 

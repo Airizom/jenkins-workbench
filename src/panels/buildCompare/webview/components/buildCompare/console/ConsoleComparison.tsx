@@ -6,7 +6,12 @@ import type {
   BuildCompareConsoleSnippetLine
 } from "../../../../shared/BuildCompareContracts";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
-import { ConsoleLineNumber, ConsoleLineText, ConsoleSnippet } from "./ConsoleSnippet";
+import {
+  ConsoleLineNumber,
+  ConsoleLineText,
+  ConsoleSnippet,
+  consoleRowProps
+} from "./ConsoleSnippet";
 import { scrollConsoleSnippetsToDivergence } from "./consoleDivergenceScroll";
 
 const { useEffect, useRef } = React;
@@ -31,10 +36,6 @@ function PairedConsoleSnippets({
   target
 }: { section: BuildCompareConsoleSectionViewModel } & Builds) {
   const rowCount = Math.max(section.baselineLines.length, section.targetLines.length);
-  const rows = Array.from({ length: rowCount }, (_, index) => ({
-    baseline: section.baselineLines[index],
-    target: section.targetLines[index]
-  }));
   const half = "grid grid-cols-[3.5rem_minmax(0,1fr)] gap-3 px-3";
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-terminal">
@@ -43,19 +44,17 @@ function PairedConsoleSnippets({
         <div className="border-l border-border px-3 py-2">{snippetTitle("Target", target)}</div>
       </div>
       <div className="max-h-112 overflow-auto" data-console-snippet="true">
-        {rows.map((row, index) => {
-          const highlight = row.baseline?.highlight || row.target?.highlight;
+        {Array.from({ length: rowCount }, (_, index) => {
+          const baselineLine = section.baselineLines[index];
+          const targetLine = section.targetLines[index];
+          const highlight = baselineLine?.highlight || targetLine?.highlight;
           return (
             <div
-              key={row.baseline?.lineNumber ?? row.target?.lineNumber ?? index}
-              data-divergence-line={highlight ? "true" : undefined}
-              className={cn(
-                "console-line grid grid-cols-2 border-l-2 font-mono text-vscode-editor leading-5",
-                highlight ? "border-l-warning bg-warning-soft" : "border-l-transparent"
-              )}
+              key={baselineLine?.lineNumber ?? targetLine?.lineNumber ?? index}
+              {...consoleRowProps(highlight, "grid-cols-2")}
             >
-              <PairedCell line={row.baseline} className={half} />
-              <PairedCell line={row.target} className={cn(half, "border-l border-border")} />
+              <PairedCell line={baselineLine} className={half} />
+              <PairedCell line={targetLine} className={cn(half, "border-l border-border")} />
             </div>
           );
         })}

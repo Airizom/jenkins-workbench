@@ -3,6 +3,11 @@ import { describe, it, vi } from "vitest";
 import { renderLoadingSkeletonHtml } from "../src/panels/shared/webview/LoadingSkeletonHtml";
 import * as vscodeStub from "./helpers/vscodeStub";
 
+const readManifest = vi.fn(() => {
+  throw new Error("Missing manifest");
+});
+vi.doMock("node:fs", () => ({ readFileSync: readManifest }));
+
 const executedCommands: string[] = [];
 
 vi.doMock("vscode", () => ({
@@ -21,6 +26,10 @@ const {
   renderPanelLoadingHtml,
   renderPanelRestoreErrorHtml
 } = await import("../src/panels/shared/webview/WebviewHtml");
+
+const { resolvePanelAssetsAndRenderLoading } = await import(
+  "../src/panels/shared/webview/PanelViewHelpers"
+);
 
 type MessageListener = (message: unknown) => void;
 
@@ -62,6 +71,22 @@ function createFakePanel() {
 }
 
 describe("panel load-error view", () => {
+  it("reads a missing manifest only once when loading fails", () => {
+    const { panel } = createFakePanel();
+    resolvePanelAssetsAndRenderLoading({
+      panel: panel as unknown as import("vscode").WebviewPanel,
+      extensionUri: vscodeStub.Uri.file("/extension") as import("vscode").Uri,
+      entryName: "buildDetails",
+      nonce: "abc",
+      errorOptions: createMissingPanelAssetsMessages("Build Details"),
+      renderLoadingHtml: () => assert.fail("Unexpected loading view")
+    });
+
+    assert.equal(readManifest.mock.calls.length, 1);
+    assert.match(panel.webview.html, /missing or damaged/);
+    assert.match(panel.webview.html, /Reload Window/);
+  });
+
   it("renders missing assets as a user-facing alert with developer details", () => {
     const html = renderPanelRestoreErrorHtml("vscode-resource:", {
       ...createMissingPanelAssetsMessages("Build Details"),

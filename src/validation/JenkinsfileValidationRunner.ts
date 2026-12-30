@@ -37,6 +37,8 @@ export class JenkinsfileValidationRunner {
     const hash = hashText(text);
     const cached = this.stateStore.getCachedValidation(document);
     const { key, token } = this.stateStore.nextToken(document);
+    const getActiveOutcome = () =>
+      this.getActiveOutcome(document, version, options, key, token, callbacks);
 
     callbacks.onValidationStart();
     let cancellationSubscription: vscode.Disposable | undefined;
@@ -59,14 +61,7 @@ export class JenkinsfileValidationRunner {
           : this.environmentResolver.resolveForDocumentSilently(document),
         cancellation
       ]);
-      const activeAfterLookup = this.getActiveOutcome(
-        document,
-        version,
-        options,
-        key,
-        token,
-        callbacks
-      );
+      const activeAfterLookup = getActiveOutcome();
       if (activeAfterLookup) {
         return activeAfterLookup;
       }
@@ -89,14 +84,7 @@ export class JenkinsfileValidationRunner {
       }
 
       const client = await Promise.race([this.clientProvider.getClient(environment), cancellation]);
-      const activeAfterClient = this.getActiveOutcome(
-        document,
-        version,
-        options,
-        key,
-        token,
-        callbacks
-      );
+      const activeAfterClient = getActiveOutcome();
       if (activeAfterClient) {
         return activeAfterClient;
       }
@@ -105,14 +93,7 @@ export class JenkinsfileValidationRunner {
         cancellation
       ]);
 
-      const activeAfterRequest = this.getActiveOutcome(
-        document,
-        version,
-        options,
-        key,
-        token,
-        callbacks
-      );
+      const activeAfterRequest = getActiveOutcome();
       if (activeAfterRequest) {
         return activeAfterRequest;
       }
@@ -130,14 +111,7 @@ export class JenkinsfileValidationRunner {
         environmentKey
       };
     } catch (error) {
-      const activeAfterFailure = this.getActiveOutcome(
-        document,
-        version,
-        options,
-        key,
-        token,
-        callbacks
-      );
+      const activeAfterFailure = getActiveOutcome();
       if (activeAfterFailure) {
         return activeAfterFailure;
       }

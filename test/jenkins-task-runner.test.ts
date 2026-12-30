@@ -219,6 +219,7 @@ describe("JenkinsTaskRunner result mapping", () => {
     ["UNSTABLE", 1, "unstable"],
     ["FAILURE", 2, "failure"],
     ["FAILED", 2, "failure"],
+    [" failed ", 2, "failure"],
     ["ERROR", 2, "failure"],
     ["NOT_BUILT", 3, "notBuilt"],
     ["ABORTED", 4, "aborted"],
@@ -463,9 +464,14 @@ describe("JenkinsTaskRunner lifecycle", () => {
   it("returns aborted when Jenkins cancels the queue item", async () => {
     const backend = new FakeBackend();
     backend.queueItems = [{ id: 41, cancelled: true }];
+    const collected = outputCollector();
+    const runner = immediateRunner(backend);
 
-    const result = await immediateRunner(backend).run(baseRequest, outputCollector().output);
+    const result = await runner.run(baseRequest, collected.output);
 
+    assert.equal(runner.state, "completed");
+    assert.equal(backend.queueCalls, 1);
+    assert.ok(!collected.statuses.some((status) => status.includes("retrying")));
     assert.equal(result.exitCode, JENKINS_TASK_EXIT_CODES.aborted);
     assert.equal(result.jenkinsResult, "ABORTED");
   });

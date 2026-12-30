@@ -1,8 +1,9 @@
 import { PassThrough } from "node:stream";
-import { JenkinsMaxBytesError, JenkinsRequestError } from "../errors";
+import { JenkinsRequestError } from "../errors";
 import { executeRequestLifecycle } from "./requestLifecycle";
 import {
   collectBoundedResponseText,
+  createBoundedChunkHandler,
   normalizeMaxBytes,
   rejectOversizedResponse
 } from "./responseLimits";
@@ -19,11 +20,7 @@ export function requestJenkinsStream(
   return executeRequestLifecycle<JenkinsStreamRequestOptions, JenkinsStreamResponse>({
     url,
     options,
-    buildHeaders: (requestOptions) =>
-      buildRequestHeaders({
-        headers: requestOptions.headers,
-        authHeader: requestOptions.authHeader
-      }),
+    buildHeaders: ({ headers, authHeader }) => buildRequestHeaders({ headers, authHeader }),
     onResponse: ({ response, statusCode, redirectDecision }) => {
       if (redirectDecision.type === "cannotFollow") {
         // Stop discarded bodies immediately, even if the server keeps sending.
@@ -59,7 +56,6 @@ export function requestJenkinsStream(
       let timeoutId: NodeJS.Timeout | undefined;
       let aborted = false;
       let responseEnded = false;
-      let receivedBytes = 0;
       const clearStreamTimeout = (): void => {
         if (timeoutId) {
           clearTimeout(timeoutId);
@@ -81,16 +77,9 @@ export function requestJenkinsStream(
           abort(createTimeoutError(timeoutMs));
         }, timeoutMs);
       }
-      response.on("data", (chunk) => {
-        if (maxBytes === undefined) {
-          return;
-        }
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        receivedBytes += buffer.length;
-        if (receivedBytes > maxBytes) {
-          abort(new JenkinsMaxBytesError(maxBytes, statusCode));
-        }
-      });
+      if (maxBytes !== undefined) {
+        response.on("data", createBoundedChunkHandler(statusCode, maxBytes, abort));
+      }
       response.on("end", () => {
         responseEnded = true;
         clearStreamTimeout();

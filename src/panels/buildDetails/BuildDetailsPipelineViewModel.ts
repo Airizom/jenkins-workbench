@@ -46,16 +46,23 @@ function mapPipelineStage(
   const durationLabel = formatBuildDuration(stage.durationMillis);
   const stepsAll: PipelineStageStepViewModel[] = [];
   const stepsFailedOnly: PipelineStageStepViewModel[] = [];
+  const childNodeIds: string[] = [];
   for (const step of stage.steps) {
     const { viewModel, isFailed } = mapPipelineStep(step);
     stepsAll.push(viewModel);
+    if (viewModel.nodeId) childNodeIds.push(viewModel.nodeId);
+    if (viewModel.descendantNodeIds) childNodeIds.push(...viewModel.descendantNodeIds);
     if (isFailed) {
       stepsFailedOnly.push(viewModel);
     }
   }
   const parallelBranches = mapParallelBranches(stage, restartState);
+  for (const branch of parallelBranches) {
+    if (branch.nodeId) childNodeIds.push(branch.nodeId);
+    if (branch.logTarget?.childNodeIds) childNodeIds.push(...branch.logTarget.childNodeIds);
+  }
   const hasSteps = stepsAll.length > 0 || parallelBranches.some((branch) => branch.hasSteps);
-  const logTarget = buildStageLogTarget(stage);
+  const logTarget = buildStageLogTarget(stage, childNodeIds);
   const canRestartFromStage =
     !stage.missingName && restartState.enabled && restartState.restartableStages.has(stage.name);
 
@@ -121,25 +128,10 @@ function mapPipelineStep(step: PipelineStep): {
   };
 }
 
-function collectStageChildNodeIds(stage: PipelineStage): string[] {
-  const ids: string[] = [];
-  for (const step of stage.steps) {
-    if (step.nodeId) {
-      ids.push(step.nodeId);
-    }
-    if (step.descendantNodeIds) ids.push(...step.descendantNodeIds);
-  }
-  for (const branch of stage.parallelBranches) {
-    if (branch.nodeId) {
-      ids.push(branch.nodeId);
-    }
-    ids.push(...collectStageChildNodeIds(branch));
-  }
-  return ids;
-}
-
-function buildStageLogTarget(stage: PipelineStage): PipelineLogTargetViewModel | undefined {
-  const childNodeIds = collectStageChildNodeIds(stage);
+function buildStageLogTarget(
+  stage: PipelineStage,
+  childNodeIds: string[]
+): PipelineLogTargetViewModel | undefined {
   if (!stage.nodeId && childNodeIds.length === 0) {
     return undefined;
   }

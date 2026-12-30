@@ -1,4 +1,4 @@
-import { isPlainRecord } from "../../../shared/runtimeGuards";
+import { isNonNegativeSafeInteger, isPlainRecord } from "../../../shared/runtimeGuards";
 
 export const ARTIFACTS_PAGE_SIZE = 50;
 export const ARTIFACTS_BATCH_LIMIT = 500;
@@ -38,10 +38,6 @@ function validId(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
 }
 
-function count(value: unknown): value is number {
-  return typeof value === "number" && value >= 0 && Number.isSafeInteger(value);
-}
-
 function query(value: unknown): value is string {
   return typeof value === "string" && value.length <= ARTIFACTS_QUERY_LIMIT;
 }
@@ -53,7 +49,7 @@ function validLoad(value: Record<string, unknown>, keys: string[]) {
     (value.flat === undefined || typeof value.flat === "boolean") &&
     (value.folderId === undefined || validId(value.folderId)) &&
     (value.offset === undefined ||
-      (count(value.offset) && value.offset % ARTIFACTS_PAGE_SIZE === 0))
+      (isNonNegativeSafeInteger(value.offset) && value.offset % ARTIFACTS_PAGE_SIZE === 0))
   );
 }
 
@@ -100,7 +96,7 @@ function isFile(value: unknown): value is ArtifactFile {
     typeof value.name === "string" &&
     validId(value.targetId) &&
     typeof value.relativePath === "string" &&
-    (value.size === undefined || count(value.size))
+    (value.size === undefined || isNonNegativeSafeInteger(value.size))
   );
 }
 
@@ -111,9 +107,9 @@ export function isArtifactsModel(value: unknown): value is ArtifactsModel {
       value.status === "partial" ||
       value.status === "unavailable" ||
       value.status === "empty") &&
-    count(value.total) &&
-    count(value.matches) &&
-    count(value.offset) &&
+    isNonNegativeSafeInteger(value.total) &&
+    isNonNegativeSafeInteger(value.matches) &&
+    isNonNegativeSafeInteger(value.offset) &&
     query(value.query) &&
     typeof value.flat === "boolean" &&
     Array.isArray(value.breadcrumbs) &&

@@ -159,21 +159,8 @@ export class JenkinsDiagnosticProfileBindingStore implements EnvironmentRecordSt
       const unaffected = bindings.filter(
         (binding) => binding.environmentId !== environmentId || binding.jobScopeUrl !== oldUrl
       );
-      for (const source of sourceBindings) {
-        const moved = { ...source, jobScopeUrl: newUrl };
-        const targetIndex = unaffected.findIndex((binding) => isSameBinding(binding, moved));
-        if (targetIndex < 0) {
-          unaffected.push(moved);
-          continue;
-        }
-
-        if (source.updatedAt > unaffected[targetIndex].updatedAt) {
-          unaffected[targetIndex] = moved;
-        }
-      }
-
-      await this.writeBindings(scope, unaffected);
-      this.emitter.fire();
+      const moved = sourceBindings.map((source) => ({ ...source, jobScopeUrl: newUrl }));
+      await this.mergeAndSaveBindings(scope, unaffected, moved);
       return true;
     });
   }
@@ -207,17 +194,7 @@ export class JenkinsDiagnosticProfileBindingStore implements EnvironmentRecordSt
         return 0;
       }
 
-      for (const binding of moved) {
-        const targetIndex = unaffected.findIndex((candidate) => isSameBinding(candidate, binding));
-        if (targetIndex < 0) {
-          unaffected.push(binding);
-        } else if (binding.updatedAt > unaffected[targetIndex].updatedAt) {
-          unaffected[targetIndex] = binding;
-        }
-      }
-
-      await this.writeBindings(scope, unaffected);
-      this.emitter.fire();
+      await this.mergeAndSaveBindings(scope, unaffected, moved);
       return moved.length;
     });
   }
@@ -237,18 +214,19 @@ export class JenkinsDiagnosticProfileBindingStore implements EnvironmentRecordSt
       const targetBindings = this.readBindings(to.scope);
       const copied: StoredDiagnosticProfileBinding[] = [];
       for (const binding of this.readBindings(from.scope)) {
+        if (binding.environmentId !== from.environmentId) {
+          continue;
+        }
         const copy = { ...binding, environmentId: to.environmentId };
-        if (
-          binding.environmentId === from.environmentId &&
-          ![...targetBindings, ...copied].some((existing) => isSameBinding(existing, copy))
-        ) {
+        if (!targetBindings.some((existing) => isSameBinding(existing, copy))) {
+          targetBindings.push(copy);
           copied.push(copy);
         }
       }
       if (copied.length === 0) {
         return NO_RECORDS_COPIED;
       }
-      await this.writeBindings(to.scope, [...targetBindings, ...copied]);
+      await this.writeBindings(to.scope, targetBindings);
       this.emitter.fire();
       return {
         copied: copied.length,
@@ -285,6 +263,24 @@ export class JenkinsDiagnosticProfileBindingStore implements EnvironmentRecordSt
 
   async removeEnvironmentRecords(ref: EnvironmentRecordsRef): Promise<void> {
     await this.removeBindingsForEnvironment(ref.scope, ref.environmentId);
+  }
+
+  private async mergeAndSaveBindings(
+    scope: EnvironmentScope,
+    unaffected: StoredDiagnosticProfileBinding[],
+    moved: readonly StoredDiagnosticProfileBinding[]
+  ): Promise<void> {
+    for (const binding of moved) {
+      const targetIndex = unaffected.findIndex((candidate) => isSameBinding(candidate, binding));
+      if (targetIndex < 0) {
+        unaffected.push(binding);
+      } else if (binding.updatedAt > unaffected[targetIndex].updatedAt) {
+        unaffected[targetIndex] = binding;
+      }
+    }
+
+    await this.writeBindings(scope, unaffected);
+    this.emitter.fire();
   }
 
   private async removeMatching(

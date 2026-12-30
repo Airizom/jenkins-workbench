@@ -1,8 +1,8 @@
-import { IconBase } from "./IconBase";
+import { IconBase, MUTED_ICON_CLASS_NAME } from "./IconBase";
 import type { IconProps } from "./types";
 export function UserIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
       <circle cx="12" cy="7" r="4" />
     </IconBase>
@@ -20,7 +20,7 @@ export function ServerIcon(props: IconProps) {
 }
 export function TerminalIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <polyline points="4 17 10 11 4 5" />
       <line x1="12" y1="19" x2="20" y2="19" />
     </IconBase>
@@ -52,7 +52,7 @@ export function TagIcon(props: IconProps) {
 }
 export function FileIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
       <polyline points="14 2 14 8 20 8" />
     </IconBase>
@@ -60,7 +60,7 @@ export function FileIcon(props: IconProps) {
 }
 export function GitCommitIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <circle cx="12" cy="12" r="4" />
       <line x1="1.05" y1="12" x2="7" y2="12" />
       <line x1="17.01" y1="12" x2="22.96" y2="12" />
@@ -69,7 +69,7 @@ export function GitCommitIcon(props: IconProps) {
 }
 export function TestTubeIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <path d="M14.5 2v17.5c0 1.4-1.1 2.5-2.5 2.5h0c-1.4 0-2.5-1.1-2.5-2.5V2" />
       <path d="M8.5 2h7" />
       <path d="M14.5 16h-5" />
@@ -78,7 +78,7 @@ export function TestTubeIcon(props: IconProps) {
 }
 export function GaugeIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <path d="m12 14 4-4" />
       <path d="M3.34 19a10 10 0 1 1 17.32 0" />
     </IconBase>
@@ -86,7 +86,7 @@ export function GaugeIcon(props: IconProps) {
 }
 export function WorkflowIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <rect x="3" y="3" width="8" height="8" rx="2" />
       <path d="M7 11v4a2 2 0 0 0 2 2h4" />
       <rect x="13" y="13" width="8" height="8" rx="2" />
@@ -95,7 +95,7 @@ export function WorkflowIcon(props: IconProps) {
 }
 export function ExecutorsIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <rect x="4" y="4" width="16" height="16" rx="2" ry="2" />
       <rect x="9" y="9" width="6" height="6" />
     </IconBase>

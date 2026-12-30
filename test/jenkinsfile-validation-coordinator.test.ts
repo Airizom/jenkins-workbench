@@ -4,6 +4,8 @@ import type * as vscode from "vscode";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
 import * as vscodeStub from "./helpers/vscodeStub";
 
+const textDocuments: vscode.TextDocument[] = [];
+const getWorkspaceFolder = vi.fn<(uri: vscode.Uri) => vscode.WorkspaceFolder | undefined>();
 const changes = new vscodeStub.EventEmitter<{
   document: vscode.TextDocument;
   contentChanges: [object];
@@ -72,7 +74,8 @@ vi.doMock("vscode", () => ({
     onDidOpenTextDocument: opens.event,
     onDidChangeTextDocument: changes.event,
     onDidCloseTextDocument: closes.event,
-    getWorkspaceFolder: () => undefined
+    textDocuments,
+    getWorkspaceFolder
   }
 }));
 
@@ -392,5 +395,47 @@ it("skips a closed document when the validation request settles", async () => {
     assert.equal(stateStore.getCachedValidation(document), undefined);
   } finally {
     coordinator.dispose();
+  }
+});
+
+it("scopes clearing and revalidation to matching workspace or fallback Jenkinsfiles", () => {
+  const folder = { uri: vscodeStub.Uri.file("/project") } as vscode.WorkspaceFolder;
+  const makeDocument = (path: string, isClosed = false) =>
+    ({
+      uri: vscodeStub.Uri.file(path),
+      isClosed,
+      version: 1,
+      getText: () => ""
+    }) as vscode.TextDocument;
+  const project = makeDocument("/project/Jenkinsfile");
+  const closed = makeDocument("/project/sub/Jenkinsfile", true);
+  const fallback = makeDocument("/Jenkinsfile");
+  textDocuments.push(project, closed, fallback, makeDocument("/project/README.md"));
+  getWorkspaceFolder.mockImplementation((uri) => (uri === fallback.uri ? undefined : folder));
+  const clear = vi.fn();
+  const resolveForDocument = vi.fn(async () => undefined);
+  const coordinator = new JenkinsfileValidationCoordinator(
+    {} as never,
+    { resolveForDocument } as never,
+    new JenkinsfileValidationStateStore(),
+    { clear, setValidating: vi.fn() } as never,
+    { matches: (doc: vscode.TextDocument) => doc.uri.fsPath.endsWith("Jenkinsfile") } as never,
+    { enabled: true, runOnSave: false, changeDebounceMs: 0, filePatterns: ["Jenkinsfile"] }
+  );
+
+  try {
+    coordinator.clearWorkspaceState(folder);
+    coordinator.revalidateWorkspaceState(folder);
+    assert.deepEqual(clear.mock.calls, [[project], [closed]]);
+    assert.deepEqual(resolveForDocument.mock.calls, [[project]]);
+
+    coordinator.clearFallbackState();
+    coordinator.revalidateFallbackState();
+    assert.deepEqual(clear.mock.calls, [[project], [closed], [fallback]]);
+    assert.deepEqual(resolveForDocument.mock.calls, [[project], [fallback]]);
+  } finally {
+    coordinator.dispose();
+    textDocuments.length = 0;
+    getWorkspaceFolder.mockReset();
   }
 });

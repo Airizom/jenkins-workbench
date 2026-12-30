@@ -5,6 +5,7 @@ import {
   formatEnvironmentLabel
 } from "../../jenkins/EnvironmentLabels";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import { trimToUndefined } from "../../shared/stringValues";
 import type { EnvironmentAuthHint } from "../../storage/EnvironmentAuthHint";
 import type {
   EnvironmentScope,
@@ -111,7 +112,7 @@ export class InstanceTreeItem extends vscode.TreeItem implements JenkinsEnvironm
     this.environmentId = environment.id;
     this.scope = environment.scope;
     this.url = environment.url;
-    this.name = normalizeEnvironmentName(environment.name);
+    this.name = trimToUndefined(environment.name);
     this.username = environment.username;
     this.allowInsecureTls = environment.allowInsecureTls === true ? true : undefined;
     this.declared = environment.source === "settings";
@@ -136,6 +137,7 @@ export class InstanceTreeItem extends vscode.TreeItem implements JenkinsEnvironm
         ? SIGN_IN_ICON
         : SERVER_ENVIRONMENT_ICON;
     this.tooltip = buildEnvironmentTooltip(environment, issue, {
+      name: this.name,
       declared: this.declared,
       needsSignIn
     });
@@ -190,10 +192,16 @@ export class ActivityFolderTreeItem extends vscode.TreeItem {
   }
 
   updateSummary(summary?: ActivityDisplaySummary): void {
-    this.description = summary ? formatActivitySummaryDescription(summary) : undefined;
+    const groups = (summary?.groups ?? [])
+      .filter((group) => group.displayedCount > 0)
+      .map((group) => ({
+        label: formatActivityGroupLabel(group.kind),
+        count: formatBoundedCount(group.displayedCount, group.isTruncated)
+      }));
+    this.description = summary ? formatActivitySummaryDescription(summary, groups) : undefined;
     this.accessibilityInformation = sectionAccessibility("Activity", this.description);
     this.tooltip = summary
-      ? formatActivitySummaryTooltip(summary)
+      ? formatActivitySummaryTooltip(summary, groups)
       : "Current Jenkins activity and jobs needing attention";
   }
 }
@@ -303,10 +311,10 @@ function sectionAccessibility(
 function buildEnvironmentTooltip(
   environment: JenkinsEnvironment & { scope: EnvironmentScope },
   issue: InstanceTreeItemIssue | undefined,
-  state: { declared: boolean; needsSignIn: boolean }
+  state: { name: string | undefined; declared: boolean; needsSignIn: boolean }
 ): string {
   const scopeLabel = formatScopeLabel(environment.scope);
-  const name = normalizeEnvironmentName(environment.name);
+  const { name } = state;
   const parts = name ? [`Name: ${name}`] : [];
   parts.push(environment.url, `Scope: ${scopeLabel}`);
   if (environment.username) {
@@ -325,11 +333,6 @@ function buildEnvironmentTooltip(
     parts.push("", `${formatEnvironmentIssueLabel(issue.kind)}: ${issue.message}`);
   }
   return parts.join("\n");
-}
-
-function normalizeEnvironmentName(name: string | undefined): string | undefined {
-  const trimmed = name?.trim();
-  return trimmed ? trimmed : undefined;
 }
 
 function formatJobsSummaryDescription(summary: JobsFolderSummary): string {
@@ -368,36 +371,34 @@ function formatNodesSummaryDescription(summary: NodesFolderSummary): string {
   return parts.join(" • ");
 }
 
-function formatActivitySummaryDescription(summary: ActivityDisplaySummary): string | undefined {
-  const parts: string[] = [];
-  for (const group of summary.groups) {
-    if (group.displayedCount > 0) {
-      parts.push(
-        `${formatBoundedCount(group.displayedCount, group.isTruncated)} ${formatActivityGroupLabel(group.kind).toLowerCase()}`
-      );
-    }
-  }
+interface FormattedActivityGroup {
+  label: string;
+  count: string;
+}
+
+function formatActivitySummaryDescription(
+  summary: ActivityDisplaySummary,
+  groups: readonly FormattedActivityGroup[]
+): string {
   // Keep the most urgent group visible, with a full breakdown on hover.
-  if (parts.length > 2) {
-    const total = formatBoundedCount(summary.displayedTotal, summary.isTruncated);
-    parts.splice(1, parts.length - 1, `${total} total`);
+  const compact = groups.length > 2;
+  const visible = compact ? groups.slice(0, 1) : groups;
+  const parts = visible.map(({ label, count }) => `${count} ${label.toLowerCase()}`);
+  if (compact) {
+    parts.push(`${formatBoundedCount(summary.displayedTotal, summary.isTruncated)} total`);
   }
   if (summary.scanLimited) parts.unshift("Partial scan");
   return parts.length > 0 ? parts.join(" • ") : "No activity";
 }
 
-function formatActivitySummaryTooltip(summary: ActivityDisplaySummary): string {
+function formatActivitySummaryTooltip(
+  summary: ActivityDisplaySummary,
+  groups: readonly FormattedActivityGroup[]
+): string {
   if (!summary.scanLimited && summary.displayedTotal === 0) {
     return "No jobs are failing, unstable, running, or awaiting input.";
   }
-  const parts: string[] = [];
-  for (const group of summary.groups) {
-    if (group.displayedCount > 0) {
-      parts.push(
-        `${formatActivityGroupLabel(group.kind)}: ${formatBoundedCount(group.displayedCount, group.isTruncated)}`
-      );
-    }
-  }
+  const parts = groups.map(({ label, count }) => `${label}: ${count}`);
   if (summary.scanLimited)
     parts.push("The scan reached its job or folder limit. More activity may exist.");
   if (summary.isTruncated) {

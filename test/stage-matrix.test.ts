@@ -83,11 +83,15 @@ describe("Stage matrix", () => {
       columns: [column]
     } = matrix;
     expect(stageSummary(column)).toContain("4 of 4 eligible outcomes");
+    expect(stageSummary(column)).not.toContain("Regression detection needs");
+    expect(stageSummary({ ...column, durationCount: 3 })).toContain(
+      "Regression detection needs 3 earlier timings"
+    );
     expect(describeStageCell(rows[0], column.path, column.cells[0])).toContain(
       "+15s vs median 20s from 3 earlier timings"
     );
     expect(describeStageCell(rows[1], column.path, column.cells[1])).toContain(
-      "Insufficient history"
+      "Insufficient history for regression detection (2 of 3 earlier timings)"
     );
     expect(
       describeStageCell(rows[1], column.path, { ...column.cells[1], ambiguous: true })

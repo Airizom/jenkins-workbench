@@ -24,29 +24,19 @@ export function QueueWorkItemRow({
   labelBadge,
   className
 }: QueueWorkItemRowProps): React.JSX.Element {
-  const renderTaskAction = (taskUrl: string): React.JSX.Element =>
-    action === "external-icon" ? (
-      <Button
-        aria-label={`Open in Jenkins: ${item.name}`}
-        title="Open in Jenkins"
-        variant="ghost"
-        size="icon"
-        className="shrink-0"
-        onClick={() => onOpenExternal(taskUrl)}
-      >
-        <ExternalLinkIcon className="h-4 w-4" />
-      </Button>
-    ) : (
-      <Button
-        aria-label={`Open in Jenkins: ${item.name}`}
-        variant="outline"
-        size="sm"
-        className="shrink-0"
-        onClick={() => onOpenExternal(taskUrl)}
-      >
-        Open in Jenkins
-      </Button>
-    );
+  const iconOnly = action === "external-icon";
+  const renderTaskAction = (taskUrl: string): React.JSX.Element => (
+    <Button
+      aria-label={`Open in Jenkins: ${item.name}`}
+      title={iconOnly ? "Open in Jenkins" : undefined}
+      variant={iconOnly ? "ghost" : "outline"}
+      size={iconOnly ? "icon" : "sm"}
+      className="shrink-0"
+      onClick={() => onOpenExternal(taskUrl)}
+    >
+      {iconOnly ? <ExternalLinkIcon className="h-4 w-4" /> : "Open in Jenkins"}
+    </Button>
+  );
 
   return (
     <div className={className ?? "flex items-start justify-between gap-3"}>

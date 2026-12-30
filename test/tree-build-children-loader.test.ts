@@ -208,9 +208,7 @@ it("pages a job's builds from allBuilds and clears only that job's cached childr
   await fixture.loader.loadBuildChildren(job);
   assert.equal(fixture.loader.loadMoreBuilds(job), true);
   const items = await fixture.loader.loadBuildChildren(job);
-  assert.deepEqual(fixture.clearedKeys, [
-    fixture.loader.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope)
-  ]);
+  assert.deepEqual(fixture.clearedKeys, [`workspace:env-1:builds:root::${job.jobUrl}`]);
 
   assert.deepEqual(
     fixture.requests.map(({ limit, offset }) => ({ limit, offset })),
@@ -255,11 +253,7 @@ it("stops at the tree build cap and points to Open Build by Number", async () =>
 it("forgets the job paged least recently, with its cached list, once too many are remembered", async () => {
   const fixture = createPagingFixture(1000);
   const first = fixture.job("job-0");
-  const firstKey = fixture.loader.buildBuildsChildrenKey(
-    first.environment,
-    first.jobUrl,
-    first.jobScope
-  );
+  const firstKey = `workspace:env-1:builds:root::${first.jobUrl}`;
   fixture.loader.loadMoreBuilds(first);
   for (let index = 1; index <= REQUESTED_BUILD_COUNTS_MAX_ENTRIES; index += 1) {
     fixture.loader.loadMoreBuilds(fixture.job(`job-${index}`));

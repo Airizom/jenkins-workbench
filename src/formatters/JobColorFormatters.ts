@@ -1,4 +1,5 @@
 import type { WatchStatusKind } from "../storage/JenkinsWatchStore";
+import { resolveBuildResultLabel } from "./BuildStatusFormatters";
 
 export type JobColorStatus =
   | "success"
@@ -10,18 +11,22 @@ export type JobColorStatus =
   | "running"
   | "unknown";
 
+// Job colors that describe a finished build reuse the build-result label and severity.
+export const JOB_COLOR_RESULT_TOKEN: Readonly<Partial<Record<JobColorStatus, string>>> = {
+  success: "SUCCESS",
+  failed: "FAILURE",
+  unstable: "UNSTABLE",
+  aborted: "ABORTED",
+  notBuilt: "NOT_BUILT"
+};
+
 const JOB_COLOR_ANIMATION_SUFFIX = "_anime";
 
-function stripJobColorAnimation(color: string): string {
-  const lowerColor = color.toLowerCase();
-  if (!lowerColor.endsWith(JOB_COLOR_ANIMATION_SUFFIX)) {
-    return color;
-  }
-  return color.slice(0, color.length - JOB_COLOR_ANIMATION_SUFFIX.length);
-}
-
 function getBaseJobColor(color: string): string {
-  return stripJobColorAnimation(color).toLowerCase();
+  const lowerColor = color.toLowerCase();
+  return lowerColor.endsWith(JOB_COLOR_ANIMATION_SUFFIX)
+    ? lowerColor.slice(0, -JOB_COLOR_ANIMATION_SUFFIX.length)
+    : lowerColor;
 }
 
 export function isRunningJobColor(color?: string): boolean {
@@ -40,11 +45,12 @@ export function resolveJobColorStatus(color?: string): JobColorStatus | undefine
     return undefined;
   }
 
-  if (isRunningJobColor(color)) {
+  const lowerColor = color.toLowerCase();
+  if (lowerColor.endsWith(JOB_COLOR_ANIMATION_SUFFIX)) {
     return "running";
   }
 
-  switch (getBaseJobColor(color)) {
+  switch (lowerColor) {
     case "blue":
     case "green":
       return "success";
@@ -108,17 +114,12 @@ export function resolveJobColorIconId(status: JobColorStatus): string {
 }
 
 export function formatJobColorStatusLabel(status: JobColorStatus): string {
+  const result = JOB_COLOR_RESULT_TOKEN[status];
+  if (result) {
+    return resolveBuildResultLabel(result);
+  }
+
   switch (status) {
-    case "success":
-      return "Success";
-    case "failed":
-      return "Failed";
-    case "unstable":
-      return "Unstable";
-    case "aborted":
-      return "Aborted";
-    case "notBuilt":
-      return "Not built";
     case "disabled":
       return "Disabled";
     case "running":

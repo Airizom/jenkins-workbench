@@ -214,24 +214,19 @@ export class JenkinsfileValidationCoordinator
   }
 
   clearWorkspaceState(workspaceFolder: vscode.WorkspaceFolder): void {
-    const workspaceKey = workspaceFolder.uri.toString();
-    this.clearMatchingDocuments((documentFolder) => {
-      return documentFolder?.uri.toString() === workspaceKey;
-    });
+    this.forEachMatchingDocument(workspaceFolder, (document) => this.clearDocumentState(document));
   }
 
   clearFallbackState(): void {
-    this.clearMatchingDocuments((documentFolder) => !documentFolder);
+    this.forEachMatchingDocument(undefined, (document) => this.clearDocumentState(document));
   }
 
   revalidateWorkspaceState(workspaceFolder: vscode.WorkspaceFolder): void {
-    this.revalidateMatchingDocuments((documentFolder) => {
-      return documentFolder?.uri.toString() === workspaceFolder.uri.toString();
-    });
+    this.forEachMatchingDocument(workspaceFolder, (document) => this.revalidateDocument(document));
   }
 
   revalidateFallbackState(): void {
-    this.revalidateMatchingDocuments((documentFolder) => !documentFolder);
+    this.forEachMatchingDocument(undefined, (document) => this.revalidateDocument(document));
   }
 
   dispose(): void {
@@ -396,31 +391,18 @@ export class JenkinsfileValidationCoordinator
     this.statusBar.refresh(document);
   }
 
-  private revalidateMatchingDocuments(
-    predicate: (workspaceFolder: vscode.WorkspaceFolder | undefined) => boolean
+  private forEachMatchingDocument(
+    folder: vscode.WorkspaceFolder | undefined,
+    action: (document: vscode.TextDocument) => void
   ): void {
-    for (const document of vscode.workspace.textDocuments) {
-      if (!this.matcher.matches(document) || document.isClosed) {
-        continue;
-      }
-      const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-      if (!predicate(workspaceFolder)) {
-        continue;
-      }
-      this.revalidateDocument(document);
-    }
-  }
-
-  private clearMatchingDocuments(
-    predicate: (workspaceFolder: vscode.WorkspaceFolder | undefined) => boolean
-  ): void {
+    const workspaceKey = folder?.uri.toString();
     for (const document of vscode.workspace.textDocuments) {
       if (!this.matcher.matches(document)) {
         continue;
       }
       const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-      if (predicate(workspaceFolder)) {
-        this.clearDocumentState(document);
+      if (workspaceFolder?.uri.toString() === workspaceKey) {
+        action(document);
       }
     }
   }

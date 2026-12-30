@@ -29,6 +29,10 @@ export function normalizeJenkinsUrl(url: string): string {
     return trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
   }
 
+  return normalizeParsedJenkinsUrl(parsed);
+}
+
+export function normalizeParsedJenkinsUrl(parsed: URL): string {
   if (!parsed.pathname.endsWith("/")) {
     parsed.pathname = `${parsed.pathname}/`;
   }

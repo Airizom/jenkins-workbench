@@ -5,22 +5,14 @@ export function resolveSingleDefaultValue(
   presetValue: ParameterValue | undefined,
   parameterDefault: JobParameter["defaultValue"]
 ): string | undefined {
-  if (typeof presetValue === "string") {
-    return presetValue;
+  const value = presetValue ?? parameterDefault;
+  if (Array.isArray(value)) {
+    return value[0];
   }
-  if (Array.isArray(presetValue)) {
-    return presetValue[0];
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
   }
-  if (typeof parameterDefault === "string") {
-    return parameterDefault;
-  }
-  if (typeof parameterDefault === "number" || typeof parameterDefault === "boolean") {
-    return String(parameterDefault);
-  }
-  if (Array.isArray(parameterDefault)) {
-    return parameterDefault[0];
-  }
-  return undefined;
+  return typeof value === "string" ? value : undefined;
 }
 
 export function resolveMultiDefaultValue(
@@ -28,19 +20,11 @@ export function resolveMultiDefaultValue(
   parameterDefault: JobParameter["defaultValue"],
   delimiter?: string
 ): string[] {
-  if (Array.isArray(presetValue)) {
-    return presetValue;
+  const value = presetValue ?? parameterDefault;
+  if (Array.isArray(value)) {
+    return value;
   }
-  if (typeof presetValue === "string") {
-    return splitMultiValue(presetValue, delimiter);
-  }
-  if (Array.isArray(parameterDefault)) {
-    return parameterDefault;
-  }
-  if (typeof parameterDefault === "string") {
-    return splitMultiValue(parameterDefault, delimiter);
-  }
-  return [];
+  return typeof value === "string" ? splitMultiValue(value, delimiter) : [];
 }
 
 /**

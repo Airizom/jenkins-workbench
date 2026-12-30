@@ -243,7 +243,7 @@ async function loadCoverage(
   actionPath: string,
   isCurrent: () => boolean
 ): Promise<BuildDetailsCoverageLoadResult> {
-  const { coverageBackend, environment, buildUrl, coverageEnabled, decorationsEnabled } = request;
+  const { coverageBackend, environment, buildUrl, coverageEnabled } = request;
   let coverageOverview: JenkinsCoverageOverview | undefined;
   let overviewError: string | undefined;
   if (coverageEnabled) {
@@ -260,7 +260,7 @@ async function loadCoverage(
 
   let modifiedCoverageFiles: JenkinsModifiedCoverageFile[] | undefined;
   let modifiedFilesFailed = false;
-  if ((coverageEnabled || decorationsEnabled) && isCurrent()) {
+  if (isCurrent()) {
     try {
       modifiedCoverageFiles = await coverageBackend.getModifiedCoverageFiles(
         environment,

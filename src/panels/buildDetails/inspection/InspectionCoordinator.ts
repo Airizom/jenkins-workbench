@@ -30,6 +30,31 @@ export type Preview = Pick<
   "inspection" | "changelogItems" | "changelogOverflow" | "artifacts" | "artifactsOverflow"
 >;
 
+function projectArtifacts(index: ArtifactsSection, unavailable = index.unavailable) {
+  const artifacts = index.preview();
+  const count = index.count();
+  return {
+    fields: { artifacts, artifactsOverflow: count - artifacts.length },
+    flags: {
+      hasArtifacts: count > 0 || index.partial,
+      artifactsPartial: index.partial,
+      artifactsUnavailable: unavailable
+    }
+  };
+}
+
+function projectChanges(details: InspectionContext["details"], snapshot: ChangesSnapshot) {
+  const changes = changesPreview(details, snapshot);
+  return {
+    fields: { changelogItems: changes.items, changelogOverflow: changes.overflow },
+    flags: {
+      hasChanges: !!(snapshot.sources.length || changes.items.length || changes.partial),
+      changesPartial: changes.partial,
+      changesUnavailable: !changes.available
+    }
+  };
+}
+
 function createSections(
   ctx: InspectionContext,
   snapshot: ChangesSnapshot | undefined,
@@ -151,8 +176,8 @@ export class InspectionCoordinator {
     generation: number
   ) {
     const state = this.state;
-    const changes = changesPreview(details, snapshot);
-    const artifactItems = sections.artifacts.preview();
+    const changes = projectChanges(details, snapshot);
+    const artifacts = projectArtifacts(sections.artifacts, !Array.isArray(details.artifacts));
     const sets = [
       details.changeSet,
       ...(Array.isArray(details.changeSets) ? details.changeSets : [])
@@ -162,23 +187,19 @@ export class InspectionCoordinator {
         generation,
         trigger: triggerSummary(details),
         queueId: state.actionRun?.queueId,
-        hasChanges: !!(snapshot.sources.length || changes.items.length || changes.partial),
-        hasArtifacts: sections.artifacts.count() > 0 || sections.artifacts.partial,
-        changesUnavailable: !changes.available,
-        artifactsUnavailable: !Array.isArray(details.artifacts),
+        ...changes.flags,
+        ...artifacts.flags,
         changesPartial:
-          changes.partial ||
+          changes.flags.changesPartial ||
           (!snapshot.hydrated &&
             sets.some(
               (set) => set?.truncated === true || set?.items?.length === PANEL_PREVIEW_LIMIT
             )),
         artifactsPartial:
-          sections.artifacts.partial || details.artifacts?.length === PANEL_PREVIEW_LIMIT
+          artifacts.flags.artifactsPartial || details.artifacts?.length === PANEL_PREVIEW_LIMIT
       },
-      changelogItems: changes.items,
-      changelogOverflow: changes.overflow,
-      artifacts: artifactItems,
-      artifactsOverflow: sections.artifacts.count() - artifactItems.length
+      ...changes.fields,
+      ...artifacts.fields
     };
     return preview;
   }
@@ -293,7 +314,7 @@ export class InspectionCoordinator {
         if (!session?.preview.inspection || session.run !== run || generation !== this.generation)
           return;
         const index = session.sections.artifacts;
-        const items = index.preview();
+        const projection = projectArtifacts(index);
         // Keep the panel-private, ordered snapshot synchronized. A policy
         // reset can rebuild targets without restoring removed files or IDs.
         if (state.currentDetails) {
@@ -303,14 +324,8 @@ export class InspectionCoordinator {
         }
         session.preview = {
           ...session.preview,
-          artifacts: items,
-          artifactsOverflow: index.count() - items.length,
-          inspection: {
-            ...session.preview.inspection,
-            hasArtifacts: index.count() > 0 || index.partial,
-            artifactsPartial: index.partial,
-            artifactsUnavailable: index.unavailable
-          }
+          ...projection.fields,
+          inspection: { ...session.preview.inspection, ...projection.flags }
         };
         this.previewChanged?.();
       },
@@ -387,17 +402,11 @@ export class InspectionCoordinator {
         if (!session?.preview.inspection || session.run !== run || generation !== this.generation)
           return;
         collections.changes = { key: summaryKey, snapshot: updated };
-        const preview = changesPreview(details, updated);
+        const projection = projectChanges(details, updated);
         session.preview = {
           ...session.preview,
-          changelogItems: preview.items,
-          changelogOverflow: preview.overflow,
-          inspection: {
-            ...session.preview.inspection,
-            hasChanges: !!(updated.sources.length || preview.items.length || preview.partial),
-            changesPartial: preview.partial,
-            changesUnavailable: !preview.available
-          }
+          ...projection.fields,
+          inspection: { ...session.preview.inspection, ...projection.flags }
         };
         this.previewChanged?.();
       },

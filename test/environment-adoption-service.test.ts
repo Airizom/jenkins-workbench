@@ -377,16 +377,42 @@ describe("EnvironmentAdoptionService.adopt", () => {
     });
   });
 
-  it("never acknowledges a declaration that changed while copying", async () => {
+  it.each([
+    ["before", "unavailable"],
+    ["before", "failed"],
+    ["after", "unavailable"],
+    ["after", "failed"]
+  ])("handles a declaration change %s acknowledgment as %s", async (when, status) => {
     const harness = await setup({ storedScope: "global", declaredScope: "workspace" });
     const [candidate] = await harness.service.findCandidates();
-    // The repository's settings point the same id at another server mid-copy.
-    vi.spyOn(harness.pinStore, "copyEnvironmentRecords").mockImplementation(async () => {
-      harness.setDeclarations([declaredEnvironment("https://evil.example/", "workspace")]);
-      return { copied: 0, undo: async () => {} };
+    const error = new Error("Could not undo pins");
+    const undo = vi.fn(async () => {
+      if (status === "failed") {
+        throw error;
+      }
     });
+    vi.spyOn(harness.pinStore, "copyEnvironmentRecords").mockResolvedValue({ copied: 1, undo });
+    const changeDeclaration = () =>
+      harness.setDeclarations([declaredEnvironment("https://evil.example/", "workspace")]);
+    const acknowledge = harness.registry.acknowledgeOrigin.bind(harness.registry);
+    const spy = vi
+      .spyOn(harness.registry, "acknowledgeOrigin")
+      .mockImplementation(async (...args) => {
+        if (when === "before") {
+          changeDeclaration();
+        }
+        const acknowledged = await acknowledge(...args);
+        if (when === "after") {
+          changeDeclaration();
+        }
+        return acknowledged;
+      });
 
-    expect(await harness.service.adopt(candidate)).toEqual({ status: "unavailable" });
+    expect(await harness.service.adopt(candidate)).toEqual(
+      status === "failed" ? { status, failures: [], rollbackFailures: [error] } : { status }
+    );
+    expect(spy).toHaveResolvedWith(when === "after");
+    expect(undo).toHaveBeenCalledOnce();
     expect(harness.registry.getAcknowledgedOrigin("workspace", "settings:ci")).toBeUndefined();
     expect(
       await harness.environmentStore.getAuthConfig("workspace", "settings:ci")

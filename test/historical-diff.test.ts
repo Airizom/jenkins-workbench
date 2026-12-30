@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseGitFiles } from "../src/git/GitComparisonFiles";
 import type { GitReader } from "../src/git/LocalGit";
 import type { GitFile } from "../src/git/GitComparisonTypes";
 import { EventEmitter, Uri } from "./helpers/vscodeStub";
@@ -56,6 +57,57 @@ afterEach(() => {
 });
 
 describe("historical diff", () => {
+  function parseMode(mode: string) {
+    const header = `:${mode} ${mode} ${before.oid} ${after.oid} M`;
+    return parseGitFiles(Buffer.from([header, "file", "1\t1\tfile", ""].join("\0")), 40).files[0];
+  }
+
+  it.each(["100644", "100755", "120000", "160000"])("opens parsed mode %s", async (mode) => {
+    const parsed = parseMode(mode);
+    expect(parsed.after?.mode).toBe(mode);
+    await openHistoricalDiff(reader(), parsed, base, target);
+    expect(executeCommand).toHaveBeenCalledOnce();
+  });
+
+  it("rejects unsupported modes in both parsing and historical diffs", async () => {
+    const mode = "040000";
+    expect(() => parseMode(mode)).toThrow("Invalid Git file difference");
+    const invalid = { ...file, after: { ...after, mode } };
+    await expect(openHistoricalDiff(reader(), invalid, base, target)).rejects.toThrow(
+      "The historical file reference is invalid"
+    );
+  });
+
+  it.each(["renamed", "modified"] as const)(
+    "reads a shared blob once for %s files",
+    async (status) => {
+      const git = reader();
+      const renamed = status === "renamed";
+      await openHistoricalDiff(
+        git,
+        {
+          ...file,
+          status,
+          oldPath: renamed ? "old.ts" : undefined,
+          after: { ...before, mode: renamed ? "100644" : "100755" }
+        },
+        base,
+        target
+      );
+      expect(git.read.mock.calls).toEqual([
+        ["cat-file", "-t", before.oid],
+        ["cat-file", "-s", before.oid]
+      ]);
+      expect(git.bytes.mock.calls).toEqual([["cat-file", "blob", before.oid]]);
+      expect(result().contents).toEqual(["before", "before"]);
+      expect(result().title).toBe(
+        renamed
+          ? "old.ts (aaaaaaaaaaaa) → a/file.ts (bbbbbbbbbbbb)"
+          : "a/file.ts (aaaaaaaaaaaa, 100644) → a/file.ts (bbbbbbbbbbbb, 100755)"
+      );
+    }
+  );
+
   it("uses opaque exact-match document URIs and pins both sides until the last tab closes", async () => {
     const git = reader();
     await openHistoricalDiff(

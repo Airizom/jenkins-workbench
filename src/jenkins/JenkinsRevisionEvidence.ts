@@ -74,17 +74,16 @@ export function assessBuildRevision(
   const evidence: RevisionEvidence[] = [];
   const repositorySet = new Set(repositories);
   let conflicting = false;
-  const checkoutRecords = (build.actions ?? [])
-    .map(record)
-    .filter((action) => Array.isArray(action?.remoteUrls));
+  const actions = (build.actions ?? []).map(record).filter((action) => action !== undefined);
+  const checkoutRecords = actions.filter((action) => Array.isArray(action.remoteUrls));
   // Source owner/repo identify a fork, but not its server. Require one Git checkout
   // with one server before associating provider metadata with repository identity.
   const checkout = checkoutRecords.length === 1 ? checkoutRecords[0] : undefined;
-  const checkoutHosts = new Set(normalizedRemotes(checkout).map((url) => url.split("/")[0]));
-  for (const raw of build.actions ?? []) {
-    const action = record(raw);
-    if (!action) continue;
-    const matches = normalizedRemotes(action).filter((url) => repositorySet.has(url));
+  const checkoutRemotes = normalizedRemotes(checkout);
+  const checkoutHosts = new Set(checkoutRemotes.map((url) => url.split("/")[0]));
+  for (const action of actions) {
+    const remotes = action === checkout ? checkoutRemotes : normalizedRemotes(action);
+    const matches = remotes.filter((url) => repositorySet.has(url));
     const revision = fullGitRevision(record(action.lastBuiltRevision)?.SHA1);
     if (matches.length) {
       if (!revision) conflicting = true;

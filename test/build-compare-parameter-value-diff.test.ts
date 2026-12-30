@@ -6,6 +6,12 @@ import { diffParameterValues } from "../src/panels/buildCompare/webview/componen
 import { ParameterDiffSection } from "../src/panels/buildCompare/webview/components/buildCompare/ParameterDiffSection";
 
 describe("diffParameterValues", () => {
+  it("highlights an extra word on either side", () => {
+    const extra = { text: "extra", changed: true };
+    assert.deepEqual(diffParameterValues("a", "a extra")?.target.at(-1), extra);
+    assert.deepEqual(diffParameterValues("a extra", "a")?.baseline.at(-1), extra);
+  });
+
   it("marks only the words that differ between option strings", () => {
     const diff = diffParameterValues("-DskipITs -Xmx2g -XX:+UseG1GC", "-Xmx4g -XX:+UseG1GC");
 
@@ -36,6 +42,8 @@ describe("diffParameterValues", () => {
   it("skips single-word values and values that share no words", () => {
     assert.equal(diffParameterValues("20.11.0", "22.4.1"), undefined);
     assert.equal(diffParameterValues("", "x"), undefined);
+    assert.equal(diffParameterValues(" \t", "\n"), undefined);
+    assert.equal(diffParameterValues(" a ", "a"), undefined);
     assert.equal(diffParameterValues("a b", "c d"), undefined);
   });
 

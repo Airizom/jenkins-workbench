@@ -130,8 +130,18 @@ describe("BuildShareLinks", () => {
   });
 
   it("offers Jenkins, Workbench, and Markdown links and copies the chosen one", async () => {
+    const format = vi.spyOn(
+      await import("../src/extension/WorkbenchDeepLinks"),
+      "formatWorkbenchDeepLink"
+    );
+    const strip = vi.spyOn(await import("../src/jenkins/urls"), "stripUrlCredentials");
     showQuickPick.mockImplementation(async (items: Array<{ label: string }>) => items[2]);
     await pickAndCopyBuildLink({ kind: "build", url: buildUrl, environmentUrl, node: stage });
+
+    assert.equal(format.mock.calls.length, 1);
+    assert.equal(strip.mock.calls.length, 1);
+    format.mockRestore();
+    strip.mockRestore();
 
     const [items] = showQuickPick.mock.calls[0] as [
       Array<{ label: string; description?: string; detail?: string }>

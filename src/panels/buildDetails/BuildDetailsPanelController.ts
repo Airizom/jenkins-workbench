@@ -16,7 +16,7 @@ import { BuildDetailsInitialActivation } from "./BuildDetailsInitialActivation";
 import {
   applyBuildDetailsInitialState,
   buildInitialBuildDetailsViewModel,
-  resolveInitialPanelTitle
+  resolvePanelTitle
 } from "./BuildDetailsInitialState";
 import {
   type BuildDetailsLoadTarget,
@@ -521,7 +521,7 @@ export class BuildDetailsPanelController implements BuildDetailsPanelControllerA
           details
         );
       }
-      this.view.setTitle(resolveInitialPanelTitle(details, options?.label));
+      this.view.setTitle(resolvePanelTitle(details, options?.label));
       const linked = this.state.linkedPipelineRun;
       const panelState =
         linked && isBuildDetailsPanelState(options?.panelState)

@@ -133,15 +133,10 @@ export class CurrentBranchWorkflowService {
     return this.commandMapper.getOpenMultibranchRequest(state);
   }
 
-  async scanLinkedMultibranch(
+  scanLinkedMultibranch(
     state: CurrentBranchState
   ): Promise<CurrentBranchMultibranchScanResult | undefined> {
-    const result = await this.linkWorkflowService.scanLinkedMultibranch(state);
-    if (!result) {
-      return undefined;
-    }
-
-    return result;
+    return this.linkWorkflowService.scanLinkedMultibranch(state);
   }
 
   async triggerCurrentBranchBuild(state: CurrentBranchState): Promise<void> {

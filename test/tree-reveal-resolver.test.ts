@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
 import type { JobSearchEntry } from "../src/jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../src/jenkins/JenkinsEnvironmentRef";
+import { DefaultJenkinsTreeNavigator } from "../src/tree/TreeNavigator";
 import { JenkinsTreeRevealResolver } from "../src/tree/TreeRevealResolver";
 import { BuildTreeItem } from "../src/tree/items/TreeBuildItems";
 import { JobTreeItem } from "../src/tree/items/TreeJobItems";
@@ -96,6 +97,42 @@ describe("JenkinsTreeRevealResolver", () => {
       "missing-build"
     );
     changes.dispose();
+  });
+
+  it("matches queue and result, then rechecks evidence learned during resolution", async () => {
+    const job = new JobTreeItem({
+      presentation: "job",
+      variant: "default",
+      environment,
+      label: entry.name,
+      jobUrl: entry.url
+    });
+    const url = `${entry.url}3/`;
+    const build = (queueId: number, result: string) =>
+      new BuildTreeItem(environment, { number: 3, url, queueId, building: false, result });
+    const match = build(7, "SUCCESS");
+    const running = new BuildTreeItem(environment, { number: 3, url, queueId: 7, building: true });
+    const resolver = new JenkinsTreeRevealResolver(
+      async () => [build(8, "SUCCESS"), running, match],
+      vi.fn()
+    );
+    const target = { buildNumber: 3, buildUrl: url, queueId: 7, completion: {} };
+    const active = Object.assign(() => true, { evidence: {} });
+    const reveal = vi.fn();
+    const navigator = new DefaultJenkinsTreeNavigator({ reveal } as never, {
+      resolveJobElement: async () => job,
+      resolveBuildElement: async () => {
+        const row = await resolver.resolveBuildElement(job, target, active, () => false);
+        assert.equal(row, match);
+        active.evidence = { isBuilding: false, result: "FAILURE" };
+        return row;
+      }
+    });
+    assert.equal(
+      await navigator.revealBuildPath(environment, entry, target, active),
+      "missing-build"
+    );
+    assert.equal(reveal.mock.calls[0][0], job);
   });
 
   it("accepts an equivalent parent while ignoring unrelated targeted changes", async () => {

@@ -2,6 +2,61 @@ import type { JenkinsStreamResponse } from "../request";
 import { parseContentLength } from "../request/responses";
 import type { JenkinsProgressiveConsoleHtml } from "../types";
 
+export function findTailStart(text: string, maxChars: number): number {
+  let index = text.length;
+  for (let remaining = maxChars; remaining > 0 && index > 0; remaining--) {
+    const code = text.charCodeAt(--index);
+    if (index > 0 && code >= 0xdc00 && code <= 0xdfff) index--;
+  }
+  return index;
+}
+
+// Grow only as needed for small logs, then overwrite the oldest bytes in place.
+export class TextTailByteCollector {
+  private ring = Buffer.alloc(0);
+  private total = 0;
+
+  constructor(private readonly capacity: number) {}
+
+  get bytesReceived(): number {
+    return this.total;
+  }
+
+  reset(): void {
+    this.total = 0;
+  }
+
+  append(chunk: Uint8Array | string): void {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    const needed = Math.min(this.capacity, this.total + bytes.length);
+    if (needed > this.ring.length) {
+      const next = Buffer.allocUnsafe(
+        Math.min(this.capacity, Math.max(needed, 2 * this.ring.length))
+      );
+      this.ring.copy(next);
+      this.ring = next;
+    }
+    this.total += bytes.length;
+    const tail = bytes.length > this.capacity ? bytes.subarray(-this.capacity) : bytes;
+    const offset = (this.total - tail.length) % this.capacity;
+    const first = Math.min(tail.length, this.capacity - offset);
+    if (first === tail.length) {
+      this.ring.set(tail, offset);
+    } else {
+      this.ring.set(tail.subarray(0, first), offset);
+      this.ring.set(tail.subarray(first));
+    }
+  }
+
+  collect(): Buffer {
+    if (this.total <= this.capacity) return this.ring.subarray(0, this.total);
+    const end = this.total % this.capacity;
+    return end === 0
+      ? this.ring
+      : Buffer.concat([this.ring.subarray(end), this.ring.subarray(0, end)]);
+  }
+}
+
 export interface JenkinsTextPrefixResult {
   text: string;
   truncated: boolean;

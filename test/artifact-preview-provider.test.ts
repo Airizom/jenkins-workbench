@@ -12,6 +12,7 @@ class TestUri {
 
 const vscodeMock = {
   ...createEventEmitterVscodeMock(),
+  FileSystemError: { FileNotFound: () => new Error("FileNotFound") },
   FileChangeType: { Changed: 1, Created: 2, Deleted: 3 },
   FileType: { File: 1, Directory: 2 },
   Uri: TestUri
@@ -27,6 +28,13 @@ function getCacheState(provider: unknown): { totalBytes: number; entries: Map<st
 }
 
 describe("ArtifactPreviewProvider", () => {
+  it.each(["/", "/missing/build.log"])("readFile throws FileNotFound for %s", (path) => {
+    const provider = new ArtifactPreviewProvider();
+    const uri = TestUri.from({ path }) as never;
+    assert.throws(() => provider.readFile(uri), { message: "FileNotFound" });
+    provider.dispose();
+  });
+
   it("rejects a preview larger than the configured byte limit", () => {
     const provider = new ArtifactPreviewProvider({ maxTotalBytes: 4 });
 
@@ -70,6 +78,24 @@ describe("ArtifactPreviewProvider", () => {
     assert.equal(state.entries.size, 1);
     assert.equal(state.entries.has(firstUri.path.split("/")[1]), false);
     assert.equal(state.entries.has(secondUri.path.split("/")[1]), true);
+    provider.dispose();
+  });
+
+  it("evicts the oldest unused preview when registration exceeds both limits", () => {
+    const provider = new ArtifactPreviewProvider({ maxEntries: 3, maxTotalBytes: 10 });
+    const active = provider.registerArtifact(new Uint8Array(2), "active.bin");
+    provider.markInUse(active);
+    const oldest = provider.registerArtifact(new Uint8Array(4), "oldest.bin");
+    const recent = provider.registerArtifact(new Uint8Array(3), "recent.bin");
+
+    const incoming = provider.registerArtifact(new Uint8Array(5), "incoming.bin");
+
+    const state = getCacheState(provider);
+    assert.equal(state.totalBytes, 10);
+    assert.equal(state.entries.has(oldest.path.split("/")[1]), false);
+    assert.equal(provider.readFile(active).length, 2);
+    assert.equal(provider.readFile(recent).length, 3);
+    assert.equal(provider.readFile(incoming).length, 5);
     provider.dispose();
   });
 

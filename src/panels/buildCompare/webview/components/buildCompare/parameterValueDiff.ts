@@ -18,8 +18,14 @@ function tokenize(value: string): string[] {
   return value.split(/(\s+)/).filter((token) => token.length > 0);
 }
 
-function wordCount(tokens: string[]): number {
-  return tokens.filter((token) => !isWhitespace(token)).length;
+function hasMultipleWords(tokens: string[]): boolean {
+  let foundWord = false;
+  for (const token of tokens) {
+    if (isWhitespace(token)) continue;
+    if (foundWord) return true;
+    foundWord = true;
+  }
+  return false;
 }
 
 /** Marks tokens that are not part of the longest common subsequence. */
@@ -78,10 +84,10 @@ export function diffParameterValues(
 ): ParameterValueDiff | undefined {
   const left = tokenize(baselineValue);
   const right = tokenize(targetValue);
-  if (Math.max(wordCount(left), wordCount(right)) < 2) {
+  if ((left.length + 1) * (right.length + 1) > MAX_DIFF_CELLS) {
     return undefined;
   }
-  if ((left.length + 1) * (right.length + 1) > MAX_DIFF_CELLS) {
+  if (!hasMultipleWords(left) && !hasMultipleWords(right)) {
     return undefined;
   }
   const [leftChanged, rightChanged] = markUnmatched(left, right);

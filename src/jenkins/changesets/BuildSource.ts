@@ -1,5 +1,5 @@
 import { uniqueNonEmptyStrings } from "../../shared/arrays";
-import { isPlainRecord } from "../../shared/runtimeGuards";
+import { isPlainRecord, isPositiveSafeInteger } from "../../shared/runtimeGuards";
 import { trimToUndefined } from "../../shared/stringValues";
 import {
   assessBuildRevision,
@@ -99,35 +99,36 @@ function verifiedPullSource(
   return undefined;
 }
 
+export function projectCheckout(action: JenkinsGitBuildDataAction): Checkout | undefined {
+  if (!action.lastBuiltRevision && !Array.isArray(action.remoteUrls)) return;
+  const { repository, remote, ambiguous } = remoteEvidence(action);
+  const revision = fullGitRevision(action.lastBuiltRevision?.SHA1);
+  const branches = action.lastBuiltRevision?.branch;
+  const refs = uniqueNonEmptyStrings(
+    Array.isArray(branches)
+      ? branches
+          .filter(
+            (branch) => !branch?.SHA1 || (revision && fullGitRevision(branch.SHA1) === revision)
+          )
+          .map((branch) => branch?.name)
+      : []
+  );
+  return {
+    label: "Checkout",
+    repository,
+    remote,
+    ...(ambiguous && { ambiguousRemote: true }),
+    revision,
+    ref: refs.join(", ") || undefined
+  };
+}
+
 export function sourceCheckouts(details: JenkinsBuildDetails): Checkout[] {
   const actions: JenkinsGitBuildDataAction[] = Array.isArray(details.actions)
     ? details.actions.filter((action): action is JenkinsGitBuildDataAction => isPlainRecord(action))
     : [];
-  const checkouts = actions.filter(
-    (action) => action.lastBuiltRevision || Array.isArray(action.remoteUrls)
-  );
-  const rows: Checkout[] = checkouts.map((action) => {
-    const { repository, remote, ambiguous } = remoteEvidence(action);
-    const revision = fullGitRevision(action.lastBuiltRevision?.SHA1);
-    const branches = action.lastBuiltRevision?.branch;
-    const refs = uniqueNonEmptyStrings(
-      Array.isArray(branches)
-        ? branches
-            .filter(
-              (branch) => !branch?.SHA1 || (revision && fullGitRevision(branch.SHA1) === revision)
-            )
-            .map((branch) => branch?.name)
-        : []
-    );
-    return {
-      label: "Checkout",
-      repository,
-      remote,
-      ...(ambiguous && { ambiguousRemote: true }),
-      revision,
-      ref: refs.join(", ") || undefined
-    };
-  });
+  const rows = actions.map(projectCheckout).filter((row) => row !== undefined);
+  const host = rows.length === 1 ? rows[0].repository?.split("/")[0] : undefined;
   for (const action of actions) {
     const scm = action.revision;
     if (
@@ -139,12 +140,8 @@ export function sourceCheckouts(details: JenkinsBuildDetails): Checkout[] {
     const head = isPlainRecord(scm.head) ? scm.head : {};
     const pull = fullGitRevision(scm.pullHash);
     const merge = fullGitRevision(scm.mergeHash);
-    const number =
-      typeof head.number === "number" && Number.isSafeInteger(head.number) && head.number > 0
-        ? ` #${head.number}`
-        : "";
+    const number = isPositiveSafeInteger(head.number) ? ` #${head.number}` : "";
     const label = `Pull request${number}`;
-    const host = checkouts.length === 1 ? rows[0].repository?.split("/")[0] : undefined;
     const source = verifiedPullSource(details, host, head, pull);
     rows.push({
       label: `${label} source`,
@@ -232,15 +229,17 @@ function hasChangeData(item: JenkinsChangeSetItem) {
   );
 }
 
+function changeIdentityKey(
+  repositoryOrIndex: string | number,
+  { ambiguousRemote, revision, author }: Revision,
+  message: string | undefined
+) {
+  return JSON.stringify([repositoryOrIndex, ambiguousRemote, revision, message, author]);
+}
+
 function mergeDuplicate(byKey: Map<string, Revision>, entry: Revision, index: number) {
   if (entry.revision) {
-    const key = JSON.stringify([
-      entry.repository ?? index,
-      entry.ambiguousRemote,
-      entry.revision,
-      entry.message,
-      entry.author
-    ]);
+    const key = changeIdentityKey(entry.repository ?? index, entry, entry.message);
     const prior = byKey.get(key);
     if (prior) {
       if (entry.files?.length) prior.files = [...new Set([...(prior.files ?? []), ...entry.files])];
@@ -278,15 +277,7 @@ function collectChanges(details: JenkinsBuildDetails) {
       if (mergeDuplicate(byKey, entry, index)) continue;
       // Both projections include msg. The detailed projection may also
       // include a different multiline comment, so match on shared fields.
-      keys.push(
-        JSON.stringify([
-          entry.repository ?? index,
-          entry.ambiguousRemote,
-          entry.revision,
-          trimToUndefined(item.msg),
-          entry.author
-        ])
-      );
+      keys.push(changeIdentityKey(entry.repository ?? index, entry, trimToUndefined(item.msg)));
       entries.push(entry);
     }
   }
@@ -526,7 +517,7 @@ function alignSummary(summary: Changelog, detailed: Changelog, checkouts: Checko
       !repository ||
       !repositories.has(repository) ||
       (owners.has(sha) && owners.get(sha) !== repository) ||
-      detailed.keys[match] !== JSON.stringify([repository, undefined, sha, row.message, row.author])
+      detailed.keys[match] !== changeIdentityKey(repository, row, row.message)
     )
       continue;
     aligned.keys[index] = detailed.keys[match];

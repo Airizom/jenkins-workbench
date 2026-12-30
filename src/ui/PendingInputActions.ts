@@ -119,8 +119,9 @@ async function approvePendingInput(
   action: PendingInputAction,
   label: string
 ): Promise<boolean> {
-  if (getBrowserOnlyParameters(action.parameters).length > 0) {
-    await offerBrowserApproval(options, action);
+  const browserOnlyParameters = getBrowserOnlyParameters(action.parameters);
+  if (browserOnlyParameters.length > 0) {
+    await offerBrowserApproval(options, action, browserOnlyParameters);
     return false;
   }
 
@@ -174,10 +175,11 @@ const OPEN_IN_JENKINS_LABEL = "Open in Jenkins";
 // whole input is approved on the Jenkins input page.
 async function offerBrowserApproval(
   options: PendingInputActionOptions,
-  action: PendingInputAction
+  action: PendingInputAction,
+  browserOnlyParameters: PendingInputAction["parameters"]
 ): Promise<void> {
   const inputMessage = truncateForConfirmation(action.message.trim() || `Input ${action.id}`);
-  const parameters = getBrowserOnlyParameters(action.parameters)
+  const parameters = browserOnlyParameters
     .map((parameter) => `${parameter.name} (${formatPendingInputParameterKind(parameter)})`)
     .join(", ");
   const choice = await vscode.window.showWarningMessage(

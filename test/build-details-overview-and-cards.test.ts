@@ -12,6 +12,7 @@ import {
 } from "../src/panels/buildDetails/shared/BuildDetailsContracts";
 import { BuildFailureArtifactsCard } from "../src/panels/buildDetails/webview/components/buildDetails/buildFailure/BuildFailureArtifactsCard";
 import { BuildFailureChangelogCard } from "../src/panels/buildDetails/webview/components/buildDetails/buildFailure/BuildFailureChangelogCard";
+import { getCardPreview } from "../src/panels/buildDetails/webview/components/buildDetails/buildFailure/BuildFailureOverflowText";
 import { isLongChangelogMessage } from "../src/panels/buildDetails/webview/components/buildDetails/buildFailure/changelogMessage";
 import { OverviewTab } from "../src/panels/buildDetails/webview/components/buildDetails/overview/OverviewTab";
 import { StageNode } from "../src/panels/buildDetails/webview/components/buildDetails/pipelineStages/StageNode";
@@ -81,6 +82,14 @@ function renderOverview(overrides: Partial<Parameters<typeof OverviewTab>[0]> = 
 }
 
 describe("OverviewTab", () => {
+  it.each(["success", "running"])("shows navigation for %s builds", (resultClass) => {
+    for (const hasPipelineStages of [true, false]) {
+      const html = renderOverview({ resultClass, hasPipelineStages });
+      assert.match(html, /View console/);
+      assert.equal(html.includes("View pipeline"), hasPipelineStages);
+    }
+  });
+
   it("keeps a short preview with counts and links to the full collections", () => {
     const html = renderOverview({
       trigger: "Started by <Admin>",
@@ -144,6 +153,7 @@ describe("OverviewTab", () => {
   it("falls back to a build summary instead of rendering blank", () => {
     const html = renderOverview();
     assert.match(html, />Build summary</);
+    assert.match(html, /This build reported no tests, coverage, changes, or artifacts\./);
     assert.match(html, />Success</);
     assert.match(html, /4m 52s/);
     assert.match(html, />View console</);
@@ -379,5 +389,22 @@ describe("StageNode steps filter", () => {
     assert.equal(html.match(/>Failed steps only</g)?.length, 1);
     assert.match(html, />Parallel branches</);
     assert.match(html, />Failed steps</);
+  });
+});
+
+describe("getCardPreview", () => {
+  it("keeps all loaded rows without a show-all action", () => {
+    const items = [1, 2, 3, 4];
+    assert.deepEqual(getCardPreview(items, 2), { visibleItems: items, total: 6 });
+  });
+
+  it("shows three rows and counts all loaded rows plus server overflow", () => {
+    assert.deepEqual(
+      getCardPreview([1, 2, 3, 4], 2, () => undefined),
+      {
+        visibleItems: [1, 2, 3],
+        total: 6
+      }
+    );
   });
 });

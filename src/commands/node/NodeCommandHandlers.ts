@@ -62,38 +62,6 @@ export async function showNodeAgentLog(
   await showNodeDetails(dataService, refreshHost, extensionUri, item, "agentLog");
 }
 
-export async function editNodeLabels(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "edit labels", "editNodeLabels");
-}
-
-export async function disconnectNodeAgent(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "disconnect", "disconnectNodeAgent");
-}
-
-export async function copyNode(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "copy", "copyNode");
-}
-
-export async function deleteNode(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "delete", "deleteNode");
-}
-
 export async function createNode(
   dataService: JenkinsDataService,
   environmentStore: JenkinsEnvironmentStore,
@@ -128,58 +96,36 @@ export async function createNode(
     }
     environment = toJenkinsEnvironmentRef(selected);
   }
+  let target: NodeActionTarget | undefined;
   await withActionErrorMessage("Unable to create node", async () => {
-    const target = await new NodeActionService(dataService).createNode(environment, refreshHost);
-    if (target) {
-      await NodeDetailsPanel.show({
-        dataService,
-        environment: target.environment,
-        nodeUrl: target.nodeUrl,
-        extensionUri,
-        label: target.label,
-        refreshHost
-      });
-    }
+    target = await new NodeActionService(dataService).createNode(environment, refreshHost);
   });
-}
-
-export async function takeNodeOffline(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "take offline", "takeNodeOffline");
-}
-
-export async function bringNodeOnline(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "bring online", "bringNodeOnline");
-}
-
-export async function launchNodeAgent(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item?: NodeTreeItem
-): Promise<boolean> {
-  return runNodeAction(dataService, refreshHost, item, "launch agent", "launchNodeAgent");
-}
-
-async function runNodeAction(
-  dataService: JenkinsDataService,
-  refreshHost: EnvironmentScopedRefreshHost,
-  item: NodeTreeItem | undefined,
-  actionLabel: string,
-  action: NodeActionMethod
-): Promise<boolean> {
-  const target = resolveNodeActionTarget(item, actionLabel);
-  if (!target) {
-    return false;
+  if (target) {
+    await showNodeForTarget(dataService, refreshHost, extensionUri, target);
   }
+}
 
-  return runNodeActionForTarget(dataService, refreshHost, target, action);
+export const editNodeLabels = createNodeActionHandler("edit labels", "editNodeLabels");
+export const disconnectNodeAgent = createNodeActionHandler("disconnect", "disconnectNodeAgent");
+export const copyNode = createNodeActionHandler("copy", "copyNode");
+export const deleteNode = createNodeActionHandler("delete", "deleteNode");
+export const takeNodeOffline = createNodeActionHandler("take offline", "takeNodeOffline");
+export const bringNodeOnline = createNodeActionHandler("bring online", "bringNodeOnline");
+export const launchNodeAgent = createNodeActionHandler("launch agent", "launchNodeAgent");
+
+function createNodeActionHandler(actionLabel: string, action: NodeActionMethod) {
+  return async (
+    dataService: JenkinsDataService,
+    refreshHost: EnvironmentScopedRefreshHost,
+    item?: NodeTreeItem
+  ): Promise<boolean> => {
+    const target = resolveNodeActionTarget(item, actionLabel);
+    if (!target) {
+      return false;
+    }
+
+    return runNodeActionForTarget(dataService, refreshHost, target, action);
+  };
 }
 
 export async function runNodeActionForTarget(

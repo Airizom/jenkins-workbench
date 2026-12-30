@@ -5,6 +5,7 @@ import {
   buildWorkspaceDirectoryListingUrl,
   canonicalizeBuildUrlForEnvironment,
   canonicalizeJobUrlForEnvironment,
+  formatJobUrlLabel,
   isAuthRedirect,
   parseBuildUrl,
   parseJobUrl,
@@ -13,6 +14,26 @@ import {
 } from "../src/jenkins/urls";
 
 describe("Jenkins URL parsers", () => {
+  it("displays branch slashes while keeping the encoded job identity", () => {
+    const url = "https://jenkins.example/job/storefront/job/feature%252Fcheckout/";
+    assert.equal(formatJobUrlLabel(url), "storefront/feature/checkout");
+    assert.equal(parseJobUrl(url)?.jobName, "feature%2Fcheckout");
+  });
+
+  it("resolves configured view jobs and runs under a context path but rejects run subpages", () => {
+    const base = "https://jenkins.example/jenkins/";
+    const job = `${base}view/team/job/demo/`;
+    const resolveRun = (url: string) =>
+      resolveBuildIdentityForEnvironment(base, url, "comparison", undefined, "configured");
+
+    assert.equal(
+      resolveExactJobUrlForEnvironment(base, job, "comparison", "configured"),
+      `${base}job/demo/`
+    );
+    assert.equal(resolveRun(`${job}42/`)?.buildUrl, `${base}job/demo/42/`);
+    assert.equal(resolveRun(`${job}42/console/`), undefined);
+  });
+
   it.each(["", "jenkins/", "job/", "login/", "job/login/job/"])(
     "parses and canonicalizes jobs and builds under context %j",
     (contextPath) => {

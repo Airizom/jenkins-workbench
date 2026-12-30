@@ -70,6 +70,7 @@ export interface PanelRestoreErrorOptions extends PanelErrorContent {
 }
 
 export interface PanelManifestErrorOptions extends PanelErrorContent {
+  styleUris?: string[];
   panelState?: unknown;
 }
 
@@ -197,11 +198,13 @@ function renderPanelManifestErrorHtml(
   options: PanelManifestErrorOptions
 ): string {
   const nonce = createNonce();
-  let styleUris: string[] = [];
-  try {
-    styleUris = resolveWebviewAssets(webview, extensionUri, entryName).styleUris;
-  } catch {
-    // keep empty
+  let styleUris = options.styleUris;
+  if (styleUris === undefined) {
+    try {
+      styleUris = resolveWebviewAssets(webview, extensionUri, entryName).styleUris;
+    } catch {
+      styleUris = [];
+    }
   }
   return renderPanelRestoreErrorHtml(webview.cspSource, { ...options, nonce, styleUris });
 }

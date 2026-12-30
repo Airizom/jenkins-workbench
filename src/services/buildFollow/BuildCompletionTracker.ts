@@ -90,6 +90,13 @@ const trackerDelivery = { disposition: "tracker" } as const;
 const panelDelivery = { disposition: "panel" } as const;
 const alreadyHandled = { disposition: "handled" } as const;
 
+interface RunningObservation {
+  url: string;
+  building: true;
+  queueId?: number;
+  requestOrder: number;
+}
+
 interface QueueAssignment {
   build: QueueExecutable;
   routeOwner?: ReturnType<typeof observeIncumbent>;
@@ -535,23 +542,26 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (!target) return;
     const key = buildKey(target.environment, target.buildUrl);
     const direct = this.registry.lookup(key);
-    const observedUrl = build.observedUrl ?? build.buildUrl;
-    const observation = {
-      building: true,
-      queueId: build.queueId,
-      requestOrder
-    };
+    const observation: RunningObservation | undefined =
+      requestOrder === undefined
+        ? undefined
+        : {
+            url: build.observedUrl ?? build.buildUrl,
+            building: true,
+            queueId: build.queueId,
+            requestOrder
+          };
     if (!isBuildQueueId(build.queueId) || (direct && direct.runQueueId === undefined)) {
       // A panel identity helps open actions. The subscription confirms ownership independently.
-      if (fresh && direct && this.registry.matchesRun(direct, target.buildNumber, build.queueId))
-        rememberRunStatus(direct, observedUrl, observation);
+      if (
+        observation &&
+        direct &&
+        this.registry.matchesRun(direct, target.buildNumber, build.queueId)
+      )
+        rememberRunStatus(direct, observation.url, observation);
       return;
     }
-    this.matchRunningBuild(
-      target,
-      build.queueId,
-      fresh ? { url: observedUrl, requestOrder } : undefined
-    );
+    this.matchRunningBuild(target, build.queueId, observation);
   }
 
   rejectMismatchedBuild(
@@ -611,7 +621,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
   private matchRunningBuild(
     target: FollowedBuild,
     id: number,
-    observation?: { url: string; requestOrder?: number }
+    observation?: RunningObservation
   ): FollowBuildResult | undefined {
     const key = buildKey(target.environment, target.buildUrl);
     const entry = this.registry.lookup(key);
@@ -621,12 +631,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (!this.canUseEntry(queue) || this.registry.isRetired(queue, key)) return "unidentified";
     if ("buildUrl" in queue.target && queue.target.buildNumber !== target.buildNumber)
       return "unidentified";
-    if (observation)
-      rememberRunStatus(queue, observation.url, {
-        building: true,
-        queueId: id,
-        requestOrder: observation.requestOrder
-      });
+    if (observation) rememberRunStatus(queue, observation.url, observation);
     if ("buildUrl" in queue.target) {
       this.attachExecutableAlias(queue, target, id);
     } else {
@@ -639,16 +644,11 @@ export class BuildCompletionTracker implements vscode.Disposable {
     entry: FollowEntry,
     target: FollowedBuild,
     id: number,
-    observation?: { url: string; requestOrder?: number }
+    observation?: RunningObservation
   ): FollowBuildResult {
     if (!this.canUseEntry(entry) || !this.registry.matchesRun(entry, target.buildNumber, id))
       return "unidentified";
-    if (observation)
-      rememberRunStatus(entry, observation.url, {
-        building: true,
-        queueId: id,
-        requestOrder: observation.requestOrder
-      });
+    if (observation) rememberRunStatus(entry, observation.url, observation);
     if (noticeForQueue(entry, id)) {
       if (entry.deferredCompletion)
         this.releaseDeferredObservation(

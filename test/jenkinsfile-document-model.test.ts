@@ -603,6 +603,14 @@ describe("parseJenkinsfileModel library refs", () => {
     );
   });
 
+  it("preserves library names and ranges across step and directive calls", () => {
+    const text = "library('a@b')\nlibraries { lib('a@b') }";
+    assert.deepEqual(libraryRefs(text), [
+      { name: "a", ref: "b", source: "step", content: "a@b", nameText: "a" },
+      { name: "a", ref: "b", source: "directive", content: "a@b", nameText: "a" }
+    ]);
+  });
+
   it("reads every library step form", () => {
     assert.deepEqual(
       libraryRefs("library 'a'").map((ref) => [ref.name, ref.source]),

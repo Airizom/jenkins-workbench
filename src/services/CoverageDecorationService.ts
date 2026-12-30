@@ -193,7 +193,10 @@ export class CoverageDecorationService implements vscode.Disposable {
     for (const file of context.modifiedFiles) {
       // eslint-disable-next-line react-doctor/async-await-in-loop -- Keep workspace searches serial while checking whether the generation is still current.
       const targetUri = await this.resolveWorkspaceFile(file.path, generation);
-      if (!targetUri || generation !== this.resolveGeneration) {
+      if (generation !== this.resolveGeneration) {
+        return;
+      }
+      if (!targetUri) {
         continue;
       }
 

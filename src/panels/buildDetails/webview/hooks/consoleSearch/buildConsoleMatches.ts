@@ -78,7 +78,10 @@ export function buildConsoleMatches(
       tooManyMatches = true;
       break;
     }
-    matches.push({ start: sourceStarts[nextIndex], end: sourceEnds[endIndex] });
+    matches.push({
+      start: sourceStarts?.[nextIndex] ?? nextIndex,
+      end: sourceEnds?.[endIndex] ?? endIndex + 1
+    });
 
     startIndex = nextIndex + Math.max(1, normalizedQuery.length);
   }
@@ -93,9 +96,13 @@ function normalizePlainText(text: string): string {
 
 function buildPlainTextSearchIndex(text: string): {
   normalizedText: string;
-  sourceStarts: number[];
-  sourceEnds: number[];
+  sourceStarts?: number[];
+  sourceEnds?: number[];
 } {
+  if (!/\P{ASCII}/u.test(text)) {
+    return { normalizedText: normalizePlainText(text) };
+  }
+
   let normalizedText = "";
   const sourceStarts: number[] = [];
   const sourceEnds: number[] = [];

@@ -32,13 +32,14 @@ export function pipelineStageEntries(run?: PipelineRun): StageEntry[] {
       // prove which same-name sibling ran first across separate executions.
       const ambiguous = ambiguousParent || duplicate || !!stage.missingName;
       const path: [string, number][] = [...parent, [name, occurrence]];
+      const namePath = path.map(([segment]) => segment);
       const label =
         name !== name.trim() || / \/ | \[\d+\]$|^"/.test(name) ? JSON.stringify(name) : name;
       const next = [...labels, duplicate ? `${label} [${occurrence}]` : label];
       entries.push({
         key: JSON.stringify(path),
-        namePathKey: JSON.stringify(path.map(([segment]) => segment)),
-        path: path.map(([segment]) => segment).join(" / "),
+        namePathKey: JSON.stringify(namePath),
+        path: namePath.join(" / "),
         displayPath: next.join(" / "),
         ambiguous,
         stage

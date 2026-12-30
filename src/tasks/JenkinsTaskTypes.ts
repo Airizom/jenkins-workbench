@@ -226,7 +226,7 @@ export function parseTaskParameters(parameters: unknown): TaskParametersResult {
     };
   }
 
-  const hasParams = Array.from(params.keys()).length > 0;
+  const hasParams = params.size > 0;
   return { params: hasParams ? params : undefined, allowEmptyParams: true };
 }
 

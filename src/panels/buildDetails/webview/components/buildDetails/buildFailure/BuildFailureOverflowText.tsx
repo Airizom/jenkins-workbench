@@ -1,6 +1,13 @@
 import { Button } from "../../../../../shared/webview/components/ui/button";
 
-export const PREVIEW_ROWS = 3;
+const PREVIEW_ROWS = 3;
+
+export function getCardPreview<T>(items: T[], overflowCount: number, onShowAll?: () => void) {
+  return {
+    visibleItems: onShowAll ? items.slice(0, PREVIEW_ROWS) : items,
+    total: items.length + overflowCount
+  };
+}
 
 export function OverflowText({
   partial,

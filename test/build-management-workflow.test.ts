@@ -21,7 +21,12 @@ const showQuickPick = vi.fn(async (items: unknown[]) =>
   quickPickIndex === undefined ? undefined : items[quickPickIndex]
 );
 const showTextDocument = vi.fn(async () => undefined);
-const openTextDocument = vi.fn(async (uri: UriLike) => ({ uri, getText: () => documentText }));
+const openTextDocument = vi.fn(async (uri: UriLike) => ({
+  uri,
+  getText: () => documentText,
+  isDirty: false,
+  save: async () => true
+}));
 
 vi.doMock("vscode", () => ({
   ...vscodeStub,
@@ -597,6 +602,13 @@ describe("submitDescriptionDraft", () => {
     openDraft("a\nb");
     state.description = "a\nb";
     documentText = "a\nb\nc";
+    const save = vi.fn(async () => true);
+    openTextDocument.mockResolvedValueOnce({
+      uri: draftUri,
+      getText: () => documentText,
+      isDirty: true,
+      save
+    });
 
     const result = await createWorkflow().submitDescriptionDraft(draftUri as never);
 
@@ -604,7 +616,20 @@ describe("submitDescriptionDraft", () => {
     assert.deepEqual(calls, ["getState", "description:a\nb\nc", "refresh:env-1"]);
     assert.equal(showWarningMessage.mock.calls.length, 0);
     assert.deepEqual(editorService.closeUris.mock.calls[0], [[draftUri]]);
+    assert.equal(save.mock.calls.length, 1);
     assert.equal(drafts.has(draftUri.toString()), false);
+  });
+
+  it("keeps newer description edits open after submitting the earlier text", async () => {
+    openDraft("");
+    documentText = "submitted";
+    dataService.setBuildDescription.mockImplementationOnce(async () => {
+      documentText = "newer";
+    });
+    const result = await createWorkflow().submitDescriptionDraft(draftUri as never);
+    assert.equal(result, "changed");
+    assert.equal(editorService.closeUris.mock.calls.length, 0);
+    assert.equal(drafts.get(draftUri.toString())?.originalDescription, "submitted");
   });
 
   it("asks before overwriting a remote change and respects cancel", async () => {

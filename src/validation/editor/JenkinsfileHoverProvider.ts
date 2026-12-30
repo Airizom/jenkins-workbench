@@ -38,7 +38,7 @@ function mergeHovers(
     return [new vscode.MarkdownString("---"), ...entries];
   });
 
-  return new vscode.Hover(contents, mergeHoverRange(position, matching));
+  return new vscode.Hover(contents, mergeHoverRange(matching));
 }
 
 function collectMatchingHovers(
@@ -55,18 +55,12 @@ function hoverMatches(hover: vscode.Hover, position: vscode.Position): boolean {
   return !hover.range || hover.range.contains(position);
 }
 
-function mergeHoverRange(
-  position: vscode.Position,
-  hovers: ReadonlyArray<vscode.Hover>
-): vscode.Range | undefined {
-  const containingRanges = hovers
-    .map((hover) => hover.range)
-    .filter((range): range is vscode.Range => range?.contains(position) === true);
-  return containingRanges.reduce<vscode.Range | undefined>((smallestRange, currentRange) => {
-    if (!smallestRange || rangeSpan(currentRange) < rangeSpan(smallestRange)) {
-      return currentRange;
+function mergeHoverRange(hovers: ReadonlyArray<vscode.Hover>): vscode.Range | undefined {
+  return hovers.reduce<vscode.Range | undefined>((smallest, { range }) => {
+    if (range && (!smallest || rangeSpan(range) < rangeSpan(smallest))) {
+      return range;
     }
-    return smallestRange;
+    return smallest;
   }, undefined);
 }
 

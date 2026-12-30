@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { parseSetLoadingOutgoingMessage } from "../src/shared/runtimeGuards";
+import {
+  isNonNegativeSafeInteger,
+  parseSetLoadingOutgoingMessage
+} from "../src/shared/runtimeGuards";
+
+it("accepts only nonnegative safe integers", () => {
+  assert.ok(isNonNegativeSafeInteger(0));
+  assert.ok(isNonNegativeSafeInteger(Number.MAX_SAFE_INTEGER));
+  for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, "0"]) {
+    assert.equal(isNonNegativeSafeInteger(value), false);
+  }
+});
 
 describe("parseSetLoadingOutgoingMessage", () => {
   it("accepts boolean values", () => {

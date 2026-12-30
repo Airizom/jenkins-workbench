@@ -79,6 +79,31 @@ describe("node management operations", () => {
     assert.match(submitted[0][1], /<description>new description<\/description>/);
   });
 
+  it.each(["success", "failure"])(
+    "clears the cache once before and after label write %s",
+    async (outcome) => {
+      const clear = vi.spyOn(JenkinsDataRuntimeContext.prototype, "clearCacheForEnvironment");
+      try {
+        const operations = createOperations({
+          getNodeConfigXml: async () => xml,
+          updateNodeConfigXml: async () => {
+            assert.deepEqual(clear.mock.calls, [[environment.environmentId]]);
+            if (outcome === "failure") throw new Error("write failed");
+          }
+        });
+        const update = operations.updateNodeLabels(environment, nodeUrl, "windows", "linux");
+        if (outcome === "failure") await assert.rejects(update, /write failed/);
+        else assert.equal((await update).status, "updated");
+        assert.deepEqual(clear.mock.calls, [
+          [environment.environmentId],
+          [environment.environmentId]
+        ]);
+      } finally {
+        clear.mockRestore();
+      }
+    }
+  );
+
   it("returns conflict or no change without writes", async () => {
     const updateNodeConfigXml = vi.fn(async () => {});
     const operations = createOperations({
@@ -246,12 +271,17 @@ describe("node management operations", () => {
     assert.equal((await editing).status, "updated");
   });
 
-  it("reconciles a lost creation response without retrying", async () => {
+  const matches = [
+    { by: "name", name: "new", url: "computer/other/" },
+    { by: "URL", name: "other", url: "computer/new/" }
+  ];
+
+  it.each(matches)("reconciles a lost response by $by without retrying", async ({ name, url }) => {
     const getNodes = vi
       .fn(async () => [] as Awaited<ReturnType<JenkinsClient["getNodes"]>>)
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
-        { displayName: "new", name: "new", offline: true, temporarilyOffline: false }
+        { displayName: "new", name, url, offline: true, temporarilyOffline: false }
       ]);
     const createNode = vi.fn(async () => {
       throw new Error("connection lost");
@@ -279,14 +309,13 @@ describe("node management operations", () => {
     assert.deepEqual(copyNode.mock.calls, [["agent", "agent-copy"]]);
   });
 
-  it("rejects collisions and unsupported sources without create requests", async () => {
+  it.each(matches)("rejects collisions by $by before creation", async ({ name, url }) => {
     const createNode = vi.fn(async () => {});
     const operations = createOperations({
       getNodes: vi.fn(async () => [
-        { displayName: "new", name: "new", offline: true, temporarilyOffline: false }
+        { displayName: "new", name, url, offline: true, temporarilyOffline: false }
       ]),
-      createNode,
-      getNodeConfigXml: vi.fn(async () => "<cloud><name>agent</name></cloud>")
+      createNode
     });
     await assert.rejects(
       operations.createNode(environment, {
@@ -298,11 +327,20 @@ describe("node management operations", () => {
       }),
       /already exists/
     );
+    assert.equal(createNode.mock.calls.length, 0);
+  });
+
+  it("rejects unsupported copy sources", async () => {
+    const copyNode = vi.fn(async () => {});
+    const operations = createOperations({
+      copyNode,
+      getNodeConfigXml: vi.fn(async () => "<cloud><name>agent</name></cloud>")
+    });
     await assert.rejects(
       operations.copyNode(environment, nodeUrl, "copy"),
       UnsupportedNodeConfigurationError
     );
-    assert.equal(createNode.mock.calls.length, 0);
+    assert.equal(copyNode.mock.calls.length, 0);
   });
 });
 

@@ -136,6 +136,13 @@ describe("buildConsoleMatches", () => {
     assert.equal(result.tooManyMatches, false);
   });
 
+  it("keeps plain text intact when diagnostic source links cannot be opened", () => {
+    const text = "src/main.ts:12: error";
+    const references = [{ targetId: "target-1", startOffset: 0, endOffset: 14 }];
+
+    assert.deepEqual(buildConsoleSegments(text, [], -1, false, references), [text]);
+  });
+
   it("composes diagnostic source links with search highlights", () => {
     let openedTarget: string | undefined;
     const segments = buildConsoleSegments(
@@ -155,6 +162,7 @@ describe("buildConsoleMatches", () => {
     assert.ok(isValidElement<{ children: unknown; onClick: () => void }>(button));
     assert.equal(button.type, "button");
     assert.ok(isValidElement(button.props.children));
+    assert.equal(button.props.children.type, "mark");
 
     button.props.onClick();
     assert.equal(openedTarget, "target-1");

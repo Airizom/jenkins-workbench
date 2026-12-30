@@ -6,7 +6,7 @@ import type { QueueWorkItemViewModel } from "../src/shared/queueWork/QueueWorkCo
 import { QueueWorkItemRow } from "../src/panels/shared/webview/components/queueWork/QueueWorkItemRow";
 
 describe("QueueWorkItemRow", () => {
-  it("gives each default Open in Jenkins button an item-specific accessible name", () => {
+  it("names and opens the correct Jenkins task for both action styles", () => {
     const items: QueueWorkItemViewModel[] = ["Build Alpha", "Build Beta"].map((name, index) => ({
       id: index,
       name,
@@ -18,6 +18,20 @@ describe("QueueWorkItemRow", () => {
       buildable: true,
       stuck: false
     }));
+    for (const action of ["open-button", "external-icon"] as const) {
+      const opened: string[] = [];
+      for (const item of items) {
+        const row = QueueWorkItemRow({ item, action, onOpenExternal: (url) => opened.push(url) });
+        const button = row.props.children[1];
+        assert.equal(button.props["aria-label"], `Open in Jenkins: ${item.name}`);
+        button.props.onClick();
+      }
+      assert.deepEqual(
+        opened,
+        items.map((item) => item.taskUrl)
+      );
+    }
+
     const html = renderToStaticMarkup(
       createElement(
         "div",

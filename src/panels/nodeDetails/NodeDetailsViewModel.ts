@@ -79,16 +79,15 @@ export function buildNodeDetailsViewModel(input: NodeDetailsViewModelInput): Nod
   const details = input.details;
   const updatedAt = input.updatedAt ?? new Date().toISOString();
   const nowMs = resolveNowMs(input.nowMs, updatedAt);
+  const canManageNode =
+    details !== undefined &&
+    !isBuiltInNode({ ...details, nodeUrl: details.url ?? input.fallbackUrl });
 
   return {
     refreshFailed: Boolean(input.refreshFailed),
-    canManageNode:
-      details !== undefined &&
-      !isBuiltInNode({ ...details, nodeUrl: details.url ?? input.fallbackUrl }),
+    canManageNode,
     canDisconnectAgent:
-      details !== undefined &&
-      !isBuiltInNode({ ...details, nodeUrl: details.url ?? input.fallbackUrl }) &&
-      (details.offline === false || details.temporarilyOffline === true),
+      canManageNode && (details.offline === false || details.temporarilyOffline === true),
     environmentLabel: trimToUndefined(input.environmentLabel) ?? FALLBACK_ENVIRONMENT_LABEL,
     ...buildNodeIdentity(details, input.fallbackUrl, updatedAt),
     ...buildNodeStatus(details),

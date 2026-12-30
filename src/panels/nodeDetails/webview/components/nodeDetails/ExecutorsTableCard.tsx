@@ -22,9 +22,7 @@ import {
 import { CpuIcon } from "../../../../shared/webview/icons";
 import type { NodeDetailsState } from "../../state/nodeDetailsState";
 import { ExecutorTableRow } from "./ExecutorTableRow";
-import { formatFreeExecutorLabel } from "./executorUtilization";
-
-type ExecutorFilter = "all" | "busy" | "idle";
+import { countBusyExecutors, formatFreeExecutorLabel } from "./executorUtilization";
 
 type ExecutorsTableCardProps = {
   title: string;
@@ -38,8 +36,14 @@ export function ExecutorsTableCard({
   isOffline,
   onOpenExternal
 }: ExecutorsTableCardProps): React.JSX.Element {
+  const filterOptions = [
+    { value: "all", label: "All" },
+    { value: "busy", label: "Busy" },
+    { value: "idle", label: formatFreeExecutorLabel(isOffline) }
+  ] as const;
+  type ExecutorFilter = (typeof filterOptions)[number]["value"];
   const [filter, setFilter] = React.useState<ExecutorFilter>("all");
-  const busyCount = entries.filter((entry) => !entry.isIdle).length;
+  const busyCount = countBusyExecutors(entries);
   // Filtering only helps when the table mixes busy and free executors. When it
   // is hidden, show everything so a stale choice cannot leave the table empty.
   const showFilter = busyCount > 0 && busyCount < entries.length;
@@ -64,7 +68,12 @@ export function ExecutorsTableCard({
     );
   }
 
-  const freeLabel = formatFreeExecutorLabel(isOffline);
+  function handleFilterChange(value: string) {
+    const option = filterOptions.find((item) => item.value === value);
+    if (option) {
+      setFilter(option.value);
+    }
+  }
 
   return (
     <div className="overflow-hidden rounded-lg border border-card-border bg-card">
@@ -90,31 +99,27 @@ export function ExecutorsTableCard({
               <ToggleGroup
                 type="single"
                 value={activeFilter}
-                onValueChange={(value) => {
-                  if (!value) {
-                    return;
-                  }
-                  setFilter(value as ExecutorFilter);
-                }}
+                onValueChange={handleFilterChange}
                 aria-label="Executor filter"
               >
-                <ToggleGroupItem value="all">All</ToggleGroupItem>
-                <ToggleGroupItem value="busy">Busy</ToggleGroupItem>
-                <ToggleGroupItem value="idle">{freeLabel}</ToggleGroupItem>
+                {filterOptions.map(({ value, label }) => (
+                  <ToggleGroupItem key={value} value={value}>
+                    {label}
+                  </ToggleGroupItem>
+                ))}
               </ToggleGroup>
             </div>
             <div className="sm:hidden w-24">
-              <Select
-                value={activeFilter}
-                onValueChange={(value) => setFilter(value as ExecutorFilter)}
-              >
+              <Select value={activeFilter} onValueChange={handleFilterChange}>
                 <SelectTrigger className="h-7 text-xs" aria-label="Executor filter">
                   <SelectValue placeholder="Filter" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="busy">Busy</SelectItem>
-                  <SelectItem value="idle">{freeLabel}</SelectItem>
+                  {filterOptions.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

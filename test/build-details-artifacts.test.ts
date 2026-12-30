@@ -21,18 +21,22 @@ vi.doMock("vscode", () => ({ ...vscodeStub, env: { clipboard: { writeText } } })
 const { ArtifactsSection } = await import("../src/panels/buildDetails/inspection/Artifacts");
 
 const url = "https://example.net/job/demo/12/";
-function fixture(fields: Partial<JenkinsBuildDetails> = {}) {
+function fixture(
+  fields: Partial<JenkinsBuildDetails> = {},
+  previous?: Partial<JenkinsBuildDetails>
+) {
   const read = vi.fn(async (): Promise<JenkinsBuildDetails> => ({ url, number: 12 }));
   const handle = vi.fn();
   const assertCurrent = vi.fn();
-  const section = new ArtifactsSection({
+  const ctx = {
     details: { url, number: 12, ...fields },
     environment: { environmentId: "1", scope: "workspace", url: "https://example.net" },
     buildUrl: "https://user:secret@example.net/job/demo/12/?token=123#private",
     artifacts: { handle },
     read,
     assertCurrent
-  } as unknown as InspectionContext);
+  } as unknown as InspectionContext;
+  const section = new ArtifactsSection(ctx, previous);
   const run = (request: ArtifactsRequest) => section.handle(request, new AbortController().signal);
   const load = async (options: Omit<Extract<ArtifactsRequest, { kind: "load" }>, "kind"> = {}) => {
     const model = await run({ kind: "load", ...options });
@@ -60,6 +64,23 @@ function render(model: ArtifactsModel) {
 }
 
 describe("Build Details artifact browser", () => {
+  it("indexes incoming files once and appends missing snapshot paths with fresh IDs", () => {
+    const retained = { ...file("old"), size: 1 };
+    const previous = fixture({ artifacts: [retained, { ...file("shared"), size: 2 }] }).section;
+    const incoming = { ...file("shared"), size: 3 };
+    const artifacts = [file("new"), incoming];
+    const iterations = vi.spyOn(artifacts, Symbol.iterator);
+    const { section } = fixture({ artifacts, artifactsTruncated: true }, previous.snapshot());
+
+    assert.equal(iterations.mock.calls.length, 1);
+    assert.deepEqual(section.snapshot(), {
+      artifacts: [{ ...file("new"), size: undefined }, incoming, retained],
+      artifactsTruncated: true
+    });
+    const oldIds = new Set(previous.preview().map((item) => item.targetId));
+    for (const item of section.preview()) assert.ok(!oldIds.has(item.targetId));
+  });
+
   it("paginates the full cached collection and searches across folders", async () => {
     const artifacts = Array.from({ length: 5010 }, (_, i) => file(`results/job${i}/report.xml`));
     const { load, read, section } = fixture({ artifacts });

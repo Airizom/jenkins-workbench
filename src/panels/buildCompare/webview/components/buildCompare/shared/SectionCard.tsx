@@ -12,6 +12,15 @@ import { resolveSectionStatusBadge } from "./sectionStatusBadge";
 
 const { useId, useState } = React;
 
+export type SectionCardHeadingProps = {
+  title: string;
+  summary: string;
+  detail?: string;
+  status: CompareSectionStatus;
+  /** Status badge text for an empty section; defaults to "No changes". */
+  emptyLabel?: string;
+};
+
 /**
  * Lets the app control (and persist) whether a section is expanded. A
  * controlled `open` requires `onOpenChange`; otherwise toggles would be lost.
@@ -35,16 +44,7 @@ export function SectionCard({
   open: controlledOpen,
   onOpenChange,
   children
-}: React.PropsWithChildren<
-  {
-    title: string;
-    summary: string;
-    detail?: string;
-    status: CompareSectionStatus;
-    /** Status badge text for an empty section; defaults to "No changes". */
-    emptyLabel?: string;
-  } & SectionCardDisclosureProps
->) {
+}: React.PropsWithChildren<SectionCardHeadingProps & SectionCardDisclosureProps>) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(true);
   const open = controlledOpen ?? uncontrolledOpen;
   const handleOpenChange = (nextOpen: boolean) => {

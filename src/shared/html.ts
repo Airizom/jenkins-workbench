@@ -1,3 +1,5 @@
+import { normalizeWhitespace } from "./stringValues";
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -37,7 +39,7 @@ export function toPlainTextDescription(
     .replace(/<\/?[a-z!/?][^>]*>/gi, "");
   const text = decodeHtmlEntities(withoutMarkup)
     .split(/\r\n|\r|\n/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
+    .map(normalizeWhitespace)
     .filter((line) => line.length > 0)
     .join("\n");
   if (text.length === 0) {

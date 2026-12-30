@@ -60,6 +60,27 @@ function mockHttpRequest(
   return () => Object.defineProperty(http, "request", { value: originalRequest });
 }
 
+it.each(["socket inactivity", "absolute deadline"])("times out on %s", async (trigger) => {
+  vi.useFakeTimers();
+  const req = createRequest(() => {});
+  const destroy = vi.spyOn(req, "destroy");
+  const transport = vi.spyOn(http, "request").mockReturnValue(req);
+  try {
+    const pending = request("http://jenkins.test/", { parseJson: false, timeoutMs: 100 });
+    if (trigger === "socket inactivity") {
+      req.emit("timeout");
+    } else {
+      vi.advanceTimersByTime(100);
+    }
+    await assert.rejects(pending, { code: "ETIMEDOUT" });
+    vi.advanceTimersByTime(100);
+    assert.equal(destroy.mock.calls.length, 1);
+  } finally {
+    transport.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 function waitForStreamError(stream: NodeJS.ReadableStream): Promise<Error> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -83,6 +104,30 @@ function waitForStreamError(stream: NodeJS.ReadableStream): Promise<Error> {
     stream.once("end", onEnd);
   });
 }
+
+describe.each(["standard", "streaming"])("%s response byte limit", (mode) => {
+  it.each([4, 3])("counts split UTF-8 bytes with maxBytes=%i", async (maxBytes) => {
+    const response = createResponse();
+    const restore = mockHttpRequest(response);
+    try {
+      const url = "http://jenkins.test/";
+      const body =
+        mode === "streaming"
+          ? requestJenkinsStream(url, { maxBytes }).then(({ stream }) => text(stream))
+          : request<string>(url, { parseJson: false, returnText: true, maxBytes });
+      const bytes = Buffer.from("a€");
+      response.write(bytes.subarray(0, 2));
+      response.end(bytes.subarray(2));
+      if (maxBytes === 4) {
+        assert.equal(await body, "a€");
+      } else {
+        await assert.rejects(body, JenkinsMaxBytesError);
+      }
+    } finally {
+      restore();
+    }
+  });
+});
 
 describe("requestJenkinsStream", () => {
   it("rejects and destroys POST redirects that cannot be followed", async () => {

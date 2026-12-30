@@ -48,7 +48,6 @@ export class TextConsoleStream {
   private readonly callbacks: TextConsoleStreamCallbacks;
   private consoleOffset = 0;
   private consoleBuffer = "";
-  private consoleTruncated = false;
   private progressiveSupported = false;
   private nextSnapshotAt = 0;
   private forceSnapshot = false;
@@ -69,7 +68,6 @@ export class TextConsoleStream {
       return;
     }
     this.consoleBuffer = result.text;
-    this.consoleTruncated = result.truncated;
     this.consoleOffset = result.nextStart;
     this.progressiveSupported = result.progressiveSupported;
     this.nextSnapshotAt =
@@ -87,7 +85,6 @@ export class TextConsoleStream {
   reset(): void {
     this.nextSnapshotAt = 0;
     this.consoleBuffer = "";
-    this.consoleTruncated = false;
     this.consoleOffset = 0;
     this.progressiveSupported = false;
     this.forceSnapshot = false;
@@ -142,22 +139,16 @@ export class TextConsoleStream {
     if (this.isProgressive(value)) {
       this.progressiveErrorCount = 0;
       this.handleProgressiveChunk(value);
-    } else if (this.isTail(value)) {
+      return;
+    }
+    if (this.isTail(value)) {
       this.seedFromTail(value);
-      this.callbacks.onConsoleSet({
-        text: this.consoleBuffer,
-        truncated: this.consoleTruncated
-      });
     } else {
       this.consoleBuffer = value.text;
-      this.consoleTruncated = value.truncated;
       this.nextSnapshotAt = value.truncated ? Date.now() + PROGRESSIVE_RETRY_COOLDOWN_MS : 0;
       this.consoleOffset = Buffer.byteLength(this.consoleBuffer);
-      this.callbacks.onConsoleSet({
-        text: this.consoleBuffer,
-        truncated: this.consoleTruncated
-      });
     }
+    this.callbacks.onConsoleSet({ text: value.text, truncated: value.truncated });
   }
 
   private isProgressive(
@@ -182,7 +173,6 @@ export class TextConsoleStream {
     if (nextBuffer.length > this.maxConsoleChars) {
       const start = textTailStart(nextBuffer, this.maxConsoleChars);
       this.consoleBuffer = nextBuffer.slice(start);
-      this.consoleTruncated = true;
       this.callbacks.onConsoleSet({
         text: this.consoleBuffer,
         truncated: true

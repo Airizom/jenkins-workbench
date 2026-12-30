@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type {
   NodeCapacityNodeViewModel,
   NodeCapacityPoolViewModel
 } from "../src/shared/nodeCapacity/NodeCapacityContracts";
 import { NodeCapacityPoolPanel } from "../src/panels/nodeCapacity/webview/components/NodeCapacityPoolPanel";
+import * as view from "../src/panels/nodeCapacity/webview/state/nodeCapacityView";
 import { TooltipProvider } from "../src/panels/shared/webview/components/ui/tooltip";
 
 function drainingNode(): NodeCapacityNodeViewModel {
@@ -94,6 +95,17 @@ describe("NodeCapacityPoolPanel", () => {
       offlineExecutors: 2
     });
     assert.match(html, /api » main #7/);
+  });
+
+  it("checks online idle executors only once when rendering running work", () => {
+    const node = drainingNode();
+    const executor = { ...node.executors[0], isIdle: true };
+    const reads = vi.fn(() => true);
+    Object.defineProperty(executor, "isIdle", { get: reads });
+    const online = { ...node, isOffline: false, busyExecutors: 0, executors: [executor] };
+    const html = renderPool([online], { totalExecutors: 1, idleExecutors: 1 });
+    assert.match(html, /No builds running/);
+    assert.equal(reads.mock.calls.length, 1);
   });
 
   it("hides the empty work note for offline nodes with nothing running", () => {
@@ -277,9 +289,24 @@ describe("NodeCapacityPoolPanel", () => {
     assert.match(all, />Show fewer nodes</);
   });
 
-  it("lists only the nodes matching a node-name filter", () => {
+  it("defers filtering and ordering until expansion and uses the latest query", ({
+    onTestFinished
+  }) => {
+    const filter = vi.spyOn(view, "filterPoolNodes");
+    const order = vi.spyOn(view, "orderPoolNodes");
+    onTestFinished(() => {
+      filter.mockRestore();
+      order.mockRestore();
+    });
     const other = { ...drainingNode(), name: "other", displayName: "other", nodeUrl: undefined };
-    const html = renderPool([drainingNode(), other], {}, true, { nodeQuery: "AGENT" });
+    const nodes = [drainingNode(), other];
+    renderPool(nodes, {}, false, { nodeQuery: "other" });
+    renderPool(nodes, {}, false, { nodeQuery: "AGENT" });
+    assert.equal(filter.mock.calls.length, 0);
+    assert.equal(order.mock.calls.length, 0);
+
+    const html = renderPool(nodes, {}, true, { nodeQuery: "AGENT" });
+    assert.equal(order.mock.calls.length, 1);
     assert.match(html, /agent-2/);
     assert.doesNotMatch(html, />other</);
     assert.match(html, /1 of 2/);

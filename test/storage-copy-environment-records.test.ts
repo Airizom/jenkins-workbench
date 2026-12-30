@@ -45,6 +45,38 @@ describe("copyEnvironmentRecords on scoped job stores", () => {
     await copy.undo();
     expect(await store.listPinnedJobsForEnvironment("workspace", "settings:ci")).toEqual([]);
     expect(await store.listPinnedJobsForEnvironment("global", "manual")).toHaveLength(1);
+
+    await store.removeEnvironmentRecords(MANUAL_GLOBAL);
+    expect(await store.listPinnedJobs()).toEqual([
+      { scope: "global", environmentId: "other", jobUrl: `${URL}job/b/` }
+    ]);
+  });
+
+  it("deduplicates source pins and undoes only newly copied URLs in the target", async () => {
+    const context = createExtensionContext();
+    const store = new JenkinsPinStore(context);
+    const key = "jenkinsWorkbench.pinnedJobs";
+    const first = { environmentId: "manual", jobUrl: `${URL}job/a/`, jobName: "first" };
+    const second = { environmentId: "manual", jobUrl: `${URL}job/b/` };
+    const original = [
+      first,
+      { ...first, jobName: "duplicate" },
+      second,
+      { ...first, environmentId: "other" },
+      { environmentId: "manual", jobUrl: `${URL}job/c/` },
+      { environmentId: "settings:ci", jobUrl: `${URL}job/c/`, jobName: "existing" }
+    ];
+    await context.globalState.update(key, original);
+
+    const copy = await store.copyEnvironmentRecords(MANUAL_GLOBAL, DECLARED_GLOBAL);
+    expect(copy.copied).toBe(2);
+    expect(context.globalState.get(key)).toEqual([
+      ...original,
+      { ...first, environmentId: "settings:ci" },
+      { ...second, environmentId: "settings:ci" }
+    ]);
+    await copy.undo();
+    expect(context.globalState.get(key)).toEqual(original);
   });
 
   it("keeps a watch the target already has and undoes only the copied ones", async () => {
@@ -78,6 +110,9 @@ describe("copyEnvironmentRecords on scoped job stores", () => {
         .filter((entry) => entry.environmentId === "settings:ci")
         .map((entry) => entry.jobUrl)
     ).toEqual([`${URL}job/a/`]);
+
+    await store.removeEnvironmentRecords(MANUAL_GLOBAL);
+    expect(await store.listWatchedJobs()).toEqual([declared[0]]);
   });
 });
 
@@ -174,13 +209,26 @@ describe("JenkinsDiagnosticProfileBindingStore.copyEnvironmentRecords", () => {
   it("copies bindings across scopes and undoes them", async () => {
     const context = createExtensionContext();
     const store = new JenkinsDiagnosticProfileBindingStore(context);
-    await store.setBinding("global", {
+    const source = {
       environmentId: "manual",
       jobScopeUrl: `${URL}job/a/`,
       repositoryUri: "file:///repo",
       profileId: "maven",
-      enabled: true
+      enabled: true,
+      updatedAt: 1
+    };
+    const other = { ...source, repositoryUri: "file:///other" };
+    await context.globalState.update("jenkinsWorkbench.diagnosticProfileBindings", [
+      source,
+      { ...source, profileId: "duplicate" },
+      other
+    ]);
+    await store.setBinding("workspace", {
+      ...other,
+      environmentId: "settings:ci",
+      profileId: "existing"
     });
+    const before = store.listBindings();
 
     const copy = await store.copyEnvironmentRecords(MANUAL_GLOBAL, DECLARED_WORKSPACE);
     expect(copy.copied).toBe(1);
@@ -190,7 +238,7 @@ describe("JenkinsDiagnosticProfileBindingStore.copyEnvironmentRecords", () => {
     expect((await store.copyEnvironmentRecords(MANUAL_GLOBAL, DECLARED_WORKSPACE)).copied).toBe(0);
 
     await copy.undo();
-    expect(store.listBindings().map((binding) => binding.environmentId)).toEqual(["manual"]);
+    expect(store.listBindings()).toEqual(before);
   });
 });
 

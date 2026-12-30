@@ -53,33 +53,15 @@ export class ParameterPresetSecretStore {
     movePreviousSecretValues(values, secretValues, previousSecretKeys, preserveExistingSecrets);
     removeSecretNamesFromValues(values, secretValues);
 
-    const { secretKeys, newlyStoredKeys } = await this.storeSecretValues(secretValues);
+    const { secretKeys, newlyStoredKeys } = await this.storeSecretValues(secretValues, (value) =>
+      JSON.stringify(value)
+    );
     carryOverRetainedSecretKeys(secretKeys, previousSecretKeys, {
       preserveExistingSecrets,
       keepSecretNames: new Set(input.keepSecretNames ?? [])
     });
 
     return { values, secretKeys, newlyStoredKeys };
-  }
-
-  private async storeSecretValues(
-    secretValues: ParameterPresetValues
-  ): Promise<{ secretKeys: Record<string, string>; newlyStoredKeys: string[] }> {
-    const secretKeys: Record<string, string> = Object.create(null);
-    const newlyStoredKeys: string[] = [];
-    try {
-      for (const [name, value] of Object.entries(secretValues)) {
-        const secretKey = this.buildSecretKey();
-        // eslint-disable-next-line react-doctor/async-await-in-loop -- Record each stored key before attempting the next write so rollback can remove it.
-        await this.secrets.store(secretKey, JSON.stringify(value));
-        secretKeys[name] = secretKey;
-        newlyStoredKeys.push(secretKey);
-      }
-    } catch (error) {
-      await this.deleteKeyValuesBestEffort(newlyStoredKeys);
-      throw error;
-    }
-    return { secretKeys, newlyStoredKeys };
   }
 
   /**
@@ -91,25 +73,33 @@ export class ParameterPresetSecretStore {
     secretKeys: Record<string, string>;
     newlyStoredKeys: string[];
   }> {
-    const copied: Record<string, string> = Object.create(null);
+    return this.storeSecretValues(secretKeys ?? {}, (key) => this.secrets.get(key));
+  }
+
+  private async storeSecretValues<T>(
+    secretValues: Record<string, T>,
+    getSerialized: (input: T) => string | Thenable<string | undefined>
+  ): Promise<{ secretKeys: Record<string, string>; newlyStoredKeys: string[] }> {
+    const secretKeys: Record<string, string> = Object.create(null);
     const newlyStoredKeys: string[] = [];
     try {
-      for (const [name, key] of Object.entries(secretKeys ?? {})) {
-        // eslint-disable-next-line react-doctor/async-await-in-loop -- Finish copying each secret and recording its rollback key before reading the next.
-        const value = await this.secrets.get(key);
+      for (const [name, input] of Object.entries(secretValues)) {
+        // eslint-disable-next-line react-doctor/async-await-in-loop -- Finish each write before reading the next secret.
+        const value = await getSerialized(input);
         if (typeof value !== "string") {
           continue;
         }
         const secretKey = this.buildSecretKey();
+        // eslint-disable-next-line react-doctor/async-await-in-loop -- Record each stored key before attempting the next write so rollback can remove it.
         await this.secrets.store(secretKey, value);
-        copied[name] = secretKey;
+        secretKeys[name] = secretKey;
         newlyStoredKeys.push(secretKey);
       }
     } catch (error) {
       await this.deleteKeyValuesBestEffort(newlyStoredKeys);
       throw error;
     }
-    return { secretKeys: copied, newlyStoredKeys };
+    return { secretKeys, newlyStoredKeys };
   }
 
   async deleteUnused(

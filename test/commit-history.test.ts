@@ -24,6 +24,17 @@ const build = {
 };
 
 describe("commit history reads", () => {
+  it("keeps concurrent reads separate across environment scopes and URLs", async () => {
+    const data = { getJob: vi.fn(async () => ({})), getBuildsForJob: async () => [] };
+    const reader = new CurrentBranchCommitHistory(data as unknown as JenkinsDataService);
+    await Promise.all([
+      reader.load(environment, "job"),
+      reader.load({ ...environment, scope: "global" }, "job"),
+      reader.load({ ...environment, url: "https://other.test" }, "job")
+    ]);
+    expect(data.getJob).toHaveBeenCalledTimes(3);
+  });
+
   it("coalesces concurrent reads and preserves a verified match if old last-pass details fail", async () => {
     const data = {
       getJob: vi.fn(async () => ({
@@ -141,6 +152,10 @@ describe("commit presentation", () => {
     value.commit = assessCommit(history, checkout);
     expect(value.commit.kind).toBe("notFound");
     const notFoundLine = "No verified build for current commit in the newest 50 builds";
+    expect(currentCommitTooltip(value).filter((line) => line === notFoundLine)).toHaveLength(1);
+
+    value.commit = assessCommit({ ...history, error: "History unavailable" }, checkout);
+    expect(value.commit.kind).toBe("unverified");
     expect(currentCommitTooltip(value).filter((line) => line === notFoundLine)).toHaveLength(1);
   });
 });

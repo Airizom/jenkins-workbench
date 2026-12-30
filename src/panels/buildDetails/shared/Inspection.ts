@@ -1,34 +1,9 @@
-import { isPlainRecord } from "../../../shared/runtimeGuards";
-import {
-  type ArtifactsModel,
-  type ArtifactsRequest,
-  isArtifactsModel,
-  isArtifactsRequest
-} from "./Artifacts";
-import {
-  type ChangesModel,
-  type ChangesRequest,
-  isChangesModel,
-  isChangesRequest
-} from "./Changes";
-import {
-  type ExecutionModel,
-  type ExecutionRequest,
-  isExecutionModel,
-  isExecutionRequest
-} from "./Execution";
-import {
-  isMetadataModel,
-  isMetadataRequest,
-  type MetadataModel,
-  type MetadataRequest
-} from "./Metadata";
-import {
-  isParametersModel,
-  isParametersRequest,
-  type ParametersModel,
-  type ParametersRequest
-} from "./Parameters";
+import { isPlainRecord, isPositiveSafeInteger } from "../../../shared/runtimeGuards";
+import { isArtifactsModel, isArtifactsRequest } from "./Artifacts";
+import { isChangesModel, isChangesRequest } from "./Changes";
+import { isExecutionModel, isExecutionRequest } from "./Execution";
+import { isMetadataModel, isMetadataRequest } from "./Metadata";
+import { isParametersModel, isParametersRequest } from "./Parameters";
 
 export interface InspectionSummary {
   generation: number;
@@ -43,21 +18,12 @@ export interface InspectionSummary {
   queueId?: number;
 }
 
-export interface Requests {
-  metadata: MetadataRequest;
-  execution: ExecutionRequest;
-  changes: ChangesRequest;
-  artifacts: ArtifactsRequest;
-  parameters: ParametersRequest;
-}
-export interface Models {
-  metadata: MetadataModel;
-  execution: ExecutionModel;
-  changes: ChangesModel;
-  artifacts: ArtifactsModel;
-  parameters: ParametersModel;
-}
-export type Section = keyof Requests;
+type Guarded<G> = G extends (value: unknown) => value is infer T ? T : never;
+
+export type Section = keyof typeof guards;
+export type Requests = { [K in Section]: Guarded<(typeof guards)[K]["request"]> };
+export type Models = { [K in Section]: Guarded<(typeof guards)[K]["model"]> };
+
 interface Identity {
   loadToken: number;
   generation: number;
@@ -73,20 +39,17 @@ export type InspectionResult = Identity & {
   loading?: boolean;
 };
 
-function validToken(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
 function optional(value: unknown, validate: (field: unknown) => boolean) {
   return value === undefined || validate(value);
 }
 export function isInspectionSummary(value: unknown): value is InspectionSummary {
   return (
     isPlainRecord(value) &&
-    validToken(value.generation) &&
+    isPositiveSafeInteger(value.generation) &&
     typeof value.hasChanges === "boolean" &&
     typeof value.hasArtifacts === "boolean" &&
     optional(value.trigger, (field) => typeof field === "string") &&
-    optional(value.queueId, validToken) &&
+    optional(value.queueId, isPositiveSafeInteger) &&
     optional(value.workflowVersion, Number.isSafeInteger) &&
     ["changesUnavailable", "artifactsUnavailable", "changesPartial", "artifactsPartial"].every(
       (k) => value[k] === undefined || typeof value[k] === "boolean"
@@ -103,8 +66,8 @@ const guards = {
 function envelope(value: unknown): value is Record<string, unknown> & { section: Section } {
   return (
     isPlainRecord(value) &&
-    validToken(value.loadToken) &&
-    validToken(value.generation) &&
+    isPositiveSafeInteger(value.loadToken) &&
+    isPositiveSafeInteger(value.generation) &&
     typeof value.section === "string" &&
     Object.hasOwn(guards, value.section)
   );

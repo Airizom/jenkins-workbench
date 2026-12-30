@@ -17,6 +17,8 @@ jobs:
   build-and-release:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      VSIX_FILE: jenkins-workbench-${{ github.ref_name }}.vsix
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -52,8 +54,8 @@ jobs:
 
       - name: Package VS Code extension (.vsix)
         run: |
-          node scripts/release.mjs package "jenkins-workbench-${GITHUB_REF_NAME}.vsix"
-          test -f "jenkins-workbench-${GITHUB_REF_NAME}.vsix"
+          node scripts/release.mjs package "$VSIX_FILE"
+          test -f "$VSIX_FILE"
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -67,7 +69,7 @@ jobs:
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: node scripts/release.mjs publish "jenkins-workbench-${GITHUB_REF_NAME}.vsix"
+        run: node scripts/release.mjs publish "$VSIX_FILE"
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3

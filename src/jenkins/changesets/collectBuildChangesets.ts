@@ -29,29 +29,26 @@ export function collectBuildChangesets(
     return [];
   }
 
-  const items: JenkinsChangeSetItem[] = [];
-  if (source.changeSet?.items) {
-    items.push(...source.changeSet.items);
-  }
-  for (const changeSet of source.changeSets ?? []) {
-    if (changeSet.items) {
-      items.push(...changeSet.items);
-    }
-  }
-
   const seen = new Set<string>();
   const results: JenkinsChangesetViewModel[] = [];
 
-  for (const item of items) {
-    const viewModel = toViewModel(item);
-    if (viewModel.commitId) {
-      const key = changesetDedupeKey(viewModel.message, viewModel.author, viewModel.commitId);
-      if (seen.has(key)) {
-        continue;
+  function append(items?: JenkinsChangeSetItem[]): void {
+    for (const item of items ?? []) {
+      const viewModel = toViewModel(item);
+      if (viewModel.commitId) {
+        const key = changesetDedupeKey(viewModel.message, viewModel.author, viewModel.commitId);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
       }
-      seen.add(key);
+      results.push(viewModel);
     }
-    results.push(viewModel);
+  }
+
+  append(source.changeSet?.items);
+  for (const changeSet of source.changeSets ?? []) {
+    append(changeSet.items);
   }
 
   return results;

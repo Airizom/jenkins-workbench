@@ -58,34 +58,7 @@ const ACTIVITY_CONFIG_KEYS = [
 
 interface ConfigReaction {
   keys: readonly ConfigKey[];
-  run: (config: vscode.WorkspaceConfiguration, changedKeys: ReadonlySet<ConfigKey>) => void;
-}
-
-interface ConfigReactionMatch {
-  reaction: ConfigReaction;
-  changedKeys: ReadonlySet<ConfigKey>;
-}
-
-function resolveConfigReactionMatches(
-  event: vscode.ConfigurationChangeEvent,
-  reactions: readonly ConfigReaction[]
-): ConfigReactionMatch[] {
-  const matches: ConfigReactionMatch[] = [];
-  for (const reaction of reactions) {
-    const changedKeys = new Set<ConfigKey>();
-    for (const key of reaction.keys) {
-      if (event.affectsConfiguration(buildConfigKey(key))) {
-        changedKeys.add(key);
-      }
-    }
-    if (changedKeys.size > 0) {
-      matches.push({
-        reaction,
-        changedKeys
-      });
-    }
-  }
-  return matches;
+  run: (config: vscode.WorkspaceConfiguration, event: vscode.ConfigurationChangeEvent) => void;
 }
 
 export function registerExtensionSubscriptions(
@@ -152,12 +125,12 @@ export function registerExtensionSubscriptions(
     },
     {
       keys: BUILD_TOOLTIP_CONFIG_KEYS,
-      run: (config, changedKeys) => {
+      run: (config, event) => {
         treeDataProvider.updateBuildTooltipOptions(getBuildTooltipOptions(config));
         treeDataProvider.updateBuildListFetchOptions(getBuildListFetchOptions(config));
         const shouldClearDataCache =
-          changedKeys.has(CONFIG_KEYS.buildTooltipDetails) ||
-          changedKeys.has(CONFIG_KEYS.buildTooltipParametersEnabled);
+          event.affectsConfiguration(buildConfigKey(CONFIG_KEYS.buildTooltipDetails)) ||
+          event.affectsConfiguration(buildConfigKey(CONFIG_KEYS.buildTooltipParametersEnabled));
         refreshHost.refreshViewOnly({
           clearDataCache: shouldClearDataCache
         });
@@ -223,14 +196,13 @@ export function registerExtensionSubscriptions(
   });
 
   const configSubscription = vscode.workspace.onDidChangeConfiguration((event) => {
-    const matches = resolveConfigReactionMatches(event, configReactions);
-    if (matches.length === 0) {
-      return;
-    }
-
-    const config = getExtensionConfiguration();
-    for (const match of matches) {
-      match.reaction.run(config, match.changedKeys);
+    const affectsKey = (key: ConfigKey) => event.affectsConfiguration(buildConfigKey(key));
+    let config: vscode.WorkspaceConfiguration | undefined;
+    for (const reaction of configReactions) {
+      if (reaction.keys.some(affectsKey)) {
+        config ??= getExtensionConfiguration();
+        reaction.run(config, event);
+      }
     }
   });
 

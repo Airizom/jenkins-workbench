@@ -30,6 +30,15 @@ interface Step {
   checked?: Set<string>;
 }
 
+function isFlowCancellation(error: unknown): boolean {
+  return (
+    error === CANCEL ||
+    error === BACK ||
+    error instanceof CancellationError ||
+    error instanceof vscode.CancellationError
+  );
+}
+
 function identity(item: vscode.QuickPickItem & { id?: string }) {
   return item.id ?? JSON.stringify([item.label, item.description, item.detail]);
 }
@@ -98,14 +107,7 @@ export class PickerFlow {
           this.steps[this.cursor - 2].result = undefined;
           continue;
         }
-        if (
-          this.signal.aborted ||
-          error === CANCEL ||
-          error === BACK ||
-          error instanceof CancellationError ||
-          error instanceof vscode.CancellationError
-        )
-          return;
+        if (this.signal.aborted || isFlowCancellation(error)) return;
         throw error;
       }
     }
@@ -203,13 +205,7 @@ export class PickerFlow {
           .catch((error) => {
             if (signal.aborted) return;
             picker.busy = false;
-            if (
-              error === CANCEL ||
-              error === BACK ||
-              error instanceof CancellationError ||
-              error instanceof vscode.CancellationError
-            )
-              fail(CANCEL);
+            if (isFlowCancellation(error)) fail(CANCEL);
             else retry(selectionError(error));
           });
         return picker.onDidAccept(() => {
@@ -285,13 +281,7 @@ export class PickerFlow {
           accept(resolved);
         } catch (error) {
           if (signal.aborted) return;
-          if (
-            error === CANCEL ||
-            error === BACK ||
-            error instanceof CancellationError ||
-            error instanceof vscode.CancellationError
-          )
-            fail(CANCEL);
+          if (isFlowCancellation(error)) fail(CANCEL);
           else if (box.value === text) box.validationMessage = selectionError(error);
         } finally {
           if (!signal.aborted) box.busy = false;

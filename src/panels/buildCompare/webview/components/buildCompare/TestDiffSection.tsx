@@ -18,15 +18,16 @@ const { useId, useState } = React;
 
 type DiffGroup = {
   title: string;
-  itemsKey: keyof Pick<
-    BuildCompareTestsSectionViewModel,
-    "newFailures" | "stillFailing" | "newPasses" | "otherChanges" | "addedTests" | "removedTests"
-  >;
+  itemsKey: {
+    [K in keyof BuildCompareTestsSectionViewModel]-?: BuildCompareTestsSectionViewModel[K] extends BuildCompareTestDiffItem[]
+      ? K
+      : never;
+  }[keyof BuildCompareTestsSectionViewModel];
   tone?: "failure";
   description?: string;
 };
 
-const DIFF_GROUPS: DiffGroup[] = [
+const DIFF_GROUPS = [
   { title: "New failures", itemsKey: "newFailures", tone: "failure" },
   { title: "Still failing", itemsKey: "stillFailing", tone: "failure" },
   { title: "Newly passing", itemsKey: "newPasses" },
@@ -37,7 +38,7 @@ const DIFF_GROUPS: DiffGroup[] = [
   },
   { title: "Added tests", itemsKey: "addedTests" },
   { title: "Removed tests", itemsKey: "removedTests" }
-];
+] satisfies DiffGroup[];
 
 function UnchangedNote({ count }: { count: number }) {
   if (count <= 0) {
@@ -91,7 +92,7 @@ export function TestDiffSection({
 }: { section: BuildCompareTestsSectionViewModel; pairKey?: string } & SectionCardDisclosureProps) {
   const [query, setQuery] = useState("");
   const groups = DIFF_GROUPS.map((group) => {
-    const all = section[group.itemsKey] as BuildCompareTestDiffItem[];
+    const all = section[group.itemsKey];
     return { ...group, total: all.length, items: filterTestDiffItems(all, query) };
   }).filter((group) => group.total > 0);
   const ambiguous = filterTestDiffItems(section.ambiguousTests, query);

@@ -308,10 +308,10 @@ class EnvironmentDiagnosticsSession {
     this.controller?.abort();
     this.dirty = true;
     this.update({ state: "idle", report: undefined, notice });
-    if (await this.reloadEnvironment()) {
-      if (this.panel.visible && !this.recoveryPending) {
-        await this.run();
-      }
+    if (this.panel.visible && this.assetsAvailable && !this.recoveryPending) {
+      await this.run();
+    } else {
+      await this.reloadEnvironment();
     }
   }
 

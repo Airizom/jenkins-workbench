@@ -210,6 +210,16 @@ describe("resolveBuildReferenceUrl", () => {
     assert.deepEqual(resolve(input), { kind: "job", jobUrl: "https://ci.example/job/a/" });
   });
 
+  it.each(["job", "view", "queue", "ws", "artifact", "api"])(
+    "keeps %s out of custom run actions under jobs and views",
+    (segment) => {
+      const jobUrl = segment === "job" ? `${ENV}job/a/job/42/` : `${ENV}job/a/`;
+      for (const prefix of ["job/a", "job/a/view/All"]) {
+        assert.deepEqual(resolve(`${ENV}${prefix}/${segment}/42/`), { kind: "job", jobUrl });
+      }
+    }
+  );
+
   it("skips nested folder views before a job", () => {
     assert.deepEqual(resolve("https://ci.example/job/team/view/v/view/w/job/app/1/console"), {
       kind: "build",

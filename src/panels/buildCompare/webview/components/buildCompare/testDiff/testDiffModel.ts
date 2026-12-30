@@ -4,7 +4,7 @@ export const TEST_DIFF_PAGE_SIZE = 50;
 /** Search box appears once the changed tests no longer fit at a glance. */
 export const TEST_DIFF_SEARCH_MIN_ITEMS = 10;
 
-interface TestIdentity {
+export interface TestIdentity {
   name: string;
   className?: string;
   suiteName?: string;

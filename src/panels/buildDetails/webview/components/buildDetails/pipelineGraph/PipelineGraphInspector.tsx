@@ -13,7 +13,6 @@ import type {
   PipelineStageViewModel
 } from "../../../../shared/BuildDetailsContracts";
 import { BranchCard } from "../pipelineStages/BranchCard";
-import { EmptyStepsMessage } from "../pipelineStages/EmptyStepsMessage";
 import { formatCount } from "../pipelineStages/pipelineStagesUtils";
 import { StepsList } from "../pipelineStages/StepsList";
 import { StepsVisibilityToggle } from "../pipelineStages/StepsVisibilityToggle";
@@ -60,7 +59,6 @@ type SelectedStageInspectorProps = {
 function SelectedStageInspector(props: SelectedStageInspectorProps) {
   const { stage, onSelectPipelineLog } = props;
   const [showAllSteps, setShowAllSteps] = useState(false);
-  const steps = showAllSteps ? stage.stepsAll : stage.stepsFailedOnly;
   const hasDirectSteps = stage.stepsAll.length > 0;
   const hasParallelBranches = stage.parallelBranches.length > 0;
   const hasBranchSteps = stage.parallelBranches.some((branch) => branch.hasSteps);
@@ -99,11 +97,11 @@ function SelectedStageInspector(props: SelectedStageInspectorProps) {
               <div className="text-caption font-semibold text-muted-foreground">Steps</div>
               <StepsVisibilityToggle showAll={showAllSteps} onShowAllChange={setShowAllSteps} />
             </div>
-            {steps.length > 0 ? (
-              <StepsList steps={steps} onSelectPipelineLog={onSelectPipelineLog} />
-            ) : (
-              <EmptyStepsMessage showAll={showAllSteps} />
-            )}
+            <StepsList
+              stage={stage}
+              showAll={showAllSteps}
+              onSelectPipelineLog={onSelectPipelineLog}
+            />
           </section>
         ) : null}
 

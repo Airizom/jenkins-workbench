@@ -192,6 +192,8 @@ describe("Job History webview", () => {
                 return;
               }
               if(active.title.includes("Shard 59") && active.tabIndex===0 && viewport.scrollLeft>0){
+                // Reproduce refresh while the final scrollend is still pending.
+                viewport.addEventListener("scrollend", event => event.stopImmediatePropagation(), true);
                 const middle=document.querySelector('[data-stage-cell][title*="Shard 29"]');
                 middle.focus();
                 if(!document.hasFocus()) middle.dispatchEvent(new FocusEvent("focusin",{bubbles:true}));

@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import {
   Collapsible,
@@ -10,8 +10,6 @@ import { CopyIcon } from "../../../../shared/webview/icons";
 import { JsonViewer } from "./JsonViewer";
 import { OVERVIEW_CARD_CLASS, OVERVIEW_CARD_HEADER_CLASS } from "./OverviewCard";
 
-const { useState } = React;
-
 type RawJsonCardProps = {
   rawJson: string;
   advancedLoaded: boolean;
@@ -22,10 +20,8 @@ export function RawJsonCard({
   advancedLoaded,
   onCopyJson
 }: RawJsonCardProps): React.JSX.Element {
-  const [open, setOpen] = useState(false);
-
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={OVERVIEW_CARD_CLASS}>
+    <Collapsible className={OVERVIEW_CARD_CLASS}>
       <div className={OVERVIEW_CARD_HEADER_CLASS}>
         <CollapsibleTrigger asChild>
           <button

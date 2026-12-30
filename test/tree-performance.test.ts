@@ -1,6 +1,6 @@
 import { browserSignInAllowed } from "../src/jenkins/client/JenkinsAuthenticationScope";
 import { loadBuildCompareViewModel } from "../src/panels/buildCompare/BuildCompareViewModel";
-import { BuildInspectionBackendAdapter } from "../src/panels/shared/backend/BuildInspectionBackend";
+import { createBuildInspectionBackend } from "../src/panels/shared/backend/BuildInspectionBackend";
 import assert from "node:assert/strict";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
 import { it, vi } from "vitest";
@@ -426,7 +426,7 @@ it("carries a tooltip sensitivity veto into Compare when Jenkins later reports o
     ]);
     await tree.resolveTreeItem(tree.getTreeItem(first), first);
     const backend = {
-      ...new BuildInspectionBackendAdapter(data),
+      ...createBuildInspectionBackend(data),
       status: {
         getBuildDetails: async (_: unknown, url: string) => ({
           url,

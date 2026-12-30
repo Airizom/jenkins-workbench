@@ -91,9 +91,13 @@ export class DraftDocumentManager<TDraft extends { label: string }> implements v
   }
 
   getVisibleDrafts(): VisibleDraft[] {
-    return this.editorService
-      .getVisibleUris((uri) => this.hasDraft(uri))
-      .map((uri) => ({ uri, label: this.getDraft(uri)?.label ?? "Unknown" }));
+    return this.editorService.getVisibleItems(
+      (uri) => {
+        const draft = this.getDraft(uri);
+        return draft ? { uri, label: draft.label } : undefined;
+      },
+      (item) => getUriKey(item.uri)
+    );
   }
 
   private isDraftDocument(document: vscode.TextDocument): boolean {

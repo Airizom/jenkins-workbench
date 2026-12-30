@@ -145,12 +145,4 @@ export interface JenkinsTaskRunnerOptions {
   delay?: (milliseconds: number) => Promise<void>;
 }
 
-export interface RequiredJenkinsTaskRunnerOptions {
-  pollIntervalMs: number;
-  maxConsecutiveErrors: number;
-  inputPollIntervalMs: number;
-  maxConsoleChunkBytes: number;
-  maxFullConsoleBytes: number;
-  now: () => number;
-  delay: (milliseconds: number) => Promise<void>;
-}
+export type RequiredJenkinsTaskRunnerOptions = Required<JenkinsTaskRunnerOptions>;

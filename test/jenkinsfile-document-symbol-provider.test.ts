@@ -7,6 +7,10 @@ class TestPosition {
     readonly line: number,
     readonly character: number
   ) {}
+
+  compareTo(other: TestPosition): number {
+    return this.line - other.line || this.character - other.character;
+  }
 }
 
 class TestRange {
@@ -309,6 +313,8 @@ node {
   }
 }
 
+stage('Prepare') {}
+
 void notify(String channel, boolean urgent) {
   stage('Notify') { echo channel }
 }
@@ -335,6 +341,7 @@ node { stage('Main') { notify('#ci', true) } }
           }
         ]
       },
+      { name: "Prepare", kind: SymbolKind.Module },
       {
         name: "notify",
         kind: SymbolKind.Method,
@@ -347,7 +354,7 @@ node { stage('Main') { notify('#ci', true) } }
         children: [{ name: "Main", kind: SymbolKind.Module }]
       }
     ]);
-    assert.equal(textAt(document, symbols[1].selectionRange), "notify");
+    assert.equal(textAt(document, symbols[2].selectionRange), "notify");
     assertWellFormed(symbols);
   });
 

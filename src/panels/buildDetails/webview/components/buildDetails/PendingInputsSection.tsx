@@ -52,16 +52,6 @@ export function PendingInputsSection({
 }) {
   const getProcessingAction = (inputId: string) =>
     Object.hasOwn(processingActions, inputId) ? processingActions[inputId] : undefined;
-  const handleInputAction = (inputId: string, action: ProcessingAction) => {
-    if (getProcessingAction(inputId)) {
-      return;
-    }
-    if (action === "approve") {
-      onApprove(inputId);
-    } else {
-      onReject(inputId);
-    }
-  };
 
   if (pendingInputs.length === 0) {
     return null;
@@ -71,7 +61,6 @@ export function PendingInputsSection({
     <div className="space-y-2">
       {pendingInputs.map((input) => {
         const processingAction = getProcessingAction(input.id);
-        const handleAction = (action: ProcessingAction) => handleInputAction(input.id, action);
 
         return (
           <fieldset
@@ -140,13 +129,21 @@ export function PendingInputsSection({
                   action="approve"
                   processingAction={processingAction}
                   promptsForValues={input.parameters.length > 0}
-                  onAction={handleAction}
+                  onAction={() => {
+                    if (!processingAction) {
+                      onApprove(input.id);
+                    }
+                  }}
                 />
               )}
               <PendingInputActionButton
                 action="reject"
                 processingAction={processingAction}
-                onAction={handleAction}
+                onAction={() => {
+                  if (!processingAction) {
+                    onReject(input.id);
+                  }
+                }}
               />
             </div>
           </fieldset>
@@ -165,7 +162,7 @@ function PendingInputActionButton({
   action: ProcessingAction;
   processingAction?: ProcessingAction;
   promptsForValues?: boolean;
-  onAction: (action: ProcessingAction) => void;
+  onAction: () => void;
 }): React.JSX.Element {
   const isProcessing = processingAction === action;
   const ActionIcon = action === "approve" ? CheckIcon : XIcon;
@@ -175,7 +172,7 @@ function PendingInputActionButton({
     <Button
       variant={action === "approve" ? "default" : "outline"}
       size="sm"
-      onClick={() => onAction(action)}
+      onClick={onAction}
       disabled={Boolean(processingAction)}
       title={prompted ? PROMPTED_APPROVE_TITLE : ACTION_TITLES[action]}
     >

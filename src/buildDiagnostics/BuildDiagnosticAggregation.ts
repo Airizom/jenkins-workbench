@@ -133,16 +133,19 @@ export async function aggregateAndPublishBuildDiagnostics(
   }
 
   const aggregated = aggregateStackTraces(resolved);
-  const unique = deduplicateDiagnostics(aggregated);
+  const unique = deduplicateDiagnostics(aggregated, (item) =>
+    diagnosticKey(item.uri.toString(), item.raw, item.range)
+  );
   const resolvedStackIds = new Set(
     resolved
       .map((item) => item.raw.stackTraceId)
       .filter((id): id is string => typeof id === "string")
   );
-  const uniqueUnresolved = deduplicateUnresolvedDiagnostics(
+  const uniqueUnresolved = deduplicateDiagnostics(
     aggregateUnresolvedStackTraces(
       unresolved.filter((raw) => !raw.stackTraceId || !resolvedStackIds.has(raw.stackTraceId))
-    )
+    ),
+    (raw) => diagnosticKey(raw.rawPath, raw)
   );
   const published = unique.slice(0, maxProblems);
   const omittedCount =
@@ -163,7 +166,11 @@ export async function aggregateAndPublishBuildDiagnostics(
     });
   }
 
-  const counts = countSeverities([...unique, ...uniqueUnresolved.map((raw) => ({ raw }))]);
+  const entries: (AggregatedDiagnostic | { raw: RawBuildDiagnostic })[] = [
+    ...unique,
+    ...uniqueUnresolved.map((raw) => ({ raw }))
+  ];
+  const counts = countSeverities(entries);
   const warnings = [...(options.warnings ?? [])];
   if (resolutionFailures > 0) {
     warnings.push(
@@ -179,13 +186,12 @@ export async function aggregateAndPublishBuildDiagnostics(
     resolvedCount: unique.length,
     unresolvedCount: uniqueUnresolved.length,
     omittedCount,
-    items: [
-      ...unique.map((item) => ({ raw: item.raw, item: toInsightItem(item) })),
-      ...uniqueUnresolved.map((raw) => ({ raw, item: toUnresolvedInsightItem(raw) }))
-    ]
+    items: entries
       .sort((left, right) => compareRawLogOrder(left.raw, right.raw))
       .slice(0, 5)
-      .map((entry) => entry.item),
+      .map((entry) =>
+        "target" in entry ? toInsightItem(entry) : toUnresolvedInsightItem(entry.raw)
+      ),
     warnings,
     consoleReferences: []
   };
@@ -237,11 +243,11 @@ function aggregateStackTraces(resolved: readonly ResolvedRawDiagnostic[]): Aggre
     .sort((left, right) => compareResolved(left, right));
 }
 
-function deduplicateDiagnostics(items: readonly AggregatedDiagnostic[]): AggregatedDiagnostic[] {
-  const result: AggregatedDiagnostic[] = [];
+function deduplicateDiagnostics<T>(items: readonly T[], getKey: (item: T) => string): T[] {
+  const result: T[] = [];
   const seen = new Set<string>();
   for (const item of items) {
-    const key = diagnosticKey(item.uri.toString(), item.raw, item.range);
+    const key = getKey(item);
     if (seen.has(key)) {
       continue;
     }
@@ -288,21 +294,6 @@ function aggregateStackTraceGroups<T>(
     });
   }
   return aggregated;
-}
-
-function deduplicateUnresolvedDiagnostics(
-  diagnostics: readonly RawBuildDiagnostic[]
-): RawBuildDiagnostic[] {
-  const result: RawBuildDiagnostic[] = [];
-  const seen = new Set<string>();
-  for (const raw of diagnostics) {
-    const key = diagnosticKey(raw.rawPath, raw);
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(raw);
-    }
-  }
-  return result;
 }
 
 function publishCollection(
@@ -405,9 +396,7 @@ function compareResolved(
 ): number {
   return (
     severityRank(left.raw.severity) - severityRank(right.raw.severity) ||
-    left.raw.logLine - right.raw.logLine ||
-    left.raw.priority - right.raw.priority ||
-    left.raw.sequence - right.raw.sequence
+    compareRawLogOrder(left.raw, right.raw)
   );
 }
 

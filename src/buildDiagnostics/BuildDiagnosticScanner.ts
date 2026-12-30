@@ -232,10 +232,6 @@ export class BuildDiagnosticScanSession {
       state.serverHasMore = building;
       return true;
     }
-    if (isProgressiveReadTruncated(actualBytes, remaining, result.moreData)) {
-      this.truncated = true;
-      return true;
-    }
     return false;
   }
 
@@ -415,12 +411,4 @@ function isProgressiveReadStalled(
   actualBytes: number
 ): boolean {
   return nextOffset <= previousOffset && actualBytes === 0;
-}
-
-function isProgressiveReadTruncated(
-  actualBytes: number,
-  remaining: number,
-  moreData: boolean
-): boolean {
-  return actualBytes >= remaining && moreData;
 }

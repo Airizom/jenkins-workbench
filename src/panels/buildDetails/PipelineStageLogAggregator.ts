@@ -4,7 +4,7 @@ import type { JenkinsWorkflowStage } from "../../jenkins/types";
 import { uniqueNonEmptyStrings } from "../../shared/arrays";
 import { escapeHtml } from "../../shared/html";
 import type { BuildDetailsConsoleBackend } from "./BuildDetailsBackend";
-import { readFlowNodeLogSnapshot } from "./PipelineNodeLogContent";
+import { type FlowNodeLogSnapshotContent, readFlowNodeLogSnapshot } from "./PipelineNodeLogContent";
 import { isWorkflowNodeActive } from "./PipelineWorkflowStatus";
 import type {
   PipelineLogTargetViewModel,
@@ -15,13 +15,8 @@ const MAX_AGGREGATED_NODE_COUNT = 25;
 const MAX_AGGREGATED_NODE_FETCHES_PER_POLL = 6;
 const MAX_FAILED_NODE_FETCH_RETRIES = 3;
 
-interface AggregatedNodeLogSnapshot {
-  html: string;
-  text: string;
-  hasMore: boolean;
-  active: boolean;
+interface AggregatedNodeLogSnapshot extends FlowNodeLogSnapshotContent {
   failedFetchCount?: number;
-  consoleUrl?: string;
 }
 
 interface StageChildNodeSnapshot {

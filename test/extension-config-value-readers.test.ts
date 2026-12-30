@@ -3,7 +3,7 @@ import { describe, it, vi } from "vitest";
 import type * as vscode from "vscode";
 
 vi.doMock("vscode", () => ({ workspace: { getConfiguration: () => undefined } }));
-const { getBoundedIntegerConfigValue, getClampedIntegerConfigValue } = await import(
+const { getClampedIntegerConfigValue } = await import(
   "../src/extension/ExtensionConfigValueReaders"
 );
 const { getArtifactMaxDownloadBytes } = await import("../src/extension/ExtensionConfig");
@@ -15,26 +15,26 @@ function createConfig(values: Record<string, unknown>): vscode.WorkspaceConfigur
   } as vscode.WorkspaceConfiguration;
 }
 
-describe("integer config value readers", () => {
+describe("integer config value reader", () => {
   it.each([Number.NaN, Number.POSITIVE_INFINITY, "12", null])(
     "falls back to the default for non-finite value %j",
     (invalid) => {
       const config = createConfig({ key: invalid });
-      assert.equal(getBoundedIntegerConfigValue(config, "key", 7, 1), 7);
+      assert.equal(getClampedIntegerConfigValue(config, "key", 7, 1), 7);
       assert.equal(getClampedIntegerConfigValue(config, "key", 7, 1, 10), 7);
     }
   );
 
-  it("floors and applies the minimum on the bounded path", () => {
-    assert.equal(getBoundedIntegerConfigValue(createConfig({ key: 4.9 }), "key", 7, 1), 4);
-    assert.equal(getBoundedIntegerConfigValue(createConfig({ key: 0.5 }), "key", 7, 1), 1);
+  it("floors and applies the minimum when the maximum is omitted", () => {
+    assert.equal(getClampedIntegerConfigValue(createConfig({ key: 4.9 }), "key", 7, 1), 4);
+    assert.equal(getClampedIntegerConfigValue(createConfig({ key: 0.5 }), "key", 7, 1), 1);
     assert.equal(
-      getBoundedIntegerConfigValue(createConfig({ key: 1_000_000.7 }), "key", 7, 1),
+      getClampedIntegerConfigValue(createConfig({ key: 1_000_000.7 }), "key", 7, 1),
       1_000_000
     );
   });
 
-  it("floors and clamps on the clamped path", () => {
+  it("floors and clamps with an explicit maximum", () => {
     assert.equal(getClampedIntegerConfigValue(createConfig({ key: 4.9 }), "key", 7, 1, 10), 4);
     assert.equal(getClampedIntegerConfigValue(createConfig({ key: -3 }), "key", 7, 1, 10), 1);
     assert.equal(getClampedIntegerConfigValue(createConfig({ key: 25 }), "key", 7, 1, 10), 10);

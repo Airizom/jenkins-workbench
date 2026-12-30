@@ -11,15 +11,6 @@ import type {
 const LEADING_CONTEXT_LINES = 40;
 const TRAILING_CONTEXT_LINES = 80;
 
-interface ConsoleComparisonResult {
-  status: BuildCompareConsoleSectionViewModel["status"];
-  summaryLabel: string;
-  detail?: string;
-  divergenceLineLabel?: string;
-  baselineLines: BuildCompareConsoleSnippetLine[];
-  targetLines: BuildCompareConsoleSnippetLine[];
-}
-
 export function createLoadingConsoleComparisonSection(): BuildCompareConsoleSectionViewModel {
   return {
     status: "loading",
@@ -119,15 +110,17 @@ class ConsoleComparisonReader {
   }
 
   async appendUntilLineCountWithLimit(lineCount: number): Promise<void> {
-    while (countLineBreaks(this.buffer) < lineCount && this.moreData) {
+    let lineBreaks = countLineBreaks(this.buffer);
+    while (lineBreaks < lineCount && this.moreData) {
       const remaining = this.getRemainingByteBudget();
       if (remaining <= 0) {
         return;
       }
-      const bytesRead = await this.appendNextChunk(remaining);
+      const { bytesRead, text } = await this.appendNextChunk(remaining);
       if (bytesRead <= 0) {
         return;
       }
+      lineBreaks += countLineBreaks(text);
     }
   }
 
@@ -141,9 +134,9 @@ class ConsoleComparisonReader {
     return Math.max(0, this.maxBytes - this.loadedBytes);
   }
 
-  private async appendNextChunk(maxBytes?: number): Promise<number> {
+  private async appendNextChunk(maxBytes?: number): Promise<{ bytesRead: number; text: string }> {
     if (!this.moreData) {
-      return 0;
+      return { bytesRead: 0, text: "" };
     }
     this.signal?.throwIfAborted();
     const next = await this.backend.console.getConsoleTextProgressive(
@@ -154,14 +147,15 @@ class ConsoleComparisonReader {
       this.signal
     );
     this.nextStart = next.textSize;
-    this.buffer += this.notes.append(next.text);
+    let text = this.notes.append(next.text);
     if (!next.moreData) {
-      this.buffer += this.notes.finish();
+      text += this.notes.finish();
     }
+    this.buffer += text;
     this.loadedBytes += next.bytesRead;
     this.moreData = Boolean(next.moreData);
     this.stalled = next.bytesRead <= 0 && this.moreData;
-    return next.bytesRead;
+    return { bytesRead: next.bytesRead, text };
   }
 }
 
@@ -201,7 +195,7 @@ async function compareConsoleReaders(
   baselineReader: ConsoleComparisonReader,
   targetReader: ConsoleComparisonReader,
   options: BuildCompareConsoleOptions
-): Promise<ConsoleComparisonResult> {
+): Promise<BuildCompareConsoleSectionViewModel> {
   let comparedBytes = 0;
   let comparedLineBreaks = 0;
   let sharedTail = "";
@@ -316,7 +310,7 @@ async function finalizeConsoleDivergence(
   leadingContext: string,
   divergenceLine: number,
   options: BuildCompareConsoleOptions
-): Promise<ConsoleComparisonResult> {
+): Promise<BuildCompareConsoleSectionViewModel> {
   await Promise.all([
     baselineReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES),
     targetReader.appendUntilLineCountWithLimit(TRAILING_CONTEXT_LINES)
@@ -345,7 +339,7 @@ function buildConsoleDivergenceResult(
   baselineSnippet: string,
   targetSnippet: string,
   startLineNumber: number
-): ConsoleComparisonResult {
+): BuildCompareConsoleSectionViewModel {
   return {
     status: "available",
     summaryLabel: "First console divergence found",
@@ -356,7 +350,9 @@ function buildConsoleDivergenceResult(
   };
 }
 
-function buildConsoleTooLargeResult(options: BuildCompareConsoleOptions): ConsoleComparisonResult {
+function buildConsoleTooLargeResult(
+  options: BuildCompareConsoleOptions
+): BuildCompareConsoleSectionViewModel {
   return {
     status: "tooLarge",
     summaryLabel: "Logs too large for comparison",

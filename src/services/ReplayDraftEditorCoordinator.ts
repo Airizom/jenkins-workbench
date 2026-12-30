@@ -115,6 +115,9 @@ export class ReplayDraftEditorCoordinator implements vscode.Disposable {
   }
 
   private syncDraftContent(document: vscode.TextDocument): void {
+    if (!this.store.hasDraft(document.uri)) {
+      return;
+    }
     this.store.updateDraftContent(document.uri, document.getText());
   }
 }

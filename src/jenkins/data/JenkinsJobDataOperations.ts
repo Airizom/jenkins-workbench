@@ -1,5 +1,5 @@
 import { IncompleteParameterDefinitions } from "../client/JenkinsParameters";
-import type { JenkinsJob, JenkinsView } from "../JenkinsClient";
+import type { JenkinsClient, JenkinsJob, JenkinsView } from "../JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
 import { comparisonJobIdentity, normalizeJenkinsUrlForComparison } from "../urls";
 import { parameterReadError, toBuildActionError } from "./JenkinsDataErrors";
@@ -18,16 +18,7 @@ export class JenkinsJobDataOperations {
   constructor(private readonly context: JenkinsDataRuntimeContext) {}
 
   async getJobsForEnvironment(environment: JenkinsEnvironmentRef): Promise<JenkinsJobInfo[]> {
-    const cacheKey = await this.context.buildCacheKey(environment, "jobs");
-    return this.context.getCache().getOrLoad(
-      cacheKey,
-      async () => {
-        const client = await this.context.getClient(environment);
-        const jobs = await client.getRootJobs();
-        return mapJenkinsJobs(client, jobs);
-      },
-      this.context.getCacheTtlMs()
-    );
+    return this.loadCachedJobs(environment, ["jobs"], (client) => client.getRootJobs());
   }
 
   async getJob(
@@ -145,15 +136,8 @@ export class JenkinsJobDataOperations {
     environment: JenkinsEnvironmentRef,
     viewUrl: string
   ): Promise<JenkinsJobInfo[]> {
-    const cacheKey = await this.context.buildCacheKey(environment, "view-jobs", viewUrl);
-    return this.context.getCache().getOrLoad(
-      cacheKey,
-      async () => {
-        const client = await this.context.getClient(environment);
-        const jobs = await client.getViewJobs(viewUrl);
-        return mapJenkinsJobs(client, jobs);
-      },
-      this.context.getCacheTtlMs()
+    return this.loadCachedJobs(environment, ["view-jobs", viewUrl], (client) =>
+      client.getViewJobs(viewUrl)
     );
   }
 
@@ -162,16 +146,24 @@ export class JenkinsJobDataOperations {
     folderUrl: string,
     viewUrl: string
   ): Promise<JenkinsJobInfo[]> {
-    const cacheKey = await this.context.buildCacheKey(
+    return this.loadCachedJobs(
       environment,
-      "folder-in-view",
-      `${viewUrl}::${folderUrl}`
+      ["folder-in-view", `${viewUrl}::${folderUrl}`],
+      (client) => client.getFolderJobsInView(folderUrl, viewUrl)
     );
+  }
+
+  private async loadCachedJobs(
+    environment: JenkinsEnvironmentRef,
+    identity: [kind: string, path?: string],
+    load: (client: JenkinsClient) => Promise<JenkinsJob[]>
+  ): Promise<JenkinsJobInfo[]> {
+    const cacheKey = await this.context.buildCacheKey(environment, ...identity);
     return this.context.getCache().getOrLoad(
       cacheKey,
       async () => {
         const client = await this.context.getClient(environment);
-        const jobs = await client.getFolderJobsInView(folderUrl, viewUrl);
+        const jobs = await load(client);
         return mapJenkinsJobs(client, jobs);
       },
       this.context.getCacheTtlMs()

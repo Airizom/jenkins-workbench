@@ -88,7 +88,7 @@ const readSourceFiles = async (dir) => {
 
     if (entry.isDirectory()) {
       files.push(...(await readSourceFiles(fullPath)));
-    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+    } else if (entry.isFile() && /\.(ts|tsx|css)$/.test(entry.name)) {
       files.push(fullPath);
     }
   }
@@ -96,7 +96,10 @@ const readSourceFiles = async (dir) => {
   return files;
 };
 
-const commandSourceFiles = new Set(await readSourceFiles(path.join(rootDir, "src", "commands")));
+const sourceFiles = await readSourceFiles(path.join(rootDir, "src"));
+const tsFiles = sourceFiles.filter((file) => file.endsWith(".ts"));
+const commandsDir = path.join(rootDir, "src", "commands") + path.sep;
+const commandSourceFiles = new Set(tsFiles.filter((file) => file.startsWith(commandsDir)));
 const registeredCommandIds = new Set();
 
 const walk = (node, visit) => {
@@ -232,13 +235,15 @@ const collectImportSpecifiers = (syntaxTree) => {
   return specifiers;
 };
 
+const parsedSources = new Map();
 const parseSourceFile = async (sourceFile) => {
   const source = await readFile(sourceFile, "utf8");
+  parsedSources.set(sourceFile, source);
   const plugins = sourceFile.endsWith(".tsx") ? ["typescript", "jsx"] : ["typescript"];
   return parse(source, { sourceType: "unambiguous", plugins });
 };
 
-const pendingHostFiles = (await readSourceFiles(path.join(rootDir, "src"))).filter(
+const pendingHostFiles = tsFiles.filter(
   (file) => !path.relative(rootDir, file).split(path.sep).includes("webview")
 );
 const visitedHostFiles = new Set();
@@ -423,19 +428,6 @@ assertUnique(contributedColorIds, "contributes.colors");
 // from host code as string literals and from CSS as custom properties. VS Code
 // replaces the first dot, so subsequent dots are escaped in CSS. Also check
 // the fully hyphenated fallbacks.
-const readThemedSourceFiles = async (dir) => {
-  const entries = await readdir(dir, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await readThemedSourceFiles(fullPath)));
-    } else if (entry.isFile() && /\.(ts|tsx|css)$/.test(entry.name)) {
-      files.push(fullPath);
-    }
-  }
-  return files;
-};
 const contributedColorIdSet = new Set(contributedColorIds);
 const contributedColorVariables = new Set(
   contributedColorIds.flatMap((id) => [
@@ -443,8 +435,8 @@ const contributedColorVariables = new Set(
     `--vscode-${id.replaceAll(".", "-")}`
   ])
 );
-for (const file of await readThemedSourceFiles(path.join(rootDir, "src"))) {
-  const source = await readFile(file, "utf8");
+for (const file of sourceFiles) {
+  const source = parsedSources.get(file) ?? (await readFile(file, "utf8"));
   const relativePath = path.relative(rootDir, file);
   for (const match of source.matchAll(/"(jenkinsWorkbench\.(?:status|coverage)\.[^"]+)"/g)) {
     if (!contributedColorIdSet.has(match[1])) {

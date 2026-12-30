@@ -1,6 +1,5 @@
 import * as vscode from "vscode";
 import { formatOptionalLocaleTimestamp } from "../../formatters/DisplayFormatters";
-import { isJobColorDisabled } from "../../formatters/JobColorFormatters";
 import {
   baselineHints,
   ComparisonBuildChangedError,
@@ -37,7 +36,7 @@ import {
   readPermalink,
   requireController
 } from "./BuildReferences";
-import { verifyJob } from "./JobPicker";
+import { matchesState, verifyJob } from "./JobPicker";
 import type { PaletteTargets } from "./PaletteTargets";
 
 export interface BuildPickerOptions {
@@ -126,7 +125,7 @@ export async function pickBuildJob(
       (options.pipeline
         ? entry.kind === "pipeline"
         : entry.kind === "job" || entry.kind === "pipeline") &&
-      (!options.enabled || (entry.buildable !== false && !isJobColorDisabled(entry.color))),
+      (!options.enabled || matchesState(entry, "buildable")),
     suggestion: options.sourceUri
       ? resolveLocalReplayJobSuggestion(options.sourceUri, palette.branch)
       : undefined,

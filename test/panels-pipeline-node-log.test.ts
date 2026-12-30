@@ -193,6 +193,30 @@ describe("PipelineNodeLogFetcher", () => {
     assert.equal(secondResult.log?.text, "node 22\n");
   });
 
+  it("preserves annotated HTML at the text limit and prior truncation on append", async () => {
+    const fake = createFakeBackend();
+    const fetcher = createFetcher(fake.backend);
+    const target = buildTarget("11");
+    const prefix = "a".repeat(MAX_CONSOLE_CHARS - 1);
+    const tail = "<b>&amp;</b>";
+    const initial = fetcher.fetch(target, true, undefined);
+    fake.resolveNext(buildChunk({ html: prefix + tail }));
+    const { log } = await initial;
+    assert.ok(log);
+    assert.equal(log.html, prefix + tail);
+    assert.equal(log.text, prefix + "&");
+    assert.equal(log.truncated, false);
+
+    for (const truncated of [false, true]) {
+      const append = fetcher.fetch(target, false, { ...log, text: prefix, truncated });
+      fake.resolveNext(buildChunk({ html: tail }));
+      const { cachedLog, appendHtml } = await append;
+      assert.equal(appendHtml, tail);
+      assert.equal(cachedLog?.text, log.text);
+      assert.equal(cachedLog?.truncated, truncated);
+    }
+  });
+
   it("caps accumulated progressive node log text at the console window", async () => {
     const fake = createFakeBackend();
     const fetcher = createFetcher(fake.backend);

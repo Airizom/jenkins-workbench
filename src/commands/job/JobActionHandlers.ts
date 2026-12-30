@@ -6,10 +6,6 @@ import { parseJobUrl } from "../../jenkins/urls";
 import { notifyMultibranchScan } from "../../services/multibranchScan/MultibranchScanNotifications";
 import type { MultibranchScanService } from "../../services/multibranchScan/MultibranchScanService";
 import type { MultibranchScanTarget } from "../../services/multibranchScan/MultibranchScanState";
-import type { JenkinsDiagnosticProfileBindingStore } from "../../storage/JenkinsDiagnosticProfileBindingStore";
-import type { JenkinsParameterPresetStore } from "../../storage/JenkinsParameterPresetStore";
-import type { JenkinsPinStore } from "../../storage/JenkinsPinStore";
-import type { JenkinsWatchStore } from "../../storage/JenkinsWatchStore";
 import type { JenkinsFolderTreeItem, JobTreeItem, PipelineTreeItem } from "../../tree/TreeItems";
 import {
   confirmModalAction,
@@ -20,6 +16,7 @@ import {
 } from "../CommandUtils";
 import type { SelectedJob } from "../palette/JobPicker";
 import {
+  type JobMetadataStores,
   jobMetadataContext,
   removeJobMetadataOnDelete,
   updateJobMetadataOnRename
@@ -28,15 +25,11 @@ import { getJobNameValidationError } from "./JobNameValidation";
 import type { JobNewItemTargetResolver, JobNewItemTreeTarget } from "./JobNewItemTargetResolver";
 import type { JobNewItemWorkflow } from "./JobNewItemWorkflow";
 
-export interface JobActionDependencies {
+export interface JobActionDependencies extends JobMetadataStores {
   scanService: Pick<MultibranchScanService, "request">;
-  bindingStore: JenkinsDiagnosticProfileBindingStore;
   dataService: JenkinsDataService;
   newItemTargetResolver: JobNewItemTargetResolver;
   newItemWorkflow: JobNewItemWorkflow;
-  presetStore: JenkinsParameterPresetStore;
-  pinStore: JenkinsPinStore;
-  watchStore: JenkinsWatchStore;
   refreshHost: EnvironmentScopedRefreshHost;
 }
 

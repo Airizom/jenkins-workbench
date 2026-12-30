@@ -1,3 +1,4 @@
+import { decodeJenkinsJobName } from "./JenkinsJobNames";
 import { collectAssignedLabelNames } from "./labels";
 import { isJenkinsBuildPermalink, type JenkinsNode } from "./types";
 
@@ -437,9 +438,7 @@ function parseConfiguredItemLocation(
     )
   )
     return undefined;
-  const start = publicJobRouteStart(parts, getContextPathLength(parts, environmentUrl));
-  if (start < 0) return undefined;
-  const job = parseClassicJobPath(parts, start);
+  const job = resolveClassicJobPath(url.origin, parts, environmentUrl, "configured");
   if (!job) return undefined;
   if (kind !== "subpage" && buildSubpageSelector(parts, job.jobEnd) !== undefined)
     return UNRESOLVABLE_ITEM;
@@ -456,7 +455,9 @@ function appendJobPathSegments(baseUrl: string, segments: readonly string[]): st
 
 /** Job path for messages, for example "folder/my-job"; falls back to the URL. */
 export function formatJobUrlLabel(jobUrl: string, environmentUrl?: string): string {
-  return parseJobUrl(jobUrl, environmentUrl)?.fullPath.join("/") ?? jobUrl;
+  return (
+    parseJobUrl(jobUrl, environmentUrl)?.fullPath.map(decodeJenkinsJobName).join("/") ?? jobUrl
+  );
 }
 
 /** Existing Jenkins commands extract literal job/name pairs from the advertised path.

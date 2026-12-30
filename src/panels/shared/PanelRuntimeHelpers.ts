@@ -77,7 +77,8 @@ export function bindEnvironmentRefresh(
   refresh: (environmentId?: string) => Promise<void>,
   onRefreshError: EnvironmentRefreshErrorHandler = logEnvironmentRefreshError
 ): vscode.Disposable | undefined {
-  return replaceRefreshSubscription(current, refreshHost, (environmentId) => {
+  current?.dispose();
+  return refreshHost?.onDidRefreshEnvironment?.((environmentId) => {
     void refresh(environmentId).catch((error: unknown) => {
       onRefreshError(error, environmentId);
     });
@@ -94,22 +95,6 @@ export function createPanelLoadingTracker(
   return new PanelLoadTracker((value) => {
     postMessage({ type: "setLoading", value });
   });
-}
-
-function replaceRefreshSubscription(
-  current: vscode.Disposable | undefined,
-  refreshHost:
-    | {
-        onDidRefreshEnvironment?: (listener: (environmentId?: string) => void) => vscode.Disposable;
-      }
-    | undefined,
-  listener: (environmentId?: string) => void
-): vscode.Disposable | undefined {
-  current?.dispose();
-  if (!refreshHost?.onDidRefreshEnvironment) {
-    return undefined;
-  }
-  return refreshHost.onDidRefreshEnvironment(listener);
 }
 
 export class LoadTokenTracker {

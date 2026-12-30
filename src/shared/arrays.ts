@@ -22,14 +22,11 @@ export function capListWithOverflow<T>(
 
 export function uniqueNonEmptyStrings(values: Iterable<unknown>): string[] {
   const seen = new Set<string>();
-  const result: string[] = [];
   for (const value of values) {
     const trimmed = trimToUndefined(value);
-    if (trimmed === undefined || seen.has(trimmed)) {
-      continue;
+    if (trimmed !== undefined) {
+      seen.add(trimmed);
     }
-    seen.add(trimmed);
-    result.push(trimmed);
   }
-  return result;
+  return Array.from(seen);
 }

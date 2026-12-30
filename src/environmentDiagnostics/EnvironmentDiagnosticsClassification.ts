@@ -248,7 +248,8 @@ function hasNamedEntries(value: unknown): boolean {
 
 export function validateCapabilityResponse(
   id: EnvironmentProbeId,
-  response: EnvironmentProbeResponse
+  response: EnvironmentProbeResponse,
+  json: Record<string, unknown> | undefined
 ): boolean {
   if (id === "pipeline") {
     return (
@@ -257,7 +258,6 @@ export function validateCapabilityResponse(
       /\bcontributor\s*\(/.test(response.text)
     );
   }
-  const json = parseProbeJson(response.text);
   if (!json) {
     return false;
   }

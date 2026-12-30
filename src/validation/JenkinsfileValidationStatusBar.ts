@@ -55,7 +55,11 @@ export class JenkinsfileValidationStatusBar implements vscode.Disposable {
     const key = document.uri.toString();
     this.validatingStates.delete(key);
     if (this.activeDocumentKey === key) {
-      this.renderDocument(document);
+      if (!this.matcher.matches(document)) {
+        this.item.hide();
+        return;
+      }
+      this.renderMatchedDocument(document, key);
     }
   }
 
@@ -85,7 +89,7 @@ export class JenkinsfileValidationStatusBar implements vscode.Disposable {
 
     const key = editor.document.uri.toString();
     this.activeDocumentKey = key;
-    this.renderDocument(editor.document);
+    this.renderMatchedDocument(editor.document, key);
   }
 
   dispose(): void {
@@ -95,12 +99,7 @@ export class JenkinsfileValidationStatusBar implements vscode.Disposable {
     }
   }
 
-  private renderDocument(document: vscode.TextDocument): void {
-    if (!this.matcher.matches(document)) {
-      this.item.hide();
-      return;
-    }
-    const key = document.uri.toString();
+  private renderMatchedDocument(document: vscode.TextDocument, key: string): void {
     const state =
       this.validatingStates.get(key) ?? this.statusProvider.getValidationState(document);
     if (!state) {

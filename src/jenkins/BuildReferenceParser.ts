@@ -40,6 +40,14 @@ type ParsedBuildReference =
 const NUMBER_LIKE_PATTERN = /^#?\s*[-+]?\d+(?:\.\d+)?$/;
 const BUILD_NUMBER_PATTERN = /^\d+$/;
 const BLUE_OCEAN_JOB_PAGES: ReadonlySet<string> = new Set(["activity", "branches", "pr"]);
+const RESERVED_JOB_ACTION_SEGMENTS: ReadonlySet<string> = new Set([
+  "job",
+  "view",
+  "queue",
+  "ws",
+  "artifact",
+  "api"
+]);
 const NOT_A_JOB_OR_BUILD = "That URL does not point to a Jenkins job or build.";
 
 export function classifyBuildReference(input: string): BuildReferenceInput {
@@ -164,7 +172,7 @@ function findClassicAction(
     !viewMount &&
     action > viewStart &&
     action < pathParts.length - 1 &&
-    !["job", "view", "queue", "ws", "artifact", "api"].includes(pathParts[action]);
+    !RESERVED_JOB_ACTION_SEGMENTS.has(pathParts[action]);
   const controllerAction =
     onController &&
     route < 0 &&
@@ -221,11 +229,7 @@ function resolveClassicJobReference(
 
 function resolveJobAction(url: URL, parts: readonly string[], jobEnd: number, jobUrl: string) {
   const next = parts[jobEnd];
-  if (
-    !next ||
-    jobEnd >= parts.length - 1 ||
-    ["ws", "artifact", "queue", "api", "view", "job"].includes(next)
-  )
+  if (!next || jobEnd >= parts.length - 1 || RESERVED_JOB_ACTION_SEGMENTS.has(next))
     return undefined;
   return resolveActionRun(url, parts, jobEnd + 1, jobUrl);
 }

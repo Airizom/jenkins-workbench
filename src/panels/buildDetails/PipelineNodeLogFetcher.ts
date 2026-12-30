@@ -113,23 +113,8 @@ export class PipelineNodeLogFetcher {
       if (chunk.annotator) {
         this.annotator = chunk.annotator;
       }
-      if (!initial && cached && chunk.html) {
-        const combinedText = cached.text + htmlToText(chunk.html);
-        const truncatedByWindow = combinedText.length > MAX_CONSOLE_CHARS;
-        return {
-          appendHtml: chunk.html,
-          cachedLog: {
-            ...cached,
-            html: undefined,
-            text: truncatedByWindow ? combinedText.slice(-MAX_CONSOLE_CHARS) : combinedText,
-            truncated: cached.truncated || truncatedByWindow,
-            loading: false,
-            polling: chunk.moreData,
-            error: undefined
-          }
-        };
-      }
-      if (!initial && cached && !chunk.html) {
+      const append = !initial && cached;
+      if (append && !chunk.html) {
         return {
           log: {
             ...cached,
@@ -140,11 +125,26 @@ export class PipelineNodeLogFetcher {
           }
         };
       }
-      const fullText = htmlToText(chunk.html);
+      const chunkText = htmlToText(chunk.html);
+      const fullText = append ? cached.text + chunkText : chunkText;
       const truncatedByWindow = fullText.length > MAX_CONSOLE_CHARS;
+      const text = truncatedByWindow ? fullText.slice(-MAX_CONSOLE_CHARS) : fullText;
+      if (append) {
+        return {
+          appendHtml: chunk.html,
+          cachedLog: {
+            ...cached,
+            html: undefined,
+            text,
+            truncated: cached.truncated || truncatedByWindow,
+            loading: false,
+            polling: chunk.moreData,
+            error: undefined
+          }
+        };
+      }
       // Annotated HTML cannot be cut safely, so an oversized log falls back to
       // the escaped tail of its text.
-      const text = truncatedByWindow ? fullText.slice(-MAX_CONSOLE_CHARS) : fullText;
       return {
         log: {
           target,

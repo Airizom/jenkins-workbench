@@ -136,51 +136,48 @@ export class JenkinsClient
     this.coverageApi = new JenkinsCoverageApi(httpClient);
   }
 
-  async probeEnvironment(
-    id: EnvironmentProbeId,
-    signal: AbortSignal
-  ): Promise<EnvironmentProbeResponse> {
+  probeEnvironment(id: EnvironmentProbeId, signal: AbortSignal): Promise<EnvironmentProbeResponse> {
     return this.diagnosticsApi.probe(id, signal);
   }
 
   // Fallow cannot resolve calls made after clients cross provider and data-operation boundaries.
   // Keep exemptions local so every other facade method remains subject to dead-member analysis.
   // fallow-ignore-next-line unused-class-member
-  async getRootJobs(): Promise<JenkinsJob[]> {
+  getRootJobs(): Promise<JenkinsJob[]> {
     return this.jobsApi.getRootJobs();
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getViews(): Promise<JenkinsView[]> {
+  getViews(): Promise<JenkinsView[]> {
     return this.jobsApi.getViews();
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
+  getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
     return this.jobsApi.getFolderJobs(folderUrl, signal);
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getFolderJobsInView(folderUrl: string, viewUrl: string): Promise<JenkinsJob[]> {
+  getFolderJobsInView(folderUrl: string, viewUrl: string): Promise<JenkinsJob[]> {
     return this.jobsApi.getFolderJobsInView(folderUrl, viewUrl);
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getViewJobs(viewUrl: string): Promise<JenkinsJob[]> {
+  getViewJobs(viewUrl: string): Promise<JenkinsJob[]> {
     return this.jobsApi.getViewJobs(viewUrl);
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getJob(jobUrl: string, signal?: AbortSignal): Promise<JenkinsJob> {
+  getJob(jobUrl: string, signal?: AbortSignal): Promise<JenkinsJob> {
     return this.jobsApi.getJob(jobUrl, signal);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getNextBuildNumber(jobUrl: string): Promise<number> {
+  getNextBuildNumber(jobUrl: string): Promise<number> {
     return this.jobsApi.getNextBuildNumber(jobUrl);
   }
 
-  async getBuilds(
+  getBuilds(
     jobUrl: string,
     limit = 20,
     options?: JenkinsBuildListOptions
@@ -192,7 +189,7 @@ export class JenkinsClient
     return this.buildsApi.getComparisonPredecessor(buildUrl, signal);
   }
 
-  async getBuildDetails(
+  getBuildDetails(
     buildUrl: string,
     options?: JenkinsBuildDetailsOptions & { managementOnly?: boolean }
   ): Promise<JenkinsBuildDetails> {
@@ -200,7 +197,7 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getDownstreamProjects(
+  getDownstreamProjects(
     jobUrl: string,
     limit?: number,
     beforeRequest?: () => void,
@@ -210,7 +207,7 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getRelationshipJobs(
+  getRelationshipJobs(
     parentUrl: string,
     limit: number,
     beforeRequest?: () => void,
@@ -219,7 +216,7 @@ export class JenkinsClient
     return this.relationshipsApi.getRelationshipJobs(parentUrl, limit, beforeRequest, signal);
   }
 
-  async getRelationshipBuilds(
+  getRelationshipBuilds(
     jobUrl: string,
     offset: number,
     limit: number,
@@ -235,15 +232,15 @@ export class JenkinsClient
     );
   }
 
-  async getBuildArtifacts(buildUrl: string): Promise<JenkinsArtifact[]> {
+  getBuildArtifacts(buildUrl: string): Promise<JenkinsArtifact[]> {
     return this.buildsApi.getBuildArtifacts(buildUrl);
   }
 
-  async getConsoleText(buildUrl: string, maxChars?: number): Promise<JenkinsConsoleText> {
+  getConsoleText(buildUrl: string, maxChars?: number): Promise<JenkinsConsoleText> {
     return this.buildsApi.getConsoleText(buildUrl, maxChars);
   }
 
-  async getConsoleTextHead(
+  getConsoleTextHead(
     buildUrl: string,
     maxBytes: number,
     signal?: AbortSignal
@@ -251,11 +248,11 @@ export class JenkinsClient
     return this.buildsApi.getConsoleTextHead(buildUrl, maxBytes, signal);
   }
 
-  async getConsoleTextTail(buildUrl: string, maxChars: number): Promise<JenkinsConsoleTextTail> {
+  getConsoleTextTail(buildUrl: string, maxChars: number): Promise<JenkinsConsoleTextTail> {
     return this.buildsApi.getConsoleTextTail(buildUrl, maxChars);
   }
 
-  async getConsoleTextProgressive(
+  getConsoleTextProgressive(
     buildUrl: string,
     start: number,
     maxBytes?: number,
@@ -264,7 +261,7 @@ export class JenkinsClient
     return this.buildsApi.getConsoleTextProgressive(buildUrl, start, maxBytes, signal);
   }
 
-  async getConsoleHtmlProgressive(
+  getConsoleHtmlProgressive(
     buildUrl: string,
     start: number,
     annotator?: string
@@ -272,15 +269,15 @@ export class JenkinsClient
     return this.buildsApi.getConsoleHtmlProgressive(buildUrl, start, annotator);
   }
 
-  async getFlowNodeLog(buildUrl: string, nodeId: string): Promise<JenkinsFlowNodeLog> {
+  getFlowNodeLog(buildUrl: string, nodeId: string): Promise<JenkinsFlowNodeLog> {
     return this.buildsApi.getFlowNodeLog(buildUrl, nodeId);
   }
 
-  async getFlowNodeDetails(buildUrl: string, nodeId: string): Promise<JenkinsWorkflowStage> {
+  getFlowNodeDetails(buildUrl: string, nodeId: string): Promise<JenkinsWorkflowStage> {
     return this.buildsApi.getFlowNodeDetails(buildUrl, nodeId);
   }
 
-  async getFlowNodeLogHtmlProgressive(
+  getFlowNodeLogHtmlProgressive(
     buildUrl: string,
     nodeId: string,
     start: number,
@@ -289,40 +286,37 @@ export class JenkinsClient
     return this.buildsApi.getFlowNodeLogHtmlProgressive(buildUrl, nodeId, start, annotator);
   }
 
-  async getLastFailedBuild(jobUrl: string): Promise<JenkinsBuild | undefined> {
+  getLastFailedBuild(jobUrl: string): Promise<JenkinsBuild | undefined> {
     return this.buildsApi.getLastFailedBuild(jobUrl);
   }
 
-  async getBuildPermalink(
+  getBuildPermalink(
     jobUrl: string,
     permalink: JenkinsBuildPermalink
   ): Promise<JenkinsBuild | undefined> {
     return this.buildsApi.getBuildPermalink(jobUrl, permalink);
   }
 
-  async getTestReport(
-    buildUrl: string,
-    options?: JenkinsTestReportOptions
-  ): Promise<JenkinsTestReport> {
+  getTestReport(buildUrl: string, options?: JenkinsTestReportOptions): Promise<JenkinsTestReport> {
     return this.buildsApi.getTestReport(buildUrl, options);
   }
 
-  async getWorkflowRun(buildUrl: string, signal?: AbortSignal): Promise<JenkinsWorkflowRun> {
+  getWorkflowRun(buildUrl: string, signal?: AbortSignal): Promise<JenkinsWorkflowRun> {
     return this.buildsApi.getWorkflowRun(buildUrl, signal);
   }
 
-  async discoverCoverageActionPath(buildUrl: string): Promise<string | undefined> {
+  discoverCoverageActionPath(buildUrl: string): Promise<string | undefined> {
     return this.coverageApi.discoverCoverageActionPath(buildUrl);
   }
 
-  async getCoverageOverview(
+  getCoverageOverview(
     buildUrl: string,
     actionPath?: string
   ): Promise<JenkinsCoverageOverview | undefined> {
     return this.coverageApi.getCoverageOverview(buildUrl, actionPath);
   }
 
-  async getModifiedCoverageFiles(
+  getModifiedCoverageFiles(
     buildUrl: string,
     actionPath?: string
   ): Promise<JenkinsModifiedCoverageFile[] | undefined> {
@@ -330,11 +324,11 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getPendingInputActions(buildUrl: string): Promise<JenkinsPendingInputAction[]> {
+  getPendingInputActions(buildUrl: string): Promise<JenkinsPendingInputAction[]> {
     return this.buildsApi.getPendingInputActions(buildUrl);
   }
 
-  async getArtifact(
+  getArtifact(
     buildUrl: string,
     relativePath: string,
     options?: { maxBytes?: number }
@@ -342,7 +336,7 @@ export class JenkinsClient
     return this.buildsApi.getArtifact(buildUrl, relativePath, options);
   }
 
-  async getArtifactStream(
+  getArtifactStream(
     buildUrl: string,
     relativePath: string,
     options?: { maxBytes?: number; signal?: AbortSignal }
@@ -351,7 +345,7 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getArtifactArchiveStream(
+  getArtifactArchiveStream(
     buildUrl: string,
     options?: { maxBytes?: number; signal?: AbortSignal }
   ): Promise<JenkinsStreamResponse> {
@@ -359,15 +353,12 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getWorkspaceEntries(
-    jobUrl: string,
-    relativePath?: string
-  ): Promise<JenkinsWorkspaceEntry[]> {
+  getWorkspaceEntries(jobUrl: string, relativePath?: string): Promise<JenkinsWorkspaceEntry[]> {
     return this.workspaceApi.getWorkspaceEntries(jobUrl, relativePath);
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getWorkspaceFile(
+  getWorkspaceFile(
     jobUrl: string,
     relativePath: string,
     options?: { maxBytes?: number }
@@ -376,12 +367,12 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getNodes(): Promise<JenkinsNode[]> {
+  getNodes(): Promise<JenkinsNode[]> {
     return this.nodesApi.getNodes();
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getNodeDetails(
+  getNodeDetails(
     nodeUrl: string,
     options?: { detailLevel?: "basic" | "advanced" }
   ): Promise<JenkinsNodeDetails> {
@@ -399,47 +390,44 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getNodeConfigXml(nodeUrl: string): Promise<string> {
+  getNodeConfigXml(nodeUrl: string): Promise<string> {
     return this.nodesApi.getNodeConfigXml(nodeUrl);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async updateNodeConfigXml(nodeUrl: string, xml: string): Promise<void> {
+  updateNodeConfigXml(nodeUrl: string, xml: string): Promise<void> {
     return this.nodesApi.updateNodeConfigXml(nodeUrl, xml);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async disconnectNodeAgent(nodeUrl: string, reason?: string): Promise<void> {
+  disconnectNodeAgent(nodeUrl: string, reason?: string): Promise<void> {
     return this.nodesApi.disconnectNodeAgent(nodeUrl, reason);
   }
 
-  async deleteNode(nodeUrl: string): Promise<void> {
+  deleteNode(nodeUrl: string): Promise<void> {
     return this.nodesApi.deleteNode(nodeUrl);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async createNode(name: string, xml: string): Promise<void> {
+  createNode(name: string, xml: string): Promise<void> {
     return this.nodesApi.createNode(name, xml);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async copyNode(sourceName: string, name: string): Promise<void> {
+  copyNode(sourceName: string, name: string): Promise<void> {
     return this.nodesApi.copyNode(sourceName, name);
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through the data-operation client provider
-  async getNodeAgentLog(
-    nodeUrl: string,
-    options?: NodeAgentLogOptions
-  ): Promise<NodeAgentLogResult> {
+  getNodeAgentLog(nodeUrl: string, options?: NodeAgentLogOptions): Promise<NodeAgentLogResult> {
     return this.nodesApi.getNodeAgentLog(nodeUrl, options);
   }
 
-  async getQueue(): Promise<JenkinsQueueItem[]> {
+  getQueue(): Promise<JenkinsQueueItem[]> {
     return this.queueApi.getQueue();
   }
 
-  async getQueueItem(id: number): Promise<JenkinsQueueItem> {
+  getQueueItem(id: number): Promise<JenkinsQueueItem> {
     return this.queueApi.getQueueItem(id);
   }
 
@@ -448,7 +436,7 @@ export class JenkinsClient
     return this.jobsApi.classifyJob(job);
   }
 
-  async triggerBuild(
+  triggerBuild(
     jobUrl: string,
     options: JenkinsBuildTriggerOptions,
     isCurrent?: () => boolean
@@ -468,7 +456,7 @@ export class JenkinsClient
     await this.buildsApi.killBuild(buildUrl, isCurrent);
   }
 
-  async getBuildStopState(buildUrl: string): Promise<JenkinsBuildStopState> {
+  getBuildStopState(buildUrl: string): Promise<JenkinsBuildStopState> {
     return this.buildsApi.getBuildStopState(buildUrl);
   }
 
@@ -501,11 +489,11 @@ export class JenkinsClient
     await this.buildsApi.quickReplayBuild(buildUrl, isCurrent);
   }
 
-  async getReplayDefinition(buildUrl: string): Promise<JenkinsReplayDefinition> {
+  getReplayDefinition(buildUrl: string): Promise<JenkinsReplayDefinition> {
     return this.buildsApi.getReplayDefinition(buildUrl);
   }
 
-  async runReplay(
+  runReplay(
     buildUrl: string,
     payload: JenkinsReplaySubmissionPayload,
     isCurrent?: () => boolean
@@ -517,7 +505,7 @@ export class JenkinsClient
     await this.buildsApi.rebuildBuild(buildUrl, isCurrent);
   }
 
-  async getRestartFromStageInfo(buildUrl: string): Promise<JenkinsRestartFromStageInfo> {
+  getRestartFromStageInfo(buildUrl: string): Promise<JenkinsRestartFromStageInfo> {
     return this.buildsApi.getRestartFromStageInfo(buildUrl);
   }
 
@@ -545,7 +533,7 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getJobParameters(
+  getJobParameters(
     jobUrl: string,
     inspection?: { signal: AbortSignal }
   ): Promise<JenkinsParameterDefinition[]> {
@@ -553,7 +541,7 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async getJobConfigXml(jobUrl: string): Promise<string> {
+  getJobConfigXml(jobUrl: string): Promise<string> {
     return this.jobsApi.getJobConfigXml(jobUrl);
   }
 
@@ -575,18 +563,18 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member -- called through the runtime client's structural interface
-  async getMultibranchScanLog(
+  getMultibranchScanLog(
     folderUrl: string,
     options?: JenkinsIndexingLogOptions
   ): Promise<JenkinsIndexingLog> {
     return this.indexingApi.getMultibranchScanLog(folderUrl, options);
   }
 
-  async scanMultibranch(folderUrl: string): Promise<ScanMultibranchResult> {
+  scanMultibranch(folderUrl: string): Promise<ScanMultibranchResult> {
     return this.jobsApi.scanMultibranch(folderUrl);
   }
 
-  async renameJob(jobUrl: string, newName: string): Promise<{ newUrl: string }> {
+  renameJob(jobUrl: string, newName: string): Promise<{ newUrl: string }> {
     return this.jobsApi.renameJob(jobUrl, newName);
   }
 
@@ -594,15 +582,11 @@ export class JenkinsClient
     await this.jobsApi.deleteJob(jobUrl);
   }
 
-  async copyJob(
-    parentUrl: string,
-    sourceName: string,
-    newName: string
-  ): Promise<{ newUrl: string }> {
+  copyJob(parentUrl: string, sourceName: string, newName: string): Promise<{ newUrl: string }> {
     return this.jobsApi.copyJob(parentUrl, sourceName, newName);
   }
 
-  async createItem(
+  createItem(
     kind: JenkinsModeCreateKind,
     parentUrl: string,
     newName: string
@@ -610,7 +594,7 @@ export class JenkinsClient
     return this.jobsApi.createItem(kind, parentUrl, newName);
   }
 
-  async createMultibranchPipeline(
+  createMultibranchPipeline(
     parentUrl: string,
     newName: string,
     options: JenkinsMultibranchCreateOptions
@@ -619,12 +603,12 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  async validateDeclarativeJenkinsfile(jenkinsfileText: string): Promise<string> {
+  validateDeclarativeJenkinsfile(jenkinsfileText: string): Promise<string> {
     return this.pipelineValidationApi.validateDeclarative(jenkinsfileText);
   }
 
   // fallow-ignore-next-line unused-class-member
-  async fetchPipelineSyntaxGdsl(): Promise<string> {
+  fetchPipelineSyntaxGdsl(): Promise<string> {
     return this.pipelineSyntaxApi.fetchGdsl();
   }
 }

@@ -54,22 +54,20 @@ function parseValue(tokenizer: GdslTokenizer): GdslValue {
   if (tokenizer.peek("number")) {
     return Number(tokenizer.next().value);
   }
-  if (tokenizer.peek("identifier")) {
-    const identifier = tokenizer.next().value;
-    if (identifier === "true") {
-      return true;
-    }
-    if (identifier === "false") {
-      return false;
+  const identifier = tokenizer.peek("identifier")?.value;
+  if (identifier !== undefined) {
+    if (identifier === "true" || identifier === "false") {
+      tokenizer.next();
+      return identifier === "true";
     }
     if (identifier === "null") {
+      tokenizer.next();
       return null;
     }
-    if (tokenizer.peek("(")) {
-      tokenizer.rewind();
+    if (tokenizer.peekAhead("(", 1)) {
       return parseCall(tokenizer);
     }
-    return identifier;
+    return tokenizer.next().value;
   }
   if (tokenizer.peek("[")) {
     return parseBracketValue(tokenizer);
@@ -109,12 +107,16 @@ function parseBracketValue(tokenizer: GdslTokenizer): GdslValue {
     return items.map((item) => item.value);
   }
 
-  const result: Record<string, GdslValue> = {};
-  for (const item of items) {
-    if (!item.name) {
+  return toNamedArgumentMap(items);
+}
+
+export function toNamedArgumentMap(args: GdslArgument[]): Record<string, GdslValue> {
+  const named: Record<string, GdslValue> = {};
+  for (const arg of args) {
+    if (!arg.name) {
       continue;
     }
-    result[item.name] = item.value;
+    named[arg.name] = arg.value;
   }
-  return result;
+  return named;
 }

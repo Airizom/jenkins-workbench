@@ -15,7 +15,10 @@ import { ConsoleOutputErrorNotice } from "../src/panels/buildDetails/webview/com
 import { ConsoleOutputViewport } from "../src/panels/buildDetails/webview/components/buildDetails/consoleOutput/ConsoleOutputViewport";
 import { buildConsoleTruncationNote } from "../src/panels/buildDetails/webview/components/buildDetails/consoleOutput/consoleOutputUtils";
 import { TestResultsToolbar } from "../src/panels/buildDetails/webview/components/buildDetails/testResults/TestResultsToolbar";
-import { resolveFailureBlocks } from "../src/panels/buildDetails/webview/components/buildDetails/testResults/testResultsUtils";
+import {
+  filterTestResults,
+  resolveFailureBlocks
+} from "../src/panels/buildDetails/webview/components/buildDetails/testResults/testResultsUtils";
 import { readConsoleScrollPosition } from "../src/panels/buildDetails/webview/hooks/useConsoleOutputScroll";
 import type { ConsoleSearchState } from "../src/panels/buildDetails/webview/hooks/useConsoleSearch";
 import { TooltipProvider } from "../src/panels/shared/webview/components/ui/tooltip";
@@ -367,6 +370,18 @@ describe("TestResultsToolbar", () => {
 
   it("shows progress on the output action while loading", () => {
     assert.match(render({ items: [], loading: true }), />Loading test output…</);
+  });
+});
+
+describe("filterTestResults", () => {
+  it("reuses the original array when no filters are active", () => {
+    const items: BuildTestResultsViewModel["items"] = [
+      { id: "1", name: "example", status: "passed", statusLabel: "Passed", canOpenSource: false }
+    ];
+    assert.strictEqual(filterTestResults(items, "all", ""), items);
+    assert.strictEqual(filterTestResults(items, "all", " \t "), items);
+    assert.deepEqual(filterTestResults(items, "failed", ""), []);
+    assert.deepEqual(filterTestResults(items, "all", "missing"), []);
   });
 });
 

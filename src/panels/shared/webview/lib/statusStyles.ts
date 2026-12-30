@@ -94,8 +94,8 @@ const BUILD_RESULT_STYLES: Record<BuildResultClassKey, BuildResultStyle> = {
 
 const NODE_STATUS_STYLES: Record<NodeStatusClass, NodeStatusStyle> = {
   online: {
-    badge: "border-success-border text-success-foreground bg-success-soft",
-    accent: "bg-success"
+    badge: BUILD_RESULT_STYLES.success.badge,
+    accent: BUILD_RESULT_STYLES.success.accent
   },
   // Online with no work in progress is healthy, so it stays neutral; amber is
   // reserved for nodes that were taken temporarily offline.
@@ -104,12 +104,12 @@ const NODE_STATUS_STYLES: Record<NodeStatusClass, NodeStatusStyle> = {
     accent: "bg-border-strong"
   },
   temporary: {
-    badge: "border-warning-border text-warning-foreground bg-warning-soft",
-    accent: "bg-warning"
+    badge: BUILD_RESULT_STYLES.unstable.badge,
+    accent: BUILD_RESULT_STYLES.unstable.accent
   },
   offline: {
-    badge: "border-failure-border text-failure-foreground bg-failure-soft",
-    accent: "bg-failure"
+    badge: BUILD_RESULT_STYLES.failure.badge,
+    accent: BUILD_RESULT_STYLES.failure.accent
   },
   unknown: {
     badge: "border-border text-foreground bg-muted",

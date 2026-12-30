@@ -197,7 +197,6 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
   };
 
   // Source Changes has independent loading, errors and retry controls.
-  const isLoading = SECTION_ORDER.some((id) => id !== "source" && model[id].status === "loading");
   // The console scan runs after the rest of the comparison and can take a while;
   // it must not lock Refresh or Swap (both restart it anyway).
   const actionsBusy =
@@ -205,7 +204,7 @@ export function BuildCompareApp({ initialState }: { initialState: BuildCompareVi
     SECTION_ORDER.some(
       (id) => id !== "source" && id !== "console" && model[id].status === "loading"
     );
-  const busy = isLoading || pending;
+  const busy = actionsBusy || model.console.status === "loading";
 
   const navItems: CompareSectionNavItem[] = SECTION_ORDER.map((id) => ({
     id: sectionAnchorId(id),

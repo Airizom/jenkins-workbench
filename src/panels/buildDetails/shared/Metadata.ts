@@ -1,4 +1,4 @@
-import { isPlainRecord } from "../../../shared/runtimeGuards";
+import { isNonNegativeSafeInteger, isPlainRecord } from "../../../shared/runtimeGuards";
 
 export const CAUSES_PER_PAGE = 25;
 
@@ -31,12 +31,8 @@ function isTargetId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 }
 
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function isOffset(value: unknown): value is number {
-  return isCount(value) && value % CAUSES_PER_PAGE === 0;
+  return isNonNegativeSafeInteger(value) && value % CAUSES_PER_PAGE === 0;
 }
 
 export function isMetadataRequest(value: unknown): value is MetadataRequest {
@@ -80,7 +76,7 @@ export function isMetadataModel(value: unknown): value is MetadataModel {
         (cause.source === undefined || isLink(cause.source))
     ) &&
     isOffset(value.causeOffset) &&
-    (value.causeCount === undefined || isCount(value.causeCount)) &&
+    (value.causeCount === undefined || isNonNegativeSafeInteger(value.causeCount)) &&
     isOptionalText(value.notice)
   );
 }

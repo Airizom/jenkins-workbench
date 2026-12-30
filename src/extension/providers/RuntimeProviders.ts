@@ -25,6 +25,7 @@ import { CurrentBranchTargetResolver } from "../../currentBranch/CurrentBranchTa
 import { CurrentBranchWorkflowService } from "../../currentBranch/CurrentBranchWorkflowService";
 import { HistoryBaselineResolver, HistoryBaselineStore } from "../../history/HistoryBaseline";
 import { HistoryService } from "../../history/HistoryService";
+import { isCurrentController } from "../../jenkins/JenkinsEnvironmentRef";
 import { JenkinsfileCompletionProvider } from "../../jenkinsfile/editor/JenkinsfileCompletionProvider";
 import { JenkinsfileDefinitionProvider } from "../../jenkinsfile/editor/JenkinsfileDefinitionProvider";
 import { JenkinsfileDocumentSymbolProvider } from "../../jenkinsfile/editor/JenkinsfileDocumentSymbolProvider";
@@ -39,7 +40,7 @@ import type { BuildCompareOptions } from "../../panels/buildCompare/BuildCompare
 import { BuildDetailsBackendAdapter } from "../../panels/buildDetails/BuildDetailsBackend";
 import { EnvironmentDiagnosticsPanelLauncher } from "../../panels/EnvironmentDiagnosticsPanel";
 import { JobHistoryPanelLauncher } from "../../panels/JobHistoryPanelLauncher";
-import { BuildInspectionBackendAdapter } from "../../panels/shared/backend/BuildInspectionBackend";
+import { createBuildInspectionBackend } from "../../panels/shared/backend/BuildInspectionBackend";
 import { JenkinsQueuePoller } from "../../queue/JenkinsQueuePoller";
 import { BuildManagementWorkflow } from "../../services/build/BuildManagementWorkflow";
 import { BuildCompletionTracker } from "../../services/buildFollow/BuildCompletionTracker";
@@ -163,10 +164,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     bulkActionService: (container) => {
       const service = new BulkActionService({
-        isCurrentController: (ref) =>
-          container
-            .get("environmentStore")
-            .isCurrentController(ref.scope, ref.environmentId, ref.url),
+        isCurrentController: (ref) => isCurrentController(container.get("environmentStore"), ref),
         dataService: container.get("dataService"),
         watchStore: container.get("watchStore"),
         pinStore: container.get("pinStore"),
@@ -344,8 +342,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
       const store = container.get("environmentStore");
       const tracker = new BuildCompletionTracker(container.get("dataService"), {
         ...container.get("followedBuildActions"),
-        isCurrentController: (ref) =>
-          store.isCurrentController(ref.scope, ref.environmentId, ref.url),
+        isCurrentController: (ref) => isCurrentController(store, ref),
         refreshEnvironment: (environmentId) =>
           container.get("refreshHost").fullEnvironmentRefresh({ environmentId })
       });
@@ -357,10 +354,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     buildManagementWorkflow: (container) =>
       new BuildManagementWorkflow({
-        isCurrentController: (ref) =>
-          container
-            .get("environmentStore")
-            .isCurrentController(ref.scope, ref.environmentId, ref.url),
+        isCurrentController: (ref) => isCurrentController(container.get("environmentStore"), ref),
         dataService: container.get("dataService"),
         refreshHost: container.get("refreshHost"),
         draftManager: container.get("buildDescriptionDraftManager"),
@@ -385,7 +379,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
           container
             .get("historyBaselineResolver")
             .resolveJob(environment, jobUrl, expectedBaseline),
-        backend: new BuildInspectionBackendAdapter(container.get("dataService")),
+        backend: createBuildInspectionBackend(container.get("dataService")),
         buildDetailsPanelLauncher: container.lazy("buildDetailsPanelLauncher"),
         getCompareOptions: options.buildCompareOptionsProvider,
         environmentStore: container.get("environmentStore"),
@@ -428,11 +422,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         container.get("statusNotifier"),
         {
           refreshWatchedJobs: async (environment, changes) => {
-            if (
-              container
-                .get("environmentStore")
-                .isCurrentController(environment.scope, environment.environmentId, environment.url)
-            ) {
+            if (isCurrentController(container.get("environmentStore"), environment)) {
               const tree: JenkinsWorkbenchTreeDataProvider = container.get("treeDataProvider");
               await tree.refreshWatchedJobs(environment, changes);
             }

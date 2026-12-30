@@ -1,6 +1,5 @@
 import * as vscode from "vscode";
 import {
-  type BuildResultClass,
   resolveBuildResultClass,
   resolveBuildResultLabel
 } from "../formatters/BuildStatusFormatters";
@@ -18,8 +17,6 @@ import { parseJobUrl } from "../jenkins/urls";
 import { resolveCustomBuildDisplayName } from "../shared/build/BuildDisplayName";
 import { resolveBuildElapsedMs } from "./BuildTiming";
 
-type NormalizedStatus = JobColorStatus;
-
 // Contributed in package.json `contributes.colors` so themes and
 // `workbench.colorCustomizations` recolor the tree and the panels together. The
 // webviews read the same colors as CSS variables (see `base.css` status tokens).
@@ -30,7 +27,7 @@ export const STATUS_RUNNING_THEME_COLOR = new vscode.ThemeColor("jenkinsWorkbenc
 // Builds that did not produce a result read as inactive, like other disabled UI.
 export const STATUS_INACTIVE_THEME_COLOR = new vscode.ThemeColor("disabledForeground");
 
-const STATUS_THEME_COLORS: Record<NormalizedStatus, vscode.ThemeColor | undefined> = {
+const STATUS_THEME_COLORS: Record<JobColorStatus, vscode.ThemeColor | undefined> = {
   success: STATUS_SUCCESS_THEME_COLOR,
   failed: STATUS_FAILURE_THEME_COLOR,
   unstable: STATUS_WARNING_THEME_COLOR,
@@ -214,32 +211,15 @@ export function formatQueueItemDescription(
   return parts.length > 0 ? parts.join(" • ") : undefined;
 }
 
-function resolveBuildStatus(build: JenkinsBuild): NormalizedStatus {
-  return mapBuildResultClassToTreeStatus(
-    resolveBuildResultClass(build.result, build.building),
-    build.result
-  );
-}
-
-function mapBuildResultClassToTreeStatus(
-  resultClass: BuildResultClass,
-  result?: string
-): NormalizedStatus {
-  switch (resultClass) {
-    case "success":
-      return "success";
-    case "failure":
-      return "failed";
-    case "unstable":
-      return "unstable";
-    case "aborted":
-      return "aborted";
-    case "running":
-      return "running";
-    case "neutral": {
-      return normalizeStatusToken(result) === "NOT_BUILT" ? "notBuilt" : "unknown";
-    }
+function resolveBuildStatus(build: JenkinsBuild): JobColorStatus {
+  const resultClass = resolveBuildResultClass(build.result, build.building);
+  if (resultClass === "failure") {
+    return "failed";
   }
+  if (resultClass === "neutral") {
+    return normalizeStatusToken(build.result) === "NOT_BUILT" ? "notBuilt" : "unknown";
+  }
+  return resultClass;
 }
 
 function formatDurationLabel(durationMs?: number): string | undefined {

@@ -153,6 +153,28 @@ export function failureEvidence(
   };
 }
 
+export function analyzeTransitions<T>(
+  samples: readonly T[],
+  normalize: (sample: T) => "passed" | "failed" | undefined
+) {
+  let previous: "passed" | "failed" | undefined;
+  let transitions = 0;
+  let segmentTransitions = 0;
+  let intermittent = false;
+  for (const sample of samples) {
+    const outcome = normalize(sample);
+    if (outcome === undefined) {
+      segmentTransitions = 0;
+    } else if (previous !== undefined && previous !== outcome) {
+      transitions++;
+      segmentTransitions++;
+      if (segmentTransitions >= 2) intermittent = true;
+    }
+    previous = outcome;
+  }
+  return { transitions, intermittent };
+}
+
 export function analyzeTests(builds: HistoryBuild[], maxTests = 5000): TestHistory[] {
   const identities = new Map<string, HistoryCase>();
   const failingKeys = new Set<string>();
@@ -187,24 +209,10 @@ export function analyzeTests(builds: HistoryBuild[], maxTests = 5000): TestHisto
         unavailable: 0,
         error: 0
       };
-      let previous: HistoryOutcome | undefined;
-      let transitions = 0;
-      let segmentTransitions = 0;
-      let intermittent = false;
-      for (const outcome of outcomes) {
+      const { transitions, intermittent } = analyzeTransitions(outcomes, (outcome) => {
         counts[outcome]++;
-        if (outcome !== "passed" && outcome !== "failed") {
-          previous = undefined;
-          segmentTransitions = 0;
-          continue;
-        }
-        if (previous && previous !== outcome) {
-          transitions++;
-          segmentTransitions++;
-          if (segmentTransitions >= 2) intermittent = true;
-        }
-        previous = outcome;
-      }
+        return outcome === "passed" || outcome === "failed" ? outcome : undefined;
+      });
       return {
         key: test.key,
         name: test.name,

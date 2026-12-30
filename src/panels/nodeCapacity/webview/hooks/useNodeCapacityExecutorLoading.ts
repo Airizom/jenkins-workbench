@@ -70,14 +70,10 @@ export function planExecutorLoads(
   refreshGeneration: number,
   snapshotId: string
 ): string[] {
-  const currentNodeUrls = new Set(nodes.map((node) => node.nodeUrl));
-  for (const nodeUrl of requestedKeys.keys()) {
-    if (!currentNodeUrls.has(nodeUrl)) {
-      requestedKeys.delete(nodeUrl);
-    }
-  }
+  const currentNodeUrls = new Set<string | undefined>();
   const nodeUrls = new Set<string>();
   for (const node of nodes) {
+    currentNodeUrls.add(node.nodeUrl);
     if (!node.nodeUrl || nodeUrls.has(node.nodeUrl)) {
       continue;
     }
@@ -93,6 +89,11 @@ export function planExecutorLoads(
     }
     requestedKeys.set(node.nodeUrl, key);
     nodeUrls.add(node.nodeUrl);
+  }
+  for (const nodeUrl of requestedKeys.keys()) {
+    if (!currentNodeUrls.has(nodeUrl)) {
+      requestedKeys.delete(nodeUrl);
+    }
   }
   return [...nodeUrls].sort();
 }

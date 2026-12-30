@@ -269,6 +269,13 @@ describe("ExecutorsTableCard", () => {
     assert.match(render([busy, free]), /<button[^>]*aria-label="Executor filter"/);
   });
 
+  it("counts busy executors without filtering the unfiltered table", () => {
+    const entries = [busy, free];
+    const filter = vi.spyOn(entries, "filter");
+    assert.match(render(entries), /1 busy/);
+    assert.equal(filter.mock.calls.length, 0);
+  });
+
   it("hides the filter when every executor is busy or every executor is free", () => {
     assert.doesNotMatch(render([free, { ...free, id: "2" }]), /Executor filter/);
     assert.doesNotMatch(render([busy]), /Executor filter/);
@@ -289,7 +296,7 @@ describe("ExecutorSlotGrid", () => {
         TooltipProvider,
         null,
         createElement(ExecutorSlotGrid, {
-          executors: [busy, free, { ...free, id: "2" }],
+          executors: [{ ...busy, workUrl: "https://jenkins/job/a/1/" }, free, { ...busy, id: "2" }],
           oneOffExecutors: [{ ...busy, id: "flyweight" }],
           isOffline: false,
           onOpenExternal: () => undefined,
@@ -297,8 +304,11 @@ describe("ExecutorSlotGrid", () => {
         })
       )
     );
-    assert.match(html, /aria-label="Executor slots: 1 busy, 2 idle"/);
+    assert.match(html, /aria-label="Executor slots: 2 busy, 1 idle"/);
     assert.match(html, /aria-label="One-off executors: 1 busy, 0 idle"/);
+    assert.match(html, /<button[^>]*aria-label="Executor #0: Busy\. Open in Jenkins\."/);
+    assert.match(html, /<span[^>]*role="img"[^>]*aria-label="Executor #1: Idle"/);
+    assert.match(html, /<span[^>]*role="img"[^>]*aria-label="flyweight: Busy"/);
     assert.match(html, />\+1</);
   });
 });

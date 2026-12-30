@@ -1,7 +1,11 @@
 import type { NodeAgentLogOptions, NodeAgentLogResult } from "../NodeManagement";
 import { buildActionUrl } from "../urls";
 import type { JenkinsClientContext } from "./JenkinsClientContext";
-import { parseHeaderBoolean, parseHeaderInteger } from "./JenkinsConsoleStream";
+import {
+  parseHeaderBoolean,
+  parseHeaderInteger,
+  TextTailByteCollector
+} from "./JenkinsConsoleStream";
 
 export const NODE_LOG_MAX_BYTES = 64 * 1024;
 const MAX_BATCHES_PER_READ = 4;
@@ -22,21 +26,12 @@ export class JenkinsNodeLogClient {
       throw new Error("Invalid agent-log byte offset.");
     }
     let nextStart = options.start ?? 0;
-    let retained: Buffer = Buffer.alloc(0);
+    const retained = new TextTailByteCollector(NODE_LOG_MAX_BYTES);
     let reset = false;
-    let truncated = false;
     let catchingUp = false;
     for (let batch = 0; batch < MAX_BATCHES_PER_READ; batch++) {
-      const chunk = await this.read(nodeUrl, nextStart, options.signal);
-      if (chunk.nextStart < nextStart) {
-        // Jenkins restarts from zero when the requested source cursor is beyond EOF.
-        retained = Buffer.alloc(0);
-        truncated = false;
-        reset = true;
-      }
-      if (retained.length + chunk.bytes.length > NODE_LOG_MAX_BYTES) truncated = true;
-      retained = retainTail(retained, chunk.bytes);
-      truncated ||= chunk.truncated;
+      const chunk = await this.read(nodeUrl, nextStart, retained, options.signal);
+      reset ||= chunk.nextStart < nextStart;
       const advanced = chunk.nextStart !== nextStart;
       nextStart = chunk.nextStart;
       if (!advanced || chunk.moreData !== true) {
@@ -48,10 +43,10 @@ export class JenkinsNodeLogClient {
       catchingUp = batch === MAX_BATCHES_PER_READ - 1;
     }
     return {
-      text: decodeTail(retained),
+      text: decodeTail(retained.collect()),
       nextStart,
       reset,
-      truncated,
+      truncated: retained.bytesReceived > NODE_LOG_MAX_BYTES,
       ...(catchingUp ? { catchingUp: true } : {})
     };
   }
@@ -59,8 +54,9 @@ export class JenkinsNodeLogClient {
   private async read(
     nodeUrl: string,
     start: number,
+    retained: TextTailByteCollector,
     signal?: AbortSignal
-  ): Promise<{ bytes: Buffer; nextStart: number; moreData?: boolean; truncated: boolean }> {
+  ): Promise<{ nextStart: number; moreData?: boolean }> {
     signal?.throwIfAborted();
     const response = await this.context.requestStream(this.url(nodeUrl, start), { signal });
     const abort = () => response.abort();
@@ -71,25 +67,18 @@ export class JenkinsNodeLogClient {
       if (!Number.isSafeInteger(nextStart) || nextStart < 0) {
         throw new Error("Jenkins did not provide a valid agent-log byte offset.");
       }
-      let bytes: Buffer = Buffer.alloc(0);
-      let truncated = false;
+      // Jenkins restarts from zero when the requested source cursor is beyond EOF.
+      if (nextStart < start) retained.reset();
       // Drain the full server batch before accepting its cursor. Jenkins does
       // not expose a cursor for a partial response; only retained memory is capped.
       for await (const chunk of response.stream as AsyncIterable<Uint8Array | string>) {
         signal?.throwIfAborted();
-        const incoming =
-          typeof chunk === "string"
-            ? Buffer.from(chunk)
-            : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-        if (bytes.length + incoming.length > NODE_LOG_MAX_BYTES) truncated = true;
-        bytes = retainTail(bytes, incoming);
+        retained.append(chunk);
       }
       signal?.throwIfAborted();
       return {
-        bytes,
         nextStart,
-        moreData: parseHeaderBoolean(response.headers["x-more-data"]),
-        truncated
+        moreData: parseHeaderBoolean(response.headers["x-more-data"])
       };
     } catch (error) {
       response.abort();
@@ -104,14 +93,6 @@ export class JenkinsNodeLogClient {
     url.searchParams.set("start", String(start));
     return url.toString();
   }
-}
-
-function retainTail(previous: Buffer, incoming: Buffer): Buffer {
-  if (incoming.length >= NODE_LOG_MAX_BYTES) {
-    return Buffer.from(incoming.subarray(incoming.length - NODE_LOG_MAX_BYTES));
-  }
-  const keepFrom = Math.max(0, previous.length + incoming.length - NODE_LOG_MAX_BYTES);
-  return Buffer.concat([previous.subarray(keepFrom), incoming]);
 }
 
 function decodeTail(bytes: Buffer): string {

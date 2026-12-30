@@ -13,6 +13,7 @@ export function filterCommits(commits: SourceCommit[], query: string) {
 
 export function filterFiles(files: SourceFile[], query: string, status: string) {
   const needle = query.trim().toLowerCase();
+  if (status === "all" && !needle) return files;
   return files.filter(
     (file) =>
       (status === "all" || status === file.status) &&

@@ -80,6 +80,10 @@ export function readGdslString(
   text: string,
   start: number
 ): { value: string; end: number; terminated: boolean } {
+  return scanGdslString(text, start, true);
+}
+
+function scanGdslString(text: string, start: number, decode: boolean) {
   const quote = text[start];
   const triple = text[start + 1] === quote && text[start + 2] === quote;
   let index = start + (triple ? 3 : 1);
@@ -87,6 +91,11 @@ export function readGdslString(
 
   while (index < text.length) {
     if (!triple && text[index] === "\\") {
+      if (!decode) {
+        // Any following Unicode hex digits are safe to scan as ordinary text.
+        index += 2;
+        continue;
+      }
       const escaped = text[index + 1] ?? "";
       const unicodeDigits = text.slice(index + 2, index + 6);
       if (escaped === "u" && /^[0-9a-fA-F]{4}$/.test(unicodeDigits)) {
@@ -108,7 +117,9 @@ export function readGdslString(
         terminated: true
       };
     }
-    value += text[index];
+    if (decode) {
+      value += text[index];
+    }
     index += 1;
   }
 
@@ -120,7 +131,7 @@ export function readGdslString(
 }
 
 export function skipString(text: string, start: number): number {
-  return readGdslString(text, start).end;
+  return scanGdslString(text, start, false).end;
 }
 
 function skipLineComment(text: string, start: number): number {

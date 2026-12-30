@@ -10,27 +10,12 @@ export function getFiniteNumberConfigValue(
   return Number.isFinite(value) ? value : defaultValue;
 }
 
-export function getBoundedIntegerConfigValue(
-  config: vscode.WorkspaceConfiguration,
-  key: string,
-  defaultValue: number,
-  minimumValue: number
-): number {
-  return getClampedIntegerConfigValue(
-    config,
-    key,
-    defaultValue,
-    minimumValue,
-    Number.POSITIVE_INFINITY
-  );
-}
-
 export function getClampedIntegerConfigValue(
   config: vscode.WorkspaceConfiguration,
   key: string,
   defaultValue: number,
   minimumValue: number,
-  maximumValue: number
+  maximumValue = Number.POSITIVE_INFINITY
 ): number {
   const value = config.get<number>(key, defaultValue);
   if (!Number.isFinite(value)) {

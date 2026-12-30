@@ -73,7 +73,6 @@ export class ArtifactPreviewProvider implements vscode.FileSystemProvider, vscod
     if (retainedBytes + data.byteLength > this.maxTotalBytes) {
       throw new ArtifactPreviewCacheLimitError(data.byteLength, this.maxTotalBytes, retainedBytes);
     }
-    this.evictIfNeeded(now, undefined, data.byteLength);
 
     const id = this.createId();
     const entry: ArtifactPreviewEntry = {
@@ -188,11 +187,7 @@ export class ArtifactPreviewProvider implements vscode.FileSystemProvider, vscod
   }
 
   private getEntry(uri: vscode.Uri): ArtifactPreviewEntry {
-    const id = this.getPathParts(uri)[0];
-    if (!id) {
-      throw vscode.FileSystemError.FileNotFound(uri);
-    }
-    const entry = this.entries.get(id);
+    const entry = this.tryGetEntry(uri);
     if (!entry) {
       throw vscode.FileSystemError.FileNotFound(uri);
     }

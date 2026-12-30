@@ -85,11 +85,8 @@ export class BuildDetailsDiagnosticConsoleSync {
       syncGeneration: this.syncGeneration
     };
     const sync = () => this.performSync(operation, textRange, appendedTextRange);
-    const queued = this.syncQueue.then(sync, sync);
-    this.syncQueue = queued.then(
-      () => undefined,
-      () => undefined
-    );
+    const queued = this.syncQueue.then(sync);
+    this.syncQueue = queued.catch(() => undefined);
     return queued;
   }
 
@@ -103,7 +100,9 @@ export class BuildDetailsDiagnosticConsoleSync {
     }
     const range = this.resolveRange(textRange, appendedTextRange);
     if (range.end === range.start) {
-      this.applyEmptySync(range.append);
+      if (!range.append) {
+        this.applySuccessfulSync("", false);
+      }
       return;
     }
     try {
@@ -139,15 +138,6 @@ export class BuildDetailsDiagnosticConsoleSync {
       operation.syncGeneration === this.syncGeneration &&
       this.options.isLoadTokenCurrent(operation.loadToken)
     );
-  }
-
-  private applyEmptySync(append: boolean): void {
-    if (append) {
-      return;
-    }
-    this.applyText("");
-    this.textSynchronized = true;
-    this.options.onTextChanged?.();
   }
 
   private applySuccessfulSync(text: string, append: boolean): void {

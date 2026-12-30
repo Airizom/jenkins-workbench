@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import type { EnvironmentScopedRefreshHost } from "../../extension/ExtensionRefreshHost";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import { DraftEditorService } from "../../services/DraftEditorService";
-import { resolveDraftForSubmit } from "../../services/DraftSubmitTarget";
+import { canCloseSubmittedDraft, resolveDraftForSubmit } from "../../services/DraftSubmitTarget";
 import type { JobConfigDraft, JobConfigDraftManager } from "../../services/JobConfigDraftManager";
 import type { JobConfigPreviewer } from "../../ui/JobConfigPreviewer";
 import { formatActionError, getTreeItemLabel, requireSelection } from "../CommandUtils";
@@ -169,9 +169,9 @@ export class JobConfigUpdateWorkflow {
       );
       draft.lastSubmittedXml = uploadXml;
       refreshHost.fullEnvironmentRefresh({ environmentId: draft.environment.environmentId });
-      if (document.getText() !== uploadXml) {
+      if (!(await canCloseSubmittedDraft(document, uploadXml))) {
         void vscode.window.showInformationMessage(
-          `Updated config.xml for ${draft.label}. Newer edits remain open for another submission.`
+          `Updated config.xml for ${draft.label}. The draft was left open for review.`
         );
         return;
       }

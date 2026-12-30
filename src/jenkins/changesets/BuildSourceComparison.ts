@@ -5,7 +5,7 @@ import {
   normalizeRepositoryUrl
 } from "../JenkinsRevisionEvidence";
 import type { JenkinsBuildDetails, JenkinsGitBuildDataAction } from "../types";
-import { sourceCheckouts } from "./BuildSource";
+import { projectCheckout } from "./BuildSource";
 
 interface TestedCheckout {
   sha: string;
@@ -99,18 +99,12 @@ function recordOwner(snapshot: SourceSnapshot, sha: string, repository: string |
   snapshot.owners.set(sha, owners);
 }
 
-function collectCheckouts(
-  snapshot: SourceSnapshot,
-  build: JenkinsBuildDetails,
-  actions: JenkinsGitBuildDataAction[]
-) {
-  const raw = actions
-    .filter((action) => action.lastBuiltRevision || Array.isArray(action.remoteUrls))
-    .map((action) => ({ ...action, revision: undefined }));
-  const rows = sourceCheckouts({ ...build, actions: raw });
+function groupCheckouts(snapshot: SourceSnapshot, actions: JenkinsGitBuildDataAction[]) {
   const groups = new Map<string, JenkinsGitBuildDataAction[]>();
   const disputed = new Set<string>();
-  for (const [index, row] of rows.entries()) {
+  for (const action of actions) {
+    const row = projectCheckout(action);
+    if (!row) continue;
     const repository = row.repository;
     if (row.revision) recordOwner(snapshot, row.revision, repository);
     if (!repository) {
@@ -119,13 +113,23 @@ function collectCheckouts(
           ? "A checkout has ambiguous or malformed remotes."
           : "A checkout has no repository identity."
       );
-      disputeRemotes(raw[index], disputed);
+      disputeRemotes(action, disputed);
       continue;
     }
     const group = groups.get(repository) ?? [];
-    group.push(raw[index]);
+    // Assess checkout evidence separately from any SCM revision on a mixed action.
+    group.push(action.revision ? { ...action, revision: undefined } : action);
     groups.set(repository, group);
   }
+  return { groups, disputed };
+}
+
+function collectCheckouts(
+  snapshot: SourceSnapshot,
+  build: JenkinsBuildDetails,
+  actions: JenkinsGitBuildDataAction[]
+) {
+  const { groups, disputed } = groupCheckouts(snapshot, actions);
   for (const [repository, group] of groups) {
     const assessment = assessBuildRevision({ ...build, actions: group }, [repository]);
     const sha = assessment.kind === "verified" && assessment.evidence.checkoutRevision;

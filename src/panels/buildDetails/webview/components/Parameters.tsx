@@ -15,6 +15,7 @@ import {
   type ParametersModel,
   type ParametersRequest
 } from "../../shared/Parameters";
+import { OffsetPagination } from "./OffsetPagination";
 
 type Props = SectionProps<ParametersModel, ParametersRequest>;
 
@@ -95,31 +96,14 @@ export function ParameterResults({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <span role="status">
-          {matched
-            ? `${offset + 1}–${offset + items.length} of ${matched}`
-            : "No matching parameters"}
-        </span>
-        {matched > PARAMETERS_PAGE_SIZE ? (
-          <>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!offset}
-              onClick={() => showPage(offset - PARAMETERS_PAGE_SIZE)}
-            >
-              Previous
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={offset + items.length >= matched}
-              onClick={() => showPage(offset + PARAMETERS_PAGE_SIZE)}
-            >
-              Next
-            </Button>
-          </>
-        ) : null}
+        <OffsetPagination
+          offset={offset}
+          count={items.length}
+          total={matched}
+          pageSize={PARAMETERS_PAGE_SIZE}
+          emptyMessage="No matching parameters"
+          onPage={showPage}
+        />
       </div>
       <dl className="space-y-3">
         {items.map((item) => (

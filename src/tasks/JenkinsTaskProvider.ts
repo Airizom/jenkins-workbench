@@ -3,6 +3,7 @@ import { getExtensionConfiguration, getJobSearchTuningOptions } from "../extensi
 import type { FullEnvironmentRefreshHost } from "../extension/ExtensionRefreshHost";
 import type { JenkinsDataService, JobSearchEntry } from "../jenkins/JenkinsDataService";
 import { toJenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import { decodeJenkinsJobName } from "../jenkins/JenkinsJobNames";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { JenkinsTaskTerminal } from "./JenkinsTaskTerminal";
 import {
@@ -116,7 +117,7 @@ export class JenkinsTaskProvider implements vscode.TaskProvider {
       jobUrl: jobUrlDefinition.length > 0 ? jobUrlDefinition : normalizedJob.jobUrl
     };
 
-    const name = entry.fullName.length > 0 ? entry.fullName : entry.name;
+    const name = decodeJenkinsJobName(entry.fullName || entry.name);
     const task = this.createTask(definition, scope, name);
     task.detail = `Environment: ${environmentUrl}`;
     return task;

@@ -59,6 +59,32 @@ function starts(requests: { mock: { calls: [string][] } }): number[] {
 }
 
 describe("bounded progressive agent log", () => {
+  it("retains the final 64 KiB across repeated wraps and oversized chunks", async () => {
+    const small = Array.from({ length: 2048 }, (_, i) => Buffer.alloc(1024, 65 + (i % 26)));
+    const oversized = Buffer.alloc(NODE_LOG_MAX_BYTES + 17, "abcdefg");
+    for (const chunks of [
+      small,
+      [...small, Buffer.from("end")],
+      [oversized, ...small.slice(0, 63)]
+    ]) {
+      const body = Buffer.concat(chunks);
+      const { log, requestStream } = createLog("");
+      requestStream.mockResolvedValueOnce({
+        stream: Readable.from(chunks),
+        headers: {
+          "x-text-size": String(body.length),
+          "x-more-data": "false",
+          "content-length": String(body.length)
+        },
+        abort: vi.fn()
+      });
+      const result = await log.getLog(nodeUrl);
+      assert.equal(result.text, body.subarray(-NODE_LOG_MAX_BYTES).toString());
+      assert.equal(result.truncated, true);
+      assert.equal(result.nextStart, body.length);
+    }
+  });
+
   it("drains a complete response while retaining only recent output and never seeks using HEAD", async () => {
     const text = `${"x".repeat(NODE_LOG_MAX_BYTES)}tail`;
     const { log, requestStream, requestHeaders } = createLog(text);

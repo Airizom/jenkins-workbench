@@ -234,6 +234,21 @@ describe("bulk target resolution", () => {
     }
   );
 
+  it("keeps overlapping job aliases once in first-seen order", () => {
+    const jobUrl = "https://ci.example/job/demo/";
+    const item = { environment, jobUrl, label: "demo" };
+    const first = "https://legacy.example/job/demo/";
+    const second = "https://ci.example/view/main/job/demo/";
+    const { targets } = resolveBulkActionTargets("unpin", [
+      { picked: "job", item: { ...item, aliases: [first, jobUrl] } },
+      { picked: "job", item: { ...item, aliases: [second, first] } },
+      { picked: "job", item: { ...item, aliases: [first, second] } }
+    ]);
+    assert.equal(targets.length, 1);
+    assert.equal(targets[0].kind, "job");
+    assert.deepEqual(targets[0].aliases, [jobUrl, first, second]);
+  });
+
   it("merges every raw alias and permits stale pins only for unpinning", () => {
     const stale = Object.assign(Object.create(StalePinnedJobTreeItem.prototype), {
       environment,

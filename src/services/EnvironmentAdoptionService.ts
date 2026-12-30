@@ -309,10 +309,7 @@ export class EnvironmentAdoptionService {
       // declaration that was matched may be acknowledged, and rollback must restore the old value.
       const acknowledgment = await this.acknowledgeMatchedDeclaration(declared);
       if (!acknowledgment) {
-        const rolledBack = await this.rollBack(copies, []);
-        return rolledBack.status === "failed" && rolledBack.rollbackFailures.length > 0
-          ? rolledBack
-          : { status: "unavailable" };
+        return this.rollBackUnavailable(copies);
       }
       copies.push(acknowledgment);
     } catch (error) {
@@ -321,10 +318,7 @@ export class EnvironmentAdoptionService {
 
     // An edit that landed while copying (e.g. a new URL) must not be linked or removed.
     if (!(await this.resolveCurrent(candidate))) {
-      const rolledBack = await this.rollBack(copies, []);
-      return rolledBack.status === "failed" && rolledBack.rollbackFailures.length > 0
-        ? rolledBack
-        : { status: "unavailable" };
+      return this.rollBackUnavailable(copies);
     }
 
     const cleanup = await this.removeManualEnvironment(candidate, copies, from);
@@ -479,10 +473,17 @@ export class EnvironmentAdoptionService {
     };
   }
 
+  private async rollBackUnavailable(
+    copies: readonly EnvironmentRecordsCopy[]
+  ): Promise<AdoptionResult> {
+    const result = await this.rollBack(copies, []);
+    return result.rollbackFailures.length > 0 ? result : { status: "unavailable" };
+  }
+
   private async rollBack(
     copies: readonly EnvironmentRecordsCopy[],
     failures: Error[]
-  ): Promise<AdoptionResult> {
+  ): Promise<Extract<AdoptionResult, { status: "failed" }>> {
     const results = await Promise.allSettled(copies.map(async (copy) => copy.undo()));
     const rollbackFailures = results.flatMap((result) =>
       result.status === "rejected" ? [toError(result.reason)] : []

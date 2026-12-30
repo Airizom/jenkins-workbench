@@ -91,6 +91,26 @@ it("ignores completion of a source that was already replaced", () => {
   assert.equal(secondSource.disposeCalled, true);
 });
 
+it("cancels and disposes each active validation once across repeated clears", () => {
+  const store = new JenkinsfileValidationStateStore();
+  const sources = ["a", "b"].map((folder) => {
+    const document = createDocument(`/workspace/${folder}/Jenkinsfile`);
+    const { tokenSource } = store.beginChangeValidation(document);
+    return {
+      cancel: vi.spyOn(tokenSource, "cancel"),
+      dispose: vi.spyOn(tokenSource, "dispose")
+    };
+  });
+
+  store.clearAll();
+  store.clearAll();
+
+  for (const source of sources) {
+    assert.equal(source.cancel.mock.calls.length, 1);
+    assert.equal(source.dispose.mock.calls.length, 1);
+  }
+});
+
 it("keeps change validations for different documents independent", () => {
   const store = new JenkinsfileValidationStateStore();
   const documentA = createDocument("/workspace/a/Jenkinsfile");

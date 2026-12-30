@@ -41,7 +41,11 @@ export class TreeJobCollectionChildrenLoader {
     const parentFolder =
       jobCollectionElement instanceof JenkinsFolderTreeItem ? jobCollectionElement : undefined;
     return await this.cacheManager.getOrLoadChildren(
-      this.buildJobCollectionChildrenKey(jobCollectionElement.environment, request),
+      buildJobCollectionChildrenKey(
+        this.buildChildrenKey,
+        jobCollectionElement.environment,
+        request
+      ),
       jobCollectionElement,
       (isCurrentLoad) =>
         this.loadJobsForCollection(jobCollectionElement.environment, request, isCurrentLoad, {
@@ -58,7 +62,8 @@ export class TreeJobCollectionChildrenLoader {
     }
 
     this.cacheManager.clearChildrenCache(
-      this.buildJobCollectionChildrenKey(
+      buildJobCollectionChildrenKey(
+        this.buildChildrenKey,
         jobCollectionElement.environment,
         getJobCollectionRequest(jobCollectionElement)
       )
@@ -159,12 +164,5 @@ export class TreeJobCollectionChildrenLoader {
         }
       }
     );
-  }
-
-  private buildJobCollectionChildrenKey(
-    environment: JenkinsEnvironmentRef,
-    request: TreeJobCollectionRequest
-  ): string {
-    return buildJobCollectionChildrenKey(this.buildChildrenKey, environment, request);
   }
 }

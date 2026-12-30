@@ -159,12 +159,7 @@ export interface JobPathSegment {
   kind: JenkinsJobKind;
 }
 
-export interface JobSearchEntry {
-  name: string;
-  url: string;
-  color?: string;
-  buildable?: boolean;
-  kind: JenkinsJobKind;
+export interface JobSearchEntry extends JenkinsJobInfo {
   fullName: string;
   path: JobPathSegment[];
 }

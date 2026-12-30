@@ -60,6 +60,15 @@ describe("shared status badges", () => {
     assert.match(html, /border-success-border/);
   });
 
+  it.each([
+    ["online", "success"],
+    ["temporary", "unstable"],
+    ["offline", "failure"]
+  ] as const)("matches the %s node badge and accent to %s builds", (status, result) => {
+    const { badge, accent } = resolveBuildResultStyle(result);
+    assert.deepEqual(resolveNodeStatusStyle(status), { badge, accent });
+  });
+
   it("renders node status classes through the shared badge", () => {
     const html = renderToStaticMarkup(
       createElement(ToneBadge, {

@@ -49,12 +49,7 @@ function mapStage(
 ): PipelineStage {
   const key = buildStageKey(stage.id ?? stage.name ?? "stage", index, parentKey);
   const steps = getStageSteps(stage);
-  const branches = pickFirstNonEmptyArray(
-    markIncomplete,
-    stage.parallelStages,
-    stage.branches,
-    stage.children
-  );
+  const branches = getStageBranches(stage, markIncomplete);
   return {
     key,
     nodeId: normalizeText(stage.id),
@@ -95,6 +90,13 @@ function getStageSteps(stage: JenkinsWorkflowStage): JenkinsWorkflowStep[] {
   return pickFirstNonEmptyArray(undefined, stage.stageFlowNodes, stage.steps);
 }
 
+function getStageBranches(
+  stage: JenkinsWorkflowStage,
+  onMalformed?: () => void
+): JenkinsWorkflowStage[] {
+  return pickFirstNonEmptyArray(onMalformed, stage.parallelStages, stage.branches, stage.children);
+}
+
 function pickFirstNonEmptyArray<T>(
   onMalformed: (() => void) | undefined,
   ...candidates: Array<T[] | undefined>
@@ -126,12 +128,7 @@ function buildStageKey(base: string, index: number, parentKey?: string): string 
 export function workflowChildNodeIds(node: JenkinsWorkflowStage): string[] {
   const ids: string[] = [];
   function visit(parent: JenkinsWorkflowStage) {
-    const branches = pickFirstNonEmptyArray(
-      undefined,
-      parent.parallelStages,
-      parent.branches,
-      parent.children
-    );
+    const branches = getStageBranches(parent);
     for (const child of [...getStageSteps(parent), ...branches]) {
       const id = normalizeText(child.id);
       if (id) ids.push(id);

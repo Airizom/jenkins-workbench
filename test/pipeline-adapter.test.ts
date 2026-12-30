@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { toPipelineRun } from "../src/jenkins/pipeline/JenkinsPipelineAdapter";
+import {
+  toPipelineRun,
+  workflowChildNodeIds
+} from "../src/jenkins/pipeline/JenkinsPipelineAdapter";
 import type { JenkinsWorkflowRun } from "../src/jenkins/types";
 
 function buildWorkflowRun(stepDuration: {
@@ -25,6 +28,21 @@ function buildWorkflowRun(stepDuration: {
 }
 
 describe("JenkinsPipelineAdapter", () => {
+  it("uses the same branch precedence for mapped stages and descendant IDs", () => {
+    const stage = {
+      parallelStages: [null as never, { id: "1" }],
+      branches: [{ id: "2" }],
+      children: [{ id: "3" }]
+    };
+    const run = toPipelineRun({ stages: [stage] });
+    assert.equal(run?.incomplete, true);
+    assert.deepEqual(
+      run?.stages[0].parallelBranches.map((branch) => branch.nodeId),
+      ["1"]
+    );
+    assert.deepEqual(workflowChildNodeIds(stage), ["1"]);
+  });
+
   it("preserves timing-only runs and distinct parallel branch and step timings", () => {
     const times = {
       startTimeMillis: 10,

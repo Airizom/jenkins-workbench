@@ -163,14 +163,18 @@ const readProductionTree = (allowExtraneous = false) => {
     tree.problems.length > 0 &&
     tree.problems.every(
       (problem) => typeof problem === "string" && problem.startsWith("extraneous:")
-    ) &&
-    collectExtraneousPaths(tree, []).length > 0;
+    );
 
   if (result.status !== 0 && !recoverable) {
     throw failure();
   }
 
-  return tree;
+  const extraneousPaths = allowExtraneous ? collectExtraneousPaths(tree, []) : [];
+  if (recoverable && extraneousPaths.length === 0) {
+    throw failure();
+  }
+
+  return { tree, extraneousPaths };
 };
 
 const collectExtraneousPaths = (node, paths) => {
@@ -189,7 +193,8 @@ const collectExtraneousPaths = (node, paths) => {
 // wasm32 optional packages as extraneous. vsce ships anything npm lists, so
 // remove them first; by definition nothing installed depends on them.
 const removeExtraneousPackages = async () => {
-  for (const extraneousPath of collectExtraneousPaths(readProductionTree(true), [])) {
+  const { extraneousPaths } = readProductionTree(true);
+  for (const extraneousPath of extraneousPaths) {
     console.log(`Removing extraneous ${path.relative(process.cwd(), extraneousPath)}`);
     await rm(extraneousPath, { recursive: true, force: true });
   }
@@ -201,7 +206,7 @@ const removeExtraneousPackages = async () => {
  * (activation fails) and no development or publishing tooling (bloat).
  */
 const verifyPackagedDependencies = () => {
-  const expected = collectProductionDirs(readProductionTree(), new Set());
+  const expected = collectProductionDirs(readProductionTree().tree, new Set());
   const packaged = new Set(
     capture(toolPath("vsce"), ["ls"])
       .split(/\r?\n/)

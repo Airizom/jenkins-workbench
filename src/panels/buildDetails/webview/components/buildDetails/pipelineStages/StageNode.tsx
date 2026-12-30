@@ -17,30 +17,16 @@ import type {
   PipelineStageViewModel
 } from "../../../../shared/BuildDetailsContracts";
 import { BranchCard } from "./BranchCard";
-import { EmptyStepsMessage } from "./EmptyStepsMessage";
 import { getStageIcon } from "./PipelineStageIcons";
 import { StepsList } from "./StepsList";
 import { StepsVisibilityToggle } from "./StepsVisibilityToggle";
 import { describeStageMeta, isStageNotRun } from "./stageMeta";
 export function StageNode({
   stageId,
-  expandedPath,
-  stage,
-  showAll,
   isLast,
-  onRestartStage,
-  onSelectPipelineLog,
-  onShowAllChange
-}: {
-  stageId: string;
-  stage: PipelineStageViewModel;
-  expandedPath?: PipelineStageViewModel[];
-  showAll: boolean;
-  isLast: boolean;
-  onRestartStage: (stageName: string) => void;
-  onSelectPipelineLog: (target: PipelineLogTargetViewModel) => void;
-  onShowAllChange: (next: boolean) => void;
-}) {
+  ...detailsProps
+}: StageDetailsProps & { stageId: string; isLast: boolean }) {
+  const { stage } = detailsProps;
   const stageIcon = getStageIcon(stage.statusClass);
   const nodeStyle = resolveBuildResultStageNodeClass(stage.statusClass);
   const connectorColor = resolveBuildResultStyle(stage.statusClass).connectorColor;
@@ -95,14 +81,7 @@ export function StageNode({
             </AccordionTrigger>
 
             <AccordionContent>
-              <StageDetails
-                stage={stage}
-                expandedPath={expandedPath}
-                showAll={showAll}
-                onRestartStage={onRestartStage}
-                onSelectPipelineLog={onSelectPipelineLog}
-                onShowAllChange={onShowAllChange}
-              />
+              <StageDetails {...detailsProps} />
             </AccordionContent>
           </div>
         </AccordionItem>
@@ -124,7 +103,6 @@ function StageDetails(props: StageDetailsProps) {
   const { stage, showAll, onSelectPipelineLog } = props;
   const hasBranches = stage.parallelBranches.length > 0;
   const hasDirectSteps = stage.stepsAll.length > 0;
-  const steps = showAll ? stage.stepsAll : stage.stepsFailedOnly;
   return (
     <div className="border-t border-border px-3 py-2.5 space-y-2.5">
       <StageToolbar {...props} />
@@ -150,11 +128,7 @@ function StageDetails(props: StageDetailsProps) {
           <div className="text-caption font-medium text-muted-foreground">
             {showAll ? "Steps" : "Failed steps"}
           </div>
-          {steps.length > 0 ? (
-            <StepsList steps={steps} onSelectPipelineLog={onSelectPipelineLog} />
-          ) : (
-            <EmptyStepsMessage showAll={showAll} />
-          )}
+          <StepsList stage={stage} showAll={showAll} onSelectPipelineLog={onSelectPipelineLog} />
         </div>
       ) : null}
 

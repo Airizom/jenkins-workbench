@@ -1,6 +1,7 @@
 import { normalizeJenkinsUrlForComparison, stripUrlCredentials } from "../jenkins/urls";
 import type { PipelineNodeSelection } from "../panels/BuildDetailsPanelLauncher";
 import {
+  DEEP_LINK_NODE_KEYS,
   encodeDeepLinkPayload,
   encodePayloadRecord,
   parseDeepLinkPayload,
@@ -82,12 +83,7 @@ export type WorkbenchDeepLinkResult =
     }
   | { ok: false; message: string };
 
-const DEEP_LINK_QUERY_KEYS: ReadonlySet<string> = new Set([
-  "url",
-  "nodeId",
-  "nodeKind",
-  "nodeName"
-]);
+const DEEP_LINK_QUERY_KEYS: ReadonlySet<string> = new Set(["url", ...DEEP_LINK_NODE_KEYS]);
 
 /**
  * Decodes a deep link from its action (first path segment) and its query as vscode.Uri exposes

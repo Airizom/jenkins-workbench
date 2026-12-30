@@ -458,6 +458,43 @@ describe("declarative grammar completion", () => {
 });
 
 describe("grammar helpers", () => {
+  it("keeps when conditions and parameter directives repeatable", () => {
+    const conditions = resolveDeclarativeGrammar("allOf", ["when", "allOf"])?.entries;
+    const parameters = resolveDeclarativeGrammar("parameters", ["parameters"])?.entries;
+    assert.ok(conditions?.length && parameters?.length);
+    for (const entry of conditions) {
+      assert.equal(entry.kind, "condition");
+      assert.equal(entry.singleton, false);
+    }
+    for (const entry of parameters) {
+      assert.equal(entry.kind, "directive");
+      assert.equal(entry.singleton, false);
+    }
+  });
+
+  it("preserves indentation and placeholders in nested snippets", () => {
+    function snippet(context: string, name: string) {
+      return resolveDeclarativeGrammar(context, [])?.entries.find((entry) => entry.name === name)
+        ?.snippet;
+    }
+
+    for (const name of ["stages", "parallel"]) {
+      assert.equal(
+        snippet("stage", name),
+        `${name} {\n\tstage('\${1:Name}') {\n\t\tsteps {\n\t\t\t$0\n\t\t}\n\t}\n}`
+      );
+    }
+    assert.equal(
+      snippet("matrix", "axes"),
+      "axes {\n\taxis {\n\t\tname '${1:AXIS}'\n\t\tvalues ${2:'a', 'b'}\n\t}\n}"
+    );
+    assert.equal(
+      snippet("matrix", "excludes"),
+      "excludes {\n\texclude {\n\t\taxis {\n\t\t\tname '${1:AXIS}'\n\t\t\tvalues ${2:'a'}\n\t\t}\n\t}\n}"
+    );
+    assert.equal(snippet("pipeline", "post"), "post {\n\t${1:always} {\n\t\t$0\n\t}\n}");
+  });
+
   it("detects strings and comments while treating interpolation as code", () => {
     const at = (source: string) => {
       const offset = source.indexOf("|");

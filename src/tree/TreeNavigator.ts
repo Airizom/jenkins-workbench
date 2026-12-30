@@ -19,6 +19,15 @@ export interface TreeBuildRevealTarget {
 
 export type TreeBuildResolution = BuildTreeItem | "history-limit" | "missing-build";
 
+export function toBuildSourceObservation(row: BuildTreeItem) {
+  return {
+    number: row.buildNumber,
+    queueId: row.queueId,
+    building: row.isBuilding,
+    result: row.result
+  };
+}
+
 export interface JenkinsTreeRevealProvider {
   resolveJobElement(
     environment: JenkinsEnvironmentRef,
@@ -68,13 +77,7 @@ export class DefaultJenkinsTreeNavigator implements JenkinsTreeNavigator {
     // pages are loading. A cached row cannot override that newer evidence.
     if (
       typeof resolved === "string" ||
-      (active.evidence &&
-        !observeBuildSource(active.evidence, {
-          number: resolved.buildNumber,
-          queueId: resolved.queueId,
-          building: resolved.isBuilding,
-          result: resolved.result
-        }))
+      (active.evidence && !observeBuildSource(active.evidence, toBuildSourceObservation(resolved)))
     ) {
       await this.treeView.reveal(job, { select: true, focus: true, expand: true });
       return typeof resolved === "string" ? resolved : "missing-build";

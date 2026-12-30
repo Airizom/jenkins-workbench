@@ -11,52 +11,42 @@ export class BuildParameterRequestPreparerService implements BuildParameterReque
   async prepareBuildParameters(
     params: URLSearchParams | BuildParameterPayload | undefined
   ): Promise<PreparedBuildParametersRequest> {
-    const payload = this.normalizeBuildParameterPayload(params);
-
-    if (payload.files.length > 0) {
-      const request = await this.buildMultipartRequest(payload);
-      return {
-        hasParameters: true,
-        request
-      };
-    }
-
-    if (payload.fields.length > 0) {
-      const body = new URLSearchParams();
-      for (const field of payload.fields) {
-        body.append(field.name, field.value);
-      }
-      return {
-        hasParameters: true,
-        request: {
-          body: body.toString(),
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded"
-          }
-        }
-      };
-    }
-
-    return { hasParameters: false };
-  }
-
-  private normalizeBuildParameterPayload(
-    params: URLSearchParams | BuildParameterPayload | undefined
-  ): BuildParameterPayload {
     if (!params) {
-      return { fields: [], files: [] };
+      return { hasParameters: false };
     }
 
     if (params instanceof URLSearchParams) {
-      return {
-        fields: Array.from(params.entries()).map(([name, value]) => ({ name, value })),
-        files: []
-      };
+      return this.prepareUrlEncodedRequest(params);
+    }
+
+    if (params.files.length > 0) {
+      const request = await this.buildMultipartRequest({
+        fields: [...params.fields],
+        files: [...params.files]
+      });
+      return { hasParameters: true, request };
+    }
+
+    const body = new URLSearchParams();
+    for (const field of params.fields) {
+      body.append(field.name, field.value);
+    }
+    return this.prepareUrlEncodedRequest(body);
+  }
+
+  private prepareUrlEncodedRequest(body: URLSearchParams): PreparedBuildParametersRequest {
+    if (body.size === 0) {
+      return { hasParameters: false };
     }
 
     return {
-      fields: [...params.fields],
-      files: [...params.files]
+      hasParameters: true,
+      request: {
+        body: body.toString(),
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded"
+        }
+      }
     };
   }
 

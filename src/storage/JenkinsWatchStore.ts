@@ -1,6 +1,4 @@
 import type * as vscode from "vscode";
-import type { EnvironmentRecordsCopy, EnvironmentRecordsRef } from "./EnvironmentRecordCopy";
-import type { EnvironmentRecordStore } from "./EnvironmentRecordParticipant";
 import type { EnvironmentScope } from "./JenkinsEnvironmentStore";
 import {
   JenkinsScopedJobStore,
@@ -22,10 +20,7 @@ export interface WatchedJobEntry extends StoredWatchedJobEntry {
 
 export const WATCHED_JOBS_KEY = "jenkinsWorkbench.watchedJobs";
 
-export class JenkinsWatchStore
-  extends JenkinsScopedJobStore<StoredWatchedJobEntry>
-  implements EnvironmentRecordStore
-{
+export class JenkinsWatchStore extends JenkinsScopedJobStore<StoredWatchedJobEntry> {
   constructor(context: vscode.ExtensionContext) {
     super(context, WATCHED_JOBS_KEY);
   }
@@ -117,18 +112,6 @@ export class JenkinsWatchStore
     newJobName?: string
   ): Promise<boolean> {
     return this.updateUrl(scope, environmentId, oldJobUrl, newJobUrl, newJobName, mergeWatchEntry);
-  }
-
-  /** Copies an environment's watched jobs to another environment id or scope; see EnvironmentRecordsCopy. */
-  copyEnvironmentRecords(
-    from: EnvironmentRecordsRef,
-    to: EnvironmentRecordsRef
-  ): Promise<EnvironmentRecordsCopy> {
-    return this.copyForEnvironment(from, to);
-  }
-
-  removeEnvironmentRecords(ref: EnvironmentRecordsRef): Promise<void> {
-    return this.removeWatchesForEnvironment(ref.scope, ref.environmentId);
   }
 
   async rebaseWatchUrls(

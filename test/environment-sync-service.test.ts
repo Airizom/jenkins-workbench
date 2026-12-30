@@ -220,6 +220,24 @@ describe("EnvironmentSyncService", () => {
     harness.service.dispose();
   });
 
+  it("reads only environments on a local edit and detects a synced pin on focus", async () => {
+    const environment = { id: "a", url: "https://a.example/" };
+    const harness = setup({ [ENVIRONMENTS_KEY]: [environment] });
+    harness.service.start();
+    const get = vi.spyOn(harness.globalState, "get");
+    harness.values.set(PINNED_JOBS_KEY, [
+      { environmentId: "a", jobUrl: "https://a.example/job/x/" }
+    ]);
+    harness.values.set(ENVIRONMENTS_KEY, [{ ...environment, name: "Updated" }]);
+    harness.storeChanges.fire({ kind: "environment-updated", scope: "global", environmentId: "a" });
+    expect(get.mock.calls).toEqual([[ENVIRONMENTS_KEY]]);
+
+    await focusAndSettle();
+    expect(harness.refreshHost.fullEnvironmentRefresh).toHaveBeenCalledTimes(1);
+    expect(harness.environmentStore.notifyExternalChange).not.toHaveBeenCalled();
+    harness.service.dispose();
+  });
+
   it("announces a synced environment that arrived unfocused even after a local refresh", async () => {
     const harness = setup({ [ENVIRONMENTS_KEY]: [{ id: "a", url: "https://a.example/" }] });
     harness.service.start();

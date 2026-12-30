@@ -95,7 +95,11 @@ describe("toast store", () => {
     );
     assert.equal(vi.getTimerCount(), 5);
 
-    vi.advanceTimersByTime(3000);
+    const retained = snapshot();
+    vi.advanceTimersByTime(2995); // Only the evicted toast would have expired.
+    assert.equal(snapshot(), retained);
+
+    vi.advanceTimersByTime(5);
     assert.ok(snapshot().every((entry) => !entry.open));
 
     vi.advanceTimersByTime(300);

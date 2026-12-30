@@ -113,11 +113,11 @@ export class NodeAgentLogController {
   }
 
   private applyResult(result: Awaited<ReturnType<LogReader>>, replace: boolean): void {
-    const bounded = boundLogText(
-      replace || result.reset || this.nextStart === undefined
-        ? result.text
-        : this.state.text + result.text
-    );
+    const incremental = !replace && !result.reset && this.nextStart !== undefined;
+    const bounded =
+      incremental && result.text === ""
+        ? this.state
+        : boundLogText(incremental ? this.state.text + result.text : result.text);
     this.nextStart = result.nextStart;
     this.loaded = true;
     this.state = {

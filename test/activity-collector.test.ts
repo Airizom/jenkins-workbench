@@ -193,6 +193,14 @@ describe("ActivityCollector.collect", () => {
       ["broken-1", "broken-2"]
     );
     assert.equal(failing?.isTruncated, true);
+    assert.deepEqual(
+      viewModel.summary.groups,
+      viewModel.groups.map(({ kind, displayedCount, isTruncated }) => ({
+        kind,
+        displayedCount,
+        isTruncated
+      }))
+    );
     assert.equal(viewModel.summary.isTruncated, true);
   });
 

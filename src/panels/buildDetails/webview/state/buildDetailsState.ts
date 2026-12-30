@@ -129,14 +129,14 @@ const FALLBACK_STATE: BuildDetailsState = {
 export function buildInitialState(initialState: BuildDetailsViewModel): BuildDetailsState {
   const merged = mergeBuildDetailsDefaults(initialState);
   const parsed = merged.consoleHtml ? parseConsoleHtml(merged.consoleHtml) : undefined;
-  const consoleHtmlModel = parsed && trimConsoleHtmlModelToTail(parsed, merged.consoleMaxChars);
+  const tail = parsed && trimConsoleHtml(parsed, merged.consoleMaxChars, merged.consoleTruncated);
   return {
     ...merged,
     initialRunToken: merged.buildNumber !== undefined ? merged.actionMenu?.targetToken : undefined,
     pipelineNodeLogHtmlModel: parsePipelineNodeLogHtml(merged.pipelineNodeLog),
     consoleHtml: undefined,
-    consoleHtmlModel,
-    consoleTruncated: merged.consoleTruncated || consoleHtmlModel !== parsed,
+    consoleHtmlModel: tail?.model,
+    consoleTruncated: tail?.truncated ?? merged.consoleTruncated,
     hasLoaded: !merged.loading,
     processingInputActions: Object.create(null),
     activeRequestId: undefined
@@ -180,12 +180,12 @@ export function buildDetailsReducer(
         return state;
       }
       const appended = appendConsoleHtmlModel(state.consoleHtmlModel, action.html);
-      const nextModel = trimConsoleHtmlModelToTail(appended, state.consoleMaxChars);
+      const tail = trimConsoleHtml(appended, state.consoleMaxChars, state.consoleTruncated);
       return {
         ...state,
         consoleHtml: undefined,
-        consoleHtmlModel: nextModel,
-        consoleTruncated: state.consoleTruncated || nextModel !== appended
+        consoleHtmlModel: tail.model,
+        consoleTruncated: tail.truncated
       };
     }
     case "setConsole": {
@@ -199,12 +199,12 @@ export function buildDetailsReducer(
     }
     case "setConsoleHtml": {
       const parsed = parseConsoleHtml(action.html);
-      const nextModel = trimConsoleHtmlModelToTail(parsed, state.consoleMaxChars);
+      const tail = trimConsoleHtml(parsed, state.consoleMaxChars, action.truncated);
       return {
         ...state,
         consoleHtml: undefined,
-        consoleHtmlModel: nextModel,
-        consoleTruncated: action.truncated || nextModel !== parsed
+        consoleHtmlModel: tail.model,
+        consoleTruncated: tail.truncated
       };
     }
     case "setPipelineNodeLog": {
@@ -221,21 +221,22 @@ export function buildDetailsReducer(
       const appendedModel = appendConsoleHtmlModel(state.pipelineNodeLogHtmlModel, action.html);
       // Progressive node logs have no host-side window, so cap accumulation to
       // the same character budget as the main console stream.
-      const nextModel =
-        state.consoleMaxChars > 0
-          ? trimConsoleHtmlModelToTail(appendedModel, state.consoleMaxChars)
-          : appendedModel;
+      const tail = trimConsoleHtml(
+        appendedModel,
+        state.consoleMaxChars,
+        state.pipelineNodeLog.truncated
+      );
       return {
         ...state,
         pipelineNodeLog: {
           ...state.pipelineNodeLog,
-          text: nextModel.text,
-          truncated: state.pipelineNodeLog.truncated || nextModel !== appendedModel,
+          text: tail.model.text,
+          truncated: tail.truncated,
           html: undefined,
           loading: false,
           error: undefined
         },
-        pipelineNodeLogHtmlModel: nextModel
+        pipelineNodeLogHtmlModel: tail.model
       };
     }
     case "setPipelineNodeLogLoading": {
@@ -415,6 +416,15 @@ function mergeBuildDetailsDefaults(
 
 function parsePipelineNodeLogHtml(log: { html?: string }): ConsoleHtmlModel | undefined {
   return log.html ? parseConsoleHtml(log.html) : undefined;
+}
+
+function trimConsoleHtml(
+  source: ConsoleHtmlModel,
+  maxChars: number,
+  truncated: boolean
+): { model: ConsoleHtmlModel; truncated: boolean } {
+  const model = maxChars > 0 ? trimConsoleHtmlModelToTail(source, maxChars) : source;
+  return { model, truncated: truncated || model !== source };
 }
 
 function appendConsoleHtmlModel(

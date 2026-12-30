@@ -344,6 +344,22 @@ describe("Build Details source evidence", () => {
 });
 
 describe("Complete changelog", () => {
+  it("matches a checkout summary by subject while retaining the multiline comment", () => {
+    const item = { commitId: sha, msg: "subject", author: { fullName: "Jane" } };
+    const comment = "subject\nbody";
+    const detailed = { repositoryUrl: gitAction.remoteUrls[0], items: [{ ...item, comment }] };
+    const result = buildChangelog(
+      { ...build, changeSet: detailed },
+      { ...build, changeSet: { items: [item] } },
+      undefined,
+      sourceCheckouts({ ...build, actions: [gitAction] })
+    );
+    expect(result).toMatchObject({
+      partial: false,
+      entries: [{ repository: app, message: comment }]
+    });
+  });
+
   it("preserves ID-less occurrences as a group on a less detailed summary", () => {
     const brief = { msg: "subject", author: { fullName: "Jane" } };
     const rich = ["one", "two"].map((name) => ({

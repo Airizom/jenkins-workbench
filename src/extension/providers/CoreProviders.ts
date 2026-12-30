@@ -18,6 +18,7 @@ import {
 import { EnvironmentSyncService } from "../../environments/sync/EnvironmentSyncService";
 import { JenkinsClientProvider } from "../../jenkins/JenkinsClientProvider";
 import { JenkinsDataService } from "../../jenkins/JenkinsDataService";
+import { isCurrentController } from "../../jenkins/JenkinsEnvironmentRef";
 import { createFileArtifactFilesystem } from "../../services/ArtifactFilesystem";
 import { ArtifactStorageService } from "../../services/ArtifactStorageService";
 import { BrowserSsoAuthenticationService } from "../../services/BrowserSsoAuthenticationService";
@@ -207,16 +208,14 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
     browserSsoAuthenticator: (_container) => new BrowserSsoAuthenticationService(),
     clientProvider: (container) =>
       new JenkinsClientProvider(container.get("environmentStore"), {
-        isCurrentController: ({ scope, environmentId, url }) =>
-          container.get("environmentStore").isCurrentController(scope, environmentId, url),
+        isCurrentController: (ref) => isCurrentController(container.get("environmentStore"), ref),
         browserSsoAuthenticator: container.get("browserSsoAuthenticator"),
         requestTimeoutMs: options.requestTimeoutMs
       }),
     dataService: (container) => {
       const buildParameterRequestPreparer = new BuildParameterRequestPreparerService();
       return new JenkinsDataService(container.get("clientProvider"), {
-        isCurrentController: ({ scope, environmentId, url }) =>
-          container.get("environmentStore").isCurrentController(scope, environmentId, url),
+        isCurrentController: (ref) => isCurrentController(container.get("environmentStore"), ref),
         cacheTtlMs: options.cacheTtlMs,
         maxCacheEntries: options.maxCacheEntries,
         buildParameterRequestPreparer
@@ -319,10 +318,7 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
         container.get("dataService"),
         container.get("replayDraftManager"),
         container.lazy("buildFollowUpService"),
-        (ref) =>
-          container
-            .get("environmentStore")
-            .isCurrentController(ref.scope, ref.environmentId, ref.url)
+        (ref) => isCurrentController(container.get("environmentStore"), ref)
       ),
     artifactActionHandler: (container) => {
       const artifactPreviewer = new ArtifactPreviewer(

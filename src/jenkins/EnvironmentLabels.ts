@@ -34,7 +34,7 @@ export function displayEnvironment(
   environment: { name?: string; url: string; scope: string },
   separator = " · "
 ) {
-  const display = formatEnvironmentDisplayName(environment);
   const host = formatEnvironmentLabel(environment.url);
+  const display = environment.name?.trim() || host;
   return [display, environment.scope, ...(host !== display ? [host] : [])].join(separator);
 }

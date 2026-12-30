@@ -157,11 +157,13 @@ describe("Environment Diagnostics panel", () => {
     const ctx = setup();
     launchers.push(ctx.launcher);
     await ctx.launcher.show(ref);
+    ctx.getEnvironments.mockClear();
     requestTimeoutSeconds = 45;
     configChanges.fire({
       affectsConfiguration: (section) => section === "jenkinsWorkbench.requestTimeoutSeconds"
     });
     await vi.waitFor(() => expect(ctx.run).toHaveBeenCalledTimes(2));
+    expect(ctx.getEnvironments).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(latest().state).toBe("completed"));
   });
 
@@ -175,9 +177,11 @@ describe("Environment Diagnostics panel", () => {
     configChanges.fire({ affectsConfiguration: () => false });
     expect(ctx.run).toHaveBeenCalledOnce();
     created[0].visible = false;
+    ctx.setEnvironment({ ...stored, name: "Renamed" });
     configChanges.fire({
       affectsConfiguration: (section) => section === "jenkinsWorkbench.requestTimeoutSeconds"
     });
+    await vi.waitFor(() => expect(created[0].title).toContain("Renamed"));
     await vi.waitFor(() => expect(latest().report).toBeUndefined());
     expect(ctx.run).toHaveBeenCalledOnce();
     created[0].visible = true;

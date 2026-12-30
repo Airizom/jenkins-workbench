@@ -258,7 +258,10 @@ describe("Jenkinsfile Groovy context parsing", () => {
   });
 
   it("keeps multiline comma continuations in the enclosing bare call", () => {
+    const blankLines = "\r\n  \t".repeat(4096);
     for (const source of [
+      `sh script: value,${blankLines}returnStdout: true`,
+      `sh script: value${blankLines}, returnStdout: true`,
       "sh script: 'echo ok',\n  returnStdout: true",
       "sh script: 'echo ok'\n  , returnStdout: true",
       "sh script: 'echo ok', /* comment */\r\n  returnStdout: true",

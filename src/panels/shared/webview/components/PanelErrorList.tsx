@@ -21,29 +21,6 @@ type PanelErrorListProps = {
   retryDisabled?: boolean;
 };
 
-function RetryButton({
-  onRetry,
-  retryLabel,
-  disabled
-}: {
-  onRetry: () => void;
-  retryLabel: string;
-  disabled?: boolean;
-}) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="mt-2 self-start"
-      onClick={onRetry}
-      disabled={disabled}
-    >
-      <RefreshIcon className="h-3.5 w-3.5" />
-      {retryLabel}
-    </Button>
-  );
-}
-
 export function PanelErrorList({
   errors,
   variant = "alert",
@@ -59,15 +36,26 @@ export function PanelErrorList({
     return null;
   }
 
+  const retryButton = onRetry ? (
+    <Button
+      variant="outline"
+      size="sm"
+      className="mt-2 self-start"
+      onClick={onRetry}
+      disabled={retryDisabled}
+    >
+      <RefreshIcon className="h-3.5 w-3.5" />
+      {retryLabel}
+    </Button>
+  ) : null;
+
   if (variant === "card") {
     return (
       <Card id={id} role="alert" className={className ?? "border-destructive-border"}>
         <CardHeader>
           <CardTitle>{title}</CardTitle>
           <CardDescription>{errors.join(" ")}</CardDescription>
-          {onRetry ? (
-            <RetryButton onRetry={onRetry} retryLabel={retryLabel} disabled={retryDisabled} />
-          ) : null}
+          {retryButton}
         </CardHeader>
       </Card>
     );
@@ -91,9 +79,7 @@ export function PanelErrorList({
           {error}
         </AlertDescription>
       ))}
-      {onRetry ? (
-        <RetryButton onRetry={onRetry} retryLabel={retryLabel} disabled={retryDisabled} />
-      ) : null}
+      {retryButton}
     </Alert>
   );
 }

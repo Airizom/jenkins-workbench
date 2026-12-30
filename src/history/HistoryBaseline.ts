@@ -411,13 +411,17 @@ function latestCompletedBefore(
   builds: JenkinsBuild[],
   timestamp: number
 ): JenkinsBuild | undefined {
-  return builds
-    .map((build) => ({ build, completed: completionTime(build) }))
-    .filter(
-      (entry): entry is { build: JenkinsBuild; completed: number } =>
-        entry.completed !== undefined && entry.completed <= timestamp
-    )
-    .sort((a, b) => b.completed - a.completed || b.build.number - a.build.number)[0]?.build;
+  let best: JenkinsBuild | undefined;
+  let bestTime = -Infinity;
+  for (const build of builds) {
+    const completed = completionTime(build);
+    if (completed === undefined || completed > timestamp) continue;
+    if (!best || completed > bestTime || (completed === bestTime && build.number > best.number)) {
+      best = build;
+      bestTime = completed;
+    }
+  }
+  return best;
 }
 
 function rebaseBaselineEntry(

@@ -124,3 +124,39 @@ describe("ParameterPresetSecretStore.prepare", () => {
     assert.equal(inner.values.size, 0);
   });
 });
+
+describe("ParameterPresetSecretStore.copyMappedKeys", () => {
+  it("skips missing secrets and copies serialized values verbatim", async () => {
+    const { store, secrets } = createStore();
+    const raw = '[ "one", "two" ]';
+    await secrets.store("source", raw);
+
+    const { secretKeys, newlyStoredKeys } = await store.copyMappedKeys({
+      MISSING: "missing",
+      TOKEN: "source"
+    });
+
+    assert.deepEqual(Object.keys(secretKeys), ["TOKEN"]);
+    assert.notEqual(secretKeys.TOKEN, "source");
+    assert.deepEqual(newlyStoredKeys, [secretKeys.TOKEN]);
+    assert.equal(secrets.values.get(secretKeys.TOKEN), raw);
+  });
+
+  it("rolls back the first copy when the next read fails", async () => {
+    const { store, secrets } = createStore();
+    const error = new Error("read failed");
+    secrets.get = async (key) => {
+      if (key === "first") {
+        return "one";
+      }
+      assert.equal(secrets.values.size, 1);
+      throw error;
+    };
+
+    await assert.rejects(
+      store.copyMappedKeys({ FIRST: "first", SECOND: "second" }),
+      (reason) => reason === error
+    );
+    assert.equal(secrets.values.size, 0);
+  });
+});

@@ -4,7 +4,7 @@ import {
   type EnvironmentAuthHint,
   parseLoginUrl
 } from "../../storage/EnvironmentAuthHint";
-import { normalizeJenkinsUrl, parseHttpUrl } from "../EnvironmentUrlValidation";
+import { normalizeParsedJenkinsUrl, parseHttpUrl } from "../EnvironmentUrlValidation";
 
 /**
  * Non-secret environment records shared through settings, export files, and import. Pure: no
@@ -105,6 +105,9 @@ export function findDeclarationConflict(
   existing: readonly EnvironmentDeclaration[],
   candidate: EnvironmentDeclaration
 ): "identical" | string | undefined {
+  if (existing.length === 0) {
+    return undefined;
+  }
   const sameId = existing.find((entry) => entry.id === candidate.id);
   if (sameId) {
     return areDeclarationsEqual(sameId, candidate)
@@ -159,7 +162,7 @@ function parseDeclaration(
     return undefined;
   }
 
-  const declaration: EnvironmentDeclaration = { id, url: normalizeJenkinsUrl(url.toString()) };
+  const declaration: EnvironmentDeclaration = { id, url: normalizeParsedJenkinsUrl(url) };
 
   parseOptionalDeclarationFields(raw, declaration, entryLabel, problems);
 

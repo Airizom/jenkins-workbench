@@ -40,6 +40,7 @@ function TestResultRowHeaderContent({
   statusLabel: string;
   suiteName?: string;
 }) {
+  const subtitle = formatTestCaseSubtitle(className, suiteName);
   return (
     <>
       <TestStatusIcon status={status} />
@@ -47,11 +48,8 @@ function TestResultRowHeaderContent({
         <div className="truncate text-sm font-medium text-foreground" title={name}>
           {name}
         </div>
-        <div
-          className="truncate text-xs text-muted-foreground"
-          title={formatTestCaseSubtitle(className, suiteName) || undefined}
-        >
-          {formatTestCaseSubtitle(className, suiteName)}
+        <div className="truncate text-xs text-muted-foreground" title={subtitle || undefined}>
+          {subtitle}
           {failureHistoryLabel && <span> · {failureHistoryLabel}</span>}
         </div>
       </div>

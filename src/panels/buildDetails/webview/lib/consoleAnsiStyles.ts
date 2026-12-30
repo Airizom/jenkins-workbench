@@ -7,6 +7,17 @@
  * true-color output) are dropped, leaving the text in the console foreground.
  */
 
+export const ANSI_COLORS = [
+  "Black",
+  "Red",
+  "Green",
+  "Yellow",
+  "Blue",
+  "Magenta",
+  "Cyan",
+  "White"
+] as const;
+
 const ANSI_PALETTES: readonly (readonly string[])[] = [
   // xterm
   [
@@ -66,7 +77,7 @@ const ANSI_PALETTES: readonly (readonly string[])[] = [
     "#eeeeec"
   ],
   // css (named colors; the bright half repeats the normal names)
-  ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+  ANSI_COLORS.map((color) => color.toLowerCase())
 ];
 
 const ANSI_INDEX_BY_COLOR = new Map<string, number>();

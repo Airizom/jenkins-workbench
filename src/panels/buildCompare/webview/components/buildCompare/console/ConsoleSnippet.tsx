@@ -1,6 +1,17 @@
 import { cn } from "../../../../../shared/webview/lib/utils";
 import type { BuildCompareConsoleSnippetLine } from "../../../../shared/BuildCompareContracts";
 
+export function consoleRowProps(highlight: boolean | undefined, layout: string) {
+  return {
+    "data-divergence-line": highlight ? "true" : undefined,
+    className: cn(
+      "console-line grid border-l-2 font-mono text-vscode-editor leading-5",
+      layout,
+      highlight ? "border-l-warning bg-warning-soft" : "border-l-transparent"
+    )
+  };
+}
+
 export function ConsoleLineNumber({ line }: { line: BuildCompareConsoleSnippetLine }) {
   return (
     <span className="flex select-none justify-end gap-1 text-terminal-foreground">
@@ -40,11 +51,7 @@ export function ConsoleSnippet({
         {lines.map((line) => (
           <div
             key={`${title}:${line.lineNumber}`}
-            data-divergence-line={line.highlight ? "true" : undefined}
-            className={cn(
-              "console-line grid grid-cols-[3.5rem_1fr] gap-3 border-l-2 px-3 py-0.5 font-mono text-vscode-editor leading-5",
-              line.highlight ? "border-l-warning bg-warning-soft" : "border-l-transparent"
-            )}
+            {...consoleRowProps(line.highlight, "grid-cols-[3.5rem_1fr] gap-3 px-3 py-0.5")}
           >
             <ConsoleLineNumber line={line} />
             <ConsoleLineText line={line} />

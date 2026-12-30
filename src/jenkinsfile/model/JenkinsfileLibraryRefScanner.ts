@@ -25,31 +25,10 @@ export function scanLibraryAnnotation(
 }
 
 /**
- * Reads the library name from a `library` step. `afterToken` is the index just after the
- * `library` identifier. Supports `library 'a'`, `library('a@b')`,
- * `library identifier: 'a@b', ...` and `library(identifier: 'a@b', ...)`.
+ * Reads a library reference from a `library` step or declarative `lib` directive.
+ * `afterToken` is the index just after the identifier.
  */
-export function scanLibraryStep(
-  text: string,
-  afterToken: number,
-  refs: JenkinsfileLibraryRef[]
-): void {
-  scanLibraryCall(text, afterToken, "step", refs);
-}
-
-/**
- * Reads the library name from `lib('a@b')` or `lib 'a'` in a declarative `libraries` block.
- * `afterToken` is the index just after the `lib` identifier.
- */
-export function scanLibraryDirective(
-  text: string,
-  afterToken: number,
-  refs: JenkinsfileLibraryRef[]
-): void {
-  scanLibraryCall(text, afterToken, "directive", refs);
-}
-
-function scanLibraryCall(
+export function scanLibraryCall(
   text: string,
   afterToken: number,
   source: "step" | "directive",

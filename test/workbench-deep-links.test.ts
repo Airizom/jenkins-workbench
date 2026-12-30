@@ -48,7 +48,7 @@ describe("parseWorkbenchDeepLinkText", () => {
   });
 
   it.each(["vscode", "vscode-insiders", "cursor", "windsurf"])(
-    "decodes %s:// payload build links with node selection",
+    "selects the same node from %s:// payload and legacy build links",
     (scheme) => {
       const link = payloadLink(scheme, "build", {
         url: "https://ci.example/job/app/12/",
@@ -60,6 +60,11 @@ describe("parseWorkbenchDeepLinkText", () => {
       assert.equal(result.url.toString(), "https://ci.example/job/app/12/");
       assert.equal(result.action, "build");
       assert.deepEqual(result.nodeSelection, { kind: "step", nodeId: "17", name: "build & test" });
+      const legacy = parseOk(
+        `${scheme}://${JENKINS_WORKBENCH_EXTENSION_ID}/build?url=https://ci.example/job/app/12/` +
+          "&nodeId=17&nodeKind=STEP&nodeName=build%20%26%20test"
+      );
+      assert.deepEqual(legacy.nodeSelection, result.nodeSelection);
     }
   );
 

@@ -39,7 +39,9 @@ export class TreePinnedChildrenLoader {
         ];
       }
 
-      return await this.loadPinnedItems(environment, pinnedEntries, watchedJobs, pinnedJobs);
+      return await runWithConcurrency(pinnedEntries, PINNED_ITEM_LOOKUP_CONCURRENCY, (entry) =>
+        this.loadPinnedItem(environment, entry, watchedJobs, pinnedJobs)
+      );
     } catch (error) {
       return [this.placeholders.createErrorPlaceholder("Unable to load pinned jobs.", error)];
     }
@@ -105,17 +107,6 @@ export class TreePinnedChildrenLoader {
     }
 
     return error instanceof JenkinsRequestError && error.statusCode === 404;
-  }
-
-  private async loadPinnedItems(
-    environment: JenkinsEnvironmentRef,
-    pinnedEntries: ScopedJobStoreEntry[],
-    watchedJobs: Set<string>,
-    pinnedJobs: Set<string>
-  ): Promise<WorkbenchTreeElement[]> {
-    return runWithConcurrency(pinnedEntries, PINNED_ITEM_LOOKUP_CONCURRENCY, (entry) =>
-      this.loadPinnedItem(environment, entry, watchedJobs, pinnedJobs)
-    );
   }
 
   private async updatePinnedEntryUrlIfNeeded(

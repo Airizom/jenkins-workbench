@@ -17,6 +17,7 @@ import {
   getBuildDetailsPanelUiState,
   setBuildDetailsPanelUiState
 } from "../lib/buildDetailsPanelState";
+import { OffsetPagination } from "./OffsetPagination";
 
 type Props = SectionProps<ArtifactsModel, ArtifactsRequest>;
 
@@ -120,29 +121,15 @@ function ArtifactNavigation({
           ))}
         </nav>
       ) : null}
-      <span role="status" className="text-muted-foreground">
-        {matches ? `${offset + 1}–${offset + items.length} of ${matches}` : "No matching artifacts"}
-      </span>
-      {matches > ARTIFACTS_PAGE_SIZE ? (
-        <>
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={!offset}
-            onClick={() => showPage(offset - ARTIFACTS_PAGE_SIZE)}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={offset + items.length >= matches}
-            onClick={() => showPage(offset + ARTIFACTS_PAGE_SIZE)}
-          >
-            Next
-          </Button>
-        </>
-      ) : null}
+      <OffsetPagination
+        offset={offset}
+        count={items.length}
+        total={matches}
+        pageSize={ARTIFACTS_PAGE_SIZE}
+        emptyMessage="No matching artifacts"
+        statusClassName="text-muted-foreground"
+        onPage={showPage}
+      />
     </div>
   );
 }

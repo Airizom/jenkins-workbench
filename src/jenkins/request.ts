@@ -89,12 +89,7 @@ export async function requestVoidWithLocation(
   url: string,
   options: JenkinsVoidRequestOptions
 ): Promise<JenkinsPostResponse> {
-  const result = await requestInternal<JenkinsTextResponse>(url, {
-    ...options,
-    parseJson: false,
-    returnHeaders: true,
-    returnText: true
-  });
+  const result = await requestTextWithHeaders(url, options);
   const location = result.headers.location;
   return {
     location: typeof location === "string" ? location : undefined

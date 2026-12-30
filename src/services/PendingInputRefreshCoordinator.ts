@@ -254,9 +254,6 @@ export class PendingInputRefreshCoordinator implements vscode.Disposable {
         this.queue.splice(0, this.queueHead);
         this.queueHead = 0;
       }
-      if (this.queueHead < this.queue.length && this.inFlight < this.concurrency) {
-        void this.processQueue();
-      }
     }
   }
 

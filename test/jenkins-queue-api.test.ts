@@ -47,7 +47,7 @@ describe("JenkinsQueueApi queue item IDs", () => {
     assert.deepEqual(requests, []);
   });
 
-  it("preserves valid queue item IDs exactly", async () => {
+  it("preserves queue projections and valid queue item IDs", async () => {
     const itemRequests: string[] = [];
     const cancellationRequests: string[] = [];
     const api = new JenkinsQueueApi(
@@ -62,10 +62,18 @@ describe("JenkinsQueueApi queue item IDs", () => {
       })
     );
 
+    await api.getQueue();
     await api.getQueueItem(Number.MAX_SAFE_INTEGER);
     await api.cancelQueueItem(Number.MAX_SAFE_INTEGER);
 
-    assert.match(itemRequests[0], /\/queue\/item\/9007199254740991\/api\/json\?/);
+    const fields =
+      "id,task[name,url,labelExpression],why,inQueueSince,blocked,buildable,stuck,assignedLabel[name]";
+    assert.equal(new URL(itemRequests[0]).searchParams.get("tree"), `items[${fields}]`);
+    assert.equal(
+      new URL(itemRequests[1]).searchParams.get("tree"),
+      `${fields},cancelled,executable[number,url]`
+    );
+    assert.match(itemRequests[1], /\/queue\/item\/9007199254740991\/api\/json\?/);
     assert.equal(new URL(cancellationRequests[0]).searchParams.get("id"), "9007199254740991");
   });
 });

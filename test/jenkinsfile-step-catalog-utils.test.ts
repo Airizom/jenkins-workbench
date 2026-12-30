@@ -8,6 +8,29 @@ import {
 } from "../src/jenkinsfile/JenkinsfileStepCatalogUtils";
 
 describe("JenkinsfileStepCatalogUtils", () => {
+  it("puts incoming overloads first and isolates their parameters from input mutations", () => {
+    const parameter = { name: "value", required: true };
+    const signature = {
+      label: "x(value: String)",
+      parameters: [parameter],
+      usesNamedArgs: true,
+      takesClosure: false
+    };
+    const catalog = createStepCatalog([
+      createStepDefinition(),
+      createStepDefinition({ signatures: [{ ...signature, parameters: [{ name: "value" }] }] }),
+      createStepDefinition({ signatures: [signature] })
+    ]);
+
+    parameter.required = false;
+    const signatures = catalog.steps.get("x")?.signatures;
+    assert.deepEqual(
+      signatures?.map((entry) => entry.label),
+      ["x(value: String)", "x()"]
+    );
+    assert.equal(signatures?.[0]?.parameters[0]?.required, true);
+  });
+
   it("prefers live node-context metadata over fallback metadata for overlapping steps", () => {
     const fallbackCatalog = createStepCatalog([
       createStepDefinition({

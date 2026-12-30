@@ -41,7 +41,8 @@ describe("StepsList", () => {
         TooltipProvider,
         null,
         createElement(StepsList, {
-          steps: [makeStep({ logTarget })],
+          stage: { stepsAll: [makeStep({ logTarget })], stepsFailedOnly: [] },
+          showAll: true,
           onSelectPipelineLog: () => undefined
         })
       )
@@ -65,7 +66,11 @@ describe("StepsList", () => {
         TooltipProvider,
         null,
         createElement(StepsList, {
-          steps: [makeStep({ name: "", durationLabel: "", logTarget })],
+          stage: {
+            stepsAll: [makeStep({ name: "", durationLabel: "", logTarget })],
+            stepsFailedOnly: []
+          },
+          showAll: true,
           compact: true,
           onSelectPipelineLog: () => undefined
         })
@@ -81,7 +86,11 @@ describe("StepsList", () => {
 
 function renderSteps(steps: PipelineStageStepViewModel[]): string {
   return renderToStaticMarkup(
-    createElement(TooltipProvider, null, createElement(StepsList, { steps }))
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(StepsList, { stage: { stepsAll: steps, stepsFailedOnly: [] }, showAll: true })
+    )
   );
 }
 

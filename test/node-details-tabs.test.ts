@@ -3,7 +3,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it, vi } from "vitest";
 import type { QueueWorkItemViewModel } from "../src/shared/queueWork/QueueWorkContracts";
-import { NODE_DETAILS_TABS } from "../src/panels/nodeDetails/webview/nodeDetailsTabValues";
+import { NODE_DETAILS_TABS } from "../src/panels/nodeDetails/shared/NodeDetailsTabs";
 import type { NodeDetailsState } from "../src/panels/nodeDetails/webview/state/nodeDetailsState";
 
 let handleTabValueChange: ((value: string) => void) | undefined;
@@ -42,6 +42,9 @@ for (const modulePath of [
 
 const { NodeDetailsTabs } = await import(
   "../src/panels/nodeDetails/webview/components/nodeDetails/NodeDetailsTabs"
+);
+const { queuePreviewItems } = await import(
+  "../src/panels/nodeDetails/webview/components/nodeDetails/queueGroups"
 );
 const { resolveQueueTabTone } = await import(
   "../src/panels/nodeDetails/webview/components/nodeDetails/queueTabTone"
@@ -99,9 +102,23 @@ describe("NodeDetailsTabs", () => {
   });
 });
 
-describe("resolveQueueTabTone", () => {
+describe("node queue", () => {
   const item = (flags: { blocked?: boolean; stuck?: boolean } = {}) =>
     ({ blocked: false, stuck: false, ...flags }) as QueueWorkItemViewModel;
+
+  it("reads only the first five items in queue group order", () => {
+    const items = Array.from({ length: 5 }, (_, id) => ({ ...item(), id }));
+    const selfLabelQueueItems = items.slice(4);
+    Object.defineProperty(selfLabelQueueItems, 1, {
+      get: () => assert.fail("read beyond the preview")
+    });
+    const preview = queuePreviewItems({
+      matchingQueueItems: items.slice(0, 2),
+      anyQueueItems: items.slice(2, 4),
+      selfLabelQueueItems
+    });
+    assert.deepEqual(preview, items);
+  });
 
   it("keeps waiting work neutral and escalates only blocked or stuck items", () => {
     const queue = (items: QueueWorkItemViewModel[]) => ({
@@ -112,7 +129,10 @@ describe("resolveQueueTabTone", () => {
     assert.equal(resolveQueueTabTone(queue([item(), item()])), "neutral");
     assert.equal(resolveQueueTabTone(queue([item(), item({ blocked: true })])), "warning");
     assert.equal(
-      resolveQueueTabTone(queue([item({ blocked: true }), item({ stuck: true })])),
+      resolveQueueTabTone({
+        ...queue([item({ blocked: true })]),
+        selfLabelQueueItems: [item({ stuck: true })]
+      }),
       "failure"
     );
   });

@@ -212,7 +212,7 @@ describe.each(["win32", "linux"])("release subprocesses on %s", (platform) => {
     }
   );
 
-  it.each(["execution", "status", "signal", "code", "json", "no problems", "unknown problem"])(
+  it.each(["execution", "status", "signal", "code", "json", "no problems", "no paths", "unknown"])(
     "rejects npm ls failures: %s",
     async (failure) => {
       const { calls, extraneousPath } = await runRelease(
@@ -224,8 +224,9 @@ describe.each(["win32", "linux"])("release subprocesses on %s", (platform) => {
           npmResults: (cwd) => {
             const tree = extraneousTree(cwd);
             if (failure === "code") tree.error.code = "EOTHER";
+            if (failure === "no paths") tree.dependencies.extraneous.path = "";
             if (failure === "no problems") tree.problems = [];
-            if (failure === "unknown problem") tree.problems.push("unknown: runtime");
+            if (failure === "unknown") tree.problems.push("unknown: runtime");
             return [
               {
                 status: failure === "signal" ? null : failure === "status" ? 2 : 1,

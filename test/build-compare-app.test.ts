@@ -119,6 +119,22 @@ describe("BuildCompareApp global loading state", () => {
     assert.match(heading, />Baseline<.*?>#1<.*?>Target<.*?>#2</);
   });
 
+  it("keeps long job names wrappable beside the role and number in the header and cards", () => {
+    const state = createState({});
+    const job = "feature".repeat(30);
+    state.target.jobDisplayName = job;
+    const html = render(state);
+
+    for (const placement of [
+      html.match(/<h1.*?<\/h1>/)?.[0],
+      html.match(/<section aria-label="Compared builds".*?<\/section>/)?.[0]
+    ]) {
+      assert.ok(placement);
+      assert.match(placement, />Baseline<.*?>demo<.*?>#1</);
+      assert.match(placement, new RegExp(`>Target<.*?overflow-wrap:anywhere[^>]*>${job}<.*?>#2<`));
+    }
+  });
+
   it("labels each nav chip with its section title and a visible status", () => {
     const html = render(
       createState({ tests: "unavailable", parameters: "empty", changesets: "error" })
@@ -163,6 +179,8 @@ describe("BuildCompareApp global loading state", () => {
     const model = createState({});
     model.source.status = "loading";
     const html = render(model);
+    assert.match(html, /<main[^>]*aria-busy="false"/);
+    assert.doesNotMatch(html, /role="progressbar"/);
     assert.ok(
       html.indexOf("Source Changes") >= 0 &&
         html.indexOf("Source Changes") < html.indexOf("Jenkins Changelog")

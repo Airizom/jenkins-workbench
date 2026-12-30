@@ -328,6 +328,11 @@ describe("resolveCompareSectionNavChip", () => {
       item: { baselineStatusClass: "aborted", targetStatusClass: "unstable" },
       text: "1 change"
     },
+    {
+      name: "an ambiguous added stage",
+      item: { ambiguous: true, changeType: "added" },
+      text: "1 ambiguous"
+    },
     { name: "an unchanged stage", item: {}, text: "no changes" },
     {
       name: "an insignificant speedup as unchanged",

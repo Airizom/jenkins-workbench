@@ -130,6 +130,40 @@ describe("JenkinsDiagnosticProfileBindingStore", () => {
     assert.ok(updated.updatedAt > original.updatedAt);
   });
 
+  for (const operation of ["update", "rebase"]) {
+    it.each([1, 2, 3])(
+      `${operation} resolves collisions with target timestamp %i`,
+      async (updatedAt) => {
+        const context = createExtensionContext();
+        const store = new JenkinsDiagnosticProfileBindingStore(context);
+        const oldUrl = "https://old.example/job/project/";
+        const newUrl = "https://new.example/job/project/";
+        const binding = { environmentId: "env", repositoryUri: "file:///repo", enabled: true };
+        await context.workspaceState.update("jenkinsWorkbench.diagnosticProfileBindings", [
+          { ...binding, jobScopeUrl: oldUrl, profileId: "source", updatedAt: 2 },
+          { ...binding, jobScopeUrl: newUrl, profileId: "target", updatedAt }
+        ]);
+
+        if (operation === "update") {
+          assert.equal(await store.updateBindingUrl("workspace", "env", oldUrl, newUrl), true);
+        } else {
+          const count = await store.rebaseBindingUrls(
+            "workspace",
+            "env",
+            ["https://old.example/"],
+            "https://new.example/"
+          );
+          assert.equal(count, 1);
+        }
+
+        const bindings = store.listBindings();
+        assert.equal(bindings.length, 1);
+        assert.equal(bindings[0].jobScopeUrl, newUrl);
+        assert.equal(bindings[0].profileId, updatedAt < 2 ? "source" : "target");
+      }
+    );
+  }
+
   it("updates job URLs and keeps an existing newer target binding on collision", async () => {
     const store = new JenkinsDiagnosticProfileBindingStore(createExtensionContext());
     await store.setBinding("workspace", {

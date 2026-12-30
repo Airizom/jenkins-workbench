@@ -341,6 +341,34 @@ describe("standalone job and node commands", () => {
     assert.match(errors.mock.calls[0][0], /environment changed/);
   });
 
+  it.each(["filterBranches", "clearBranchFilter"])(
+    "%s preserves the filter when the environment changes",
+    async (command) => {
+      const { view, current } = setup();
+      await view.setBranchFilter("dev", folderUrl, "feature");
+      current.mockReturnValue(false);
+      await invoke(command);
+      assert.equal(view.getBranchFilter("dev", folderUrl), "feature");
+      assert.match(warn.mock.calls[0][0], /environment or branch filter changed/);
+    }
+  );
+
+  it.each(["filterBranches", "clearBranchFilter"])(
+    "%s preserves a filter changed during selection",
+    async (command) => {
+      const { view, run, flow } = setup();
+      await view.setBranchFilter("dev", folderUrl, "feature");
+      run.mockImplementationOnce(async (_name, select) => {
+        const selection = await select(flow);
+        await view.setBranchFilter("dev", folderUrl, "release");
+        return selection;
+      });
+      await invoke(command);
+      assert.equal(view.getBranchFilter("dev", folderUrl), "release");
+      assert.match(warn.mock.calls[0][0], /environment or branch filter changed/);
+    }
+  );
+
   it("displays a relative multibranch URL and clears the original stored key", async () => {
     const { view, steps } = setup();
     const key = "job/My%20Team/job/project/";

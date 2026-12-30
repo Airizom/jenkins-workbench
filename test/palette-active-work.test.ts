@@ -375,6 +375,16 @@ describe("active work from the palette", () => {
     expect(result[0].buildNumber).toEqual(2);
     expect(pick.mock.calls.map(([key]) => key)).toEqual(["runs", "job-runs", "numbered-run"]);
   });
+  it("offers only unique nonempty input IDs in their original order", async () => {
+    const { palette, pending, refreshHost, rows } = fixture();
+    const [go, hold] = summary.inputs;
+    pending.getSummary.mockResolvedValue({
+      ...summary,
+      inputs: [{ id: "dup" }, hold, {}, { id: "" }, go, { id: "dup" }]
+    });
+    await pickPendingInput(palette, refreshHost, "approve");
+    expect(rows.get("input")?.map((item) => item.id)).toEqual(["hold", "go"]);
+  });
   it("distinguishes parallel inputs with identical messages", async () => {
     const { palette, pending, refreshHost, rows } = fixture();
     pending.getSummary.mockResolvedValue({
@@ -558,8 +568,14 @@ describe("active work from the palette", () => {
       await removeMissingPins(palette.data, palette.pins, refreshHost, undefined, palette);
       expect(data.getJob).toHaveBeenCalledWith(environment, jobUrl);
       expect(pins.removePin).toHaveBeenCalledTimes(code === 404 ? 1 : 0);
-      if (code === 404)
+      if (code === 404) {
+        expect(showWarningMessage).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({ detail: "sample / feat%2Ftest" }),
+          "Remove Pins"
+        );
         expect(pins.removePin.mock.calls[0][2]).toBe(jobUrl.slice(environment.url.length));
+      }
       expect(showWarningMessage).toHaveBeenCalledTimes(code === 404 ? 1 : 0);
     }
   );

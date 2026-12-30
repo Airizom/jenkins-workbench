@@ -14,6 +14,7 @@ let diagnostics = [{ severity: 1 }];
 let quickPickCalls = 0;
 let quickPickSelections: boolean[] = [];
 const informationMessages: string[] = [];
+const saveDraft = vi.fn(async () => true);
 
 const vscodeMock = {
   DiagnosticSeverity: {
@@ -38,7 +39,9 @@ const vscodeMock = {
   },
   workspace: {
     openTextDocument: async () => ({
-      getText: () => documentText
+      getText: () => documentText,
+      isDirty: true,
+      save: saveDraft
     }),
     onDidCloseTextDocument: () => ({ dispose: () => undefined })
   },
@@ -144,6 +147,7 @@ function createWorkflow(
 }
 
 beforeEach(() => {
+  saveDraft.mockReset();
   documentText = "<project><description>edited</description></project>";
   remoteXml = "<project><description>original</description></project>";
   warningChoice = undefined;
@@ -172,6 +176,29 @@ describe("JobConfigUpdateWorkflow submitDraft", () => {
     await workflow.submitDraft(refreshHost, targetUri as never);
 
     assertSuccessfulSubmit(calls);
+    assert.equal(saveDraft.mock.calls.length, 1);
+  });
+
+  it("leaves the editor open when saving the submitted draft fails", async () => {
+    saveDraft.mockResolvedValueOnce(false);
+    const { workflow, refreshHost, calls } = createWorkflow();
+    await workflow.submitDraft(refreshHost, targetUri as never);
+    assert.deepEqual(calls.updateJobConfigXml, [documentText]);
+    assert.deepEqual(calls.closed, []);
+    assert.deepEqual(calls.discarded, []);
+  });
+
+  it("keeps changes made by a save participant after submission", async () => {
+    const uploaded = documentText;
+    saveDraft.mockImplementationOnce(async () => {
+      documentText = "<project/>";
+      return true;
+    });
+    const { workflow, refreshHost, calls } = createWorkflow();
+    await workflow.submitDraft(refreshHost, targetUri as never);
+    assert.deepEqual(calls.updateJobConfigXml, [uploaded]);
+    assert.deepEqual(calls.closed, []);
+    assert.deepEqual(calls.discarded, []);
   });
 
   it("requests confirmation immediately when the document has no diagnostics", async () => {
@@ -272,6 +299,7 @@ describe("JobConfigUpdateWorkflow submitDraft", () => {
     upload.resolve();
     await submission;
 
+    assert.equal(saveDraft.mock.calls.length, 0);
     assert.deepEqual(calls.updateJobConfigXml, [
       "<project><description>edited</description></project>"
     ]);

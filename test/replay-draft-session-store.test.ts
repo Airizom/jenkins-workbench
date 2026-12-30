@@ -23,8 +23,17 @@ class TestUri {
   }
 }
 
+const { EventEmitter } = createEventEmitterVscodeMock();
+type DocumentStub = { uri: TestUri | vscode.Uri; getText(): string };
+const opened = new EventEmitter<DocumentStub>();
+const changed = new EventEmitter<{ document: DocumentStub }>();
 const vscodeMock = {
-  ...createEventEmitterVscodeMock(),
+  EventEmitter,
+  workspace: {
+    onDidOpenTextDocument: opened.event,
+    onDidChangeTextDocument: changed.event,
+    onDidCloseTextDocument: new EventEmitter().event
+  },
   Disposable: class {
     constructor(readonly dispose: () => void) {}
   },
@@ -39,6 +48,9 @@ const vscodeMock = {
 };
 
 vi.doMock("vscode", () => vscodeMock);
+const { ReplayDraftEditorCoordinator } = await import(
+  "../src/services/ReplayDraftEditorCoordinator"
+);
 const { ReplayDraftFilesystem } = await import("../src/services/ReplayDraftFilesystem");
 const { ReplayDraftSessionStore } = await import("../src/services/ReplayDraftSessionStore");
 
@@ -52,6 +64,35 @@ const definition = {
   mainScript: "pipeline { agent any }",
   loadedScripts: []
 };
+
+it("reads document text only for registered replay drafts on open and change", () => {
+  const store = new ReplayDraftSessionStore(new ReplayDraftFilesystem());
+  const coordinator = new ReplayDraftEditorCoordinator(store);
+  try {
+    const document = {
+      uri: TestUri.from({ scheme: "file", path: "/ordinary" }),
+      getText: vi.fn(() => "")
+    };
+    opened.fire(document);
+    changed.fire({ document });
+    assert.equal(document.getText.mock.calls.length, 0);
+
+    const session = store.createSession(
+      environment,
+      "https://jenkins.example/job/a/1/",
+      "a",
+      definition
+    );
+    const script = session.scripts[0];
+    opened.fire({ uri: script.uri, getText: () => "opened" });
+    assert.equal(script.currentContent, "opened");
+    changed.fire({ document: { uri: script.uri, getText: () => "edited" } });
+    assert.equal(script.currentContent, "edited");
+  } finally {
+    coordinator.dispose();
+    store.dispose();
+  }
+});
 
 describe("ReplayDraftSessionStore", () => {
   it("removes drafts created before session creation fails", () => {

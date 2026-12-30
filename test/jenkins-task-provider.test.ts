@@ -167,6 +167,12 @@ describe("JenkinsTaskProvider.provideTasks", () => {
                 name: "app",
                 fullName: "app",
                 url: "https://jenkins.example/jenkins/job/app/"
+              },
+              {
+                kind: "pipeline",
+                name: "feature%2Fcheckout",
+                fullName: "storefront / feature%2Fcheckout",
+                url: "https://jenkins.example/job/storefront/job/feature%252Fcheckout/"
               }
             ];
           }
@@ -175,11 +181,13 @@ describe("JenkinsTaskProvider.provideTasks", () => {
       );
 
       const tasks = await provider.provideTasks();
-      assert.equal(tasks.length, 2);
+      assert.equal(tasks.length, 3);
       assert.equal(tasks[0].scope, taskScope.Workspace);
       assert.equal(tasks[0].definition.environmentId, "jenkins");
       assert.equal(tasks[0].definition.jobUrl, "job/project/job/build/");
       assert.equal(tasks[1].definition.jobUrl, "jenkins/job/app/");
+      assert.equal(tasks[2].name, "storefront / feature/checkout");
+      assert.equal(tasks[2].definition.jobUrl, "job/storefront/job/feature%252Fcheckout/");
       const selected = provider.resolveTask(tasks[1]);
       assert.ok(selected);
       const execution = selected.execution as unknown as TestCustomExecution;

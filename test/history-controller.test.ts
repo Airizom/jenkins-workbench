@@ -104,8 +104,24 @@ describe("history panel coordination", () => {
     await vi.waitFor(() => expect(h.latest().evidence.t4999?.kind).toBe("continuing"));
     expect(h.latest().builds[0].report).not.toHaveProperty("cases");
     expect(h.latest().tests).toHaveLength(5000);
+    expect(h.latest().testsTruncated).toBe(false);
     expect(h.updates.filter((update) => "tests" in update && update.tests.length)).toHaveLength(1);
     expect(h.updates.at(-1)).not.toHaveProperty("tests");
+    builds[1].report.cases = [...cases, { ...cases[0], key: "extra", name: "extra" }];
+    await h.controller.load();
+    expect(h.latest().testsTruncated).toBe(true);
+    h.controller.dispose();
+  });
+  it("marks tests as truncated when a report is explicitly truncated", async () => {
+    const h = harness();
+    const { build, report } = window.builds[0];
+    h.load.mockResolvedValue({
+      builds: [{ build, report: { ...report, truncated: true } }],
+      truncated: false
+    });
+    h.controller.setContext(environment, "https://jenkins.test/job/a/", undefined, false);
+    await h.controller.load();
+    expect(h.latest().testsTruncated).toBe(true);
     h.controller.dispose();
   });
   it("resumes explicit analysis of a non-failing build after hiding", async () => {

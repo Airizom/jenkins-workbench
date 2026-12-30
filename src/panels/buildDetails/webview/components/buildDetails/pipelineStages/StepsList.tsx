@@ -1,4 +1,3 @@
-import { getResultBadgeClass } from "../../../../../shared/webview/components/resultBadgeClass";
 import { Button } from "../../../../../shared/webview/components/ui/button";
 import {
   Tooltip,
@@ -6,22 +5,31 @@ import {
   TooltipTrigger
 } from "../../../../../shared/webview/components/ui/tooltip";
 import { TerminalIcon } from "../../../../../shared/webview/icons";
+import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
 import type {
   PipelineLogTargetViewModel,
-  PipelineStageStepViewModel
+  PipelineStageViewModel
 } from "../../../../shared/BuildDetailsContracts";
+import { EmptyStepsMessage } from "./EmptyStepsMessage";
 import { getStageIcon } from "./PipelineStageIcons";
 import { formatStatusText } from "./pipelineStagesUtils";
 export function StepsList({
-  steps,
+  stage,
+  showAll,
   compact = false,
   onSelectPipelineLog
 }: {
-  steps: PipelineStageStepViewModel[];
+  stage: Pick<PipelineStageViewModel, "stepsAll" | "stepsFailedOnly">;
+  showAll: boolean;
   compact?: boolean;
   onSelectPipelineLog?: (target: PipelineLogTargetViewModel) => void;
 }) {
+  const steps = showAll ? stage.stepsAll : stage.stepsFailedOnly;
+  if (steps.length === 0) {
+    return <EmptyStepsMessage showAll={showAll} />;
+  }
+
   return (
     <ul className="list-none m-0 p-0 divide-y divide-border">
       {steps.map((step) => {
@@ -40,7 +48,7 @@ export function StepsList({
                 aria-hidden="true"
                 className={cn(
                   "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border text-micro",
-                  getResultBadgeClass(step.statusClass)
+                  resolveBuildResultStyle(step.statusClass).badge
                 )}
               >
                 {getStageIcon(step.statusClass)}

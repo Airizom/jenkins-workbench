@@ -4,6 +4,20 @@ import { buildNodeDetailsViewModel } from "../src/panels/nodeDetails/NodeDetails
 import type { JenkinsNodeDetails } from "../src/jenkins/types";
 
 describe("NodeDetailsViewModel", () => {
+  it.each([
+    ["(built-in)", false, false, false],
+    ["agent", false, true, true],
+    ["agent", true, true, false]
+  ] as const)("checks management for %s with offline=%s", (name, offline, manage, disconnect) => {
+    const model = buildNodeDetailsViewModel({
+      details: { displayName: name, offline, temporarilyOffline: false },
+      fallbackUrl: `https://jenkins.example/computer/${name}/`,
+      errors: []
+    });
+    assert.equal(model.canManageNode, manage);
+    assert.equal(model.canDisconnectAgent, disconnect);
+  });
+
   it("uses stable fallback fields when node details are missing", () => {
     const viewModel = buildNodeDetailsViewModel({
       errors: ["load failed"],
@@ -13,6 +27,8 @@ describe("NodeDetailsViewModel", () => {
     });
 
     assert.equal(viewModel.detailsAvailable, false);
+    assert.equal(viewModel.canManageNode, false);
+    assert.equal(viewModel.canDisconnectAgent, false);
     assert.equal(viewModel.displayName, "Node Details");
     assert.equal(viewModel.name, "Unknown");
     assert.equal(viewModel.url, "https://jenkins.example/computer/missing/");

@@ -87,17 +87,6 @@ export function withPipelineRunEvidence(
   return run ? { ...state, pipelineRun: run } : state;
 }
 
-function createBuildDetailsPanelState(
-  environment: JenkinsEnvironmentRef,
-  buildUrl: string,
-  uiState?: BuildDetailsPanelUiState
-): BuildDetailsPanelSerializedState {
-  return createEnvironmentScopedPanelState(environment, {
-    buildUrl,
-    buildDetailsUi: normalizeBuildDetailsPanelUiState(uiState)
-  });
-}
-
 export function isBuildDetailsPanelState(
   value: unknown
 ): value is BuildDetailsPanelSerializedState {
@@ -183,16 +172,21 @@ export function mergeBuildDetailsPanelState(
     previousState?.buildUrl === buildUrl &&
     previousState.environmentId === environment.environmentId &&
     previousState.scope === environment.scope;
-  const previousUi = normalizeBuildDetailsPanelUiState(previousState?.buildDetailsUi);
-  const previousUiState = samePanelTarget
-    ? previousUi
-    : {
-        artifactFlat: previousUi?.artifactFlat,
-        pipelinePresentation: previousUi?.pipelinePresentation,
-        selectedTab: preserveTab ? previousUi?.selectedTab : undefined
-      };
-  const state = createBuildDetailsPanelState(environment, buildUrl, previousUiState);
-  if (samePanelTarget && previousState.pipelineRun && previousUi?.selectedPipelineLogTarget)
+  const previousUi = previousState?.buildDetailsUi;
+  const buildDetailsUi = normalizeBuildDetailsPanelUiState(
+    samePanelTarget || !isPlainRecord(previousUi)
+      ? previousUi
+      : {
+          artifactFlat: previousUi.artifactFlat,
+          pipelinePresentation: previousUi.pipelinePresentation,
+          selectedTab: preserveTab ? previousUi.selectedTab : undefined
+        }
+  );
+  const state: BuildDetailsPanelSerializedState = createEnvironmentScopedPanelState(environment, {
+    buildUrl,
+    buildDetailsUi
+  });
+  if (samePanelTarget && previousState.pipelineRun && buildDetailsUi?.selectedPipelineLogTarget)
     state.pipelineRun = previousState.pipelineRun;
   if (samePanelTarget && previousState?.historyUi)
     state.historyUi = normalizeHistoryUi(previousState.historyUi);

@@ -90,12 +90,12 @@ export function normalizePipelineStatus(status?: string): {
     return { label: "Skipped", className: "neutral", isFailed: false };
   }
 
-  const className = resolveBuildResultClass(normalized);
-  if (className !== "neutral" || normalized === "NOT_BUILT") {
+  const entry = BUILD_RESULT_BY_TOKEN[normalized];
+  if (entry) {
     return {
-      label: resolveBuildResultLabel(normalized),
-      className,
-      isFailed: resolveBuildResultCompletionSeverity(className) === "warning"
+      label: entry.label,
+      className: entry.class,
+      isFailed: resolveBuildResultCompletionSeverity(entry.class) === "warning"
     };
   }
 

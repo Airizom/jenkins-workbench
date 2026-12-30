@@ -12,15 +12,25 @@ export interface ExecutorUtilization {
   ratio: number | undefined;
 }
 
+export function countBusyExecutors(executors: readonly NodeExecutorViewModel[]): number {
+  let busy = 0;
+  for (const executor of executors) {
+    if (!executor.isIdle) {
+      busy++;
+    }
+  }
+  return busy;
+}
+
 export function summarizeExecutorUtilization(
   executors: NodeExecutorViewModel[],
   oneOffExecutors: NodeExecutorViewModel[],
   isOffline = false
 ): ExecutorUtilization {
   const total = executors.length;
-  const busy = executors.filter((executor) => !executor.isIdle).length;
+  const busy = countBusyExecutors(executors);
   const oneOffTotal = oneOffExecutors.length;
-  const oneOffBusy = oneOffExecutors.filter((executor) => !executor.isIdle).length;
+  const oneOffBusy = countBusyExecutors(oneOffExecutors);
   return {
     total,
     busy,

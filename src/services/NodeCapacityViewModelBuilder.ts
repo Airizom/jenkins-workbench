@@ -25,7 +25,10 @@ import {
   type NodeLabelClassification,
   normalizeLabelKey
 } from "./NodeLabelClassification";
-import { evaluateLabelExpression, parseCompoundLabelExpression } from "./NodeLabelExpression";
+import {
+  createLabelExpressionEvaluator,
+  parseCompoundLabelExpression
+} from "./NodeLabelExpression";
 import { buildQueueWorkItems, prepareQueueLabelExpressions } from "./QueueWorkViewModel";
 
 const ANY_POOL_ID = "pool:any";
@@ -47,13 +50,16 @@ export function buildNodeCapacityViewModel(
   const anyQueueItems = queueViewModels.filter((item) => item.queuedForLabels.length === 0);
   const classifiedNodes = nodes.map((node) => ({ node, labels: classifyNodeLabels(node) }));
   const hiddenLabelKeys = buildHiddenLabelKeySet(classifiedNodes);
-  const poolLabels = collectPoolLabels(classifiedNodes, queueViewModels, hiddenLabelKeys);
   const nodeViewModels = classifiedNodes.map(({ node, labels }) =>
     buildNodeViewModel(node, labels)
   );
-  const nodeViewModelsByLabel = buildNodeViewModelsByLabel(nodeViewModels);
-  const queueItemsByLabel = groupQueueItemsByLabel(queueViewModels, hiddenLabelKeys);
+  const { labelsByKey, nodeViewModelsByLabel, queueItemsByLabel } = indexPoolLabels(
+    nodeViewModels,
+    queueViewModels,
+    hiddenLabelKeys
+  );
 
+  let evaluators: ReturnType<typeof createLabelExpressionEvaluator>[] | undefined;
   const pools = [
     buildPool({
       id: ANY_POOL_ID,
@@ -62,18 +68,21 @@ export function buildNodeCapacityViewModel(
       nodes: nodeViewModels,
       queueItems: anyQueueItems
     }),
-    ...poolLabels.map((label) => {
-      const key = normalizeLabelKey(label);
+    ...Array.from(labelsByKey, ([key, label]) => {
       const expression = queueLabelExpressions.has(label)
         ? queueLabelExpressions.get(label)
         : parseCompoundLabelExpression(label);
+      let matchingNodes = nodeViewModelsByLabel.get(key) ?? [];
+      if (expression) {
+        evaluators ??= nodeViewModels.map((node) => createLabelExpressionEvaluator(node.labels));
+        const matches = evaluators;
+        matchingNodes = nodeViewModels.filter((_, index) => matches[index](expression));
+      }
       return buildPool({
         id: `pool:label:${label}`,
         label,
         kind: "label",
-        nodes: expression
-          ? nodeViewModels.filter((node) => evaluateLabelExpression(expression, node.labels))
-          : (nodeViewModelsByLabel.get(key) ?? []),
+        nodes: matchingNodes,
         queueItems: queueItemsByLabel.get(key) ?? []
       });
     })
@@ -252,11 +261,11 @@ function buildHiddenLabelKeySet(nodes: ClassifiedNode[]): Set<string> {
   const hiddenKeys = new Set<string>();
   const poolKeys = new Set<string>();
   for (const { labels } of nodes) {
-    for (const label of labels.poolLabels) {
-      poolKeys.add(normalizeLabelKey(label));
+    for (const key of labels.poolLabelSet) {
+      poolKeys.add(key);
     }
-    for (const label of labels.hiddenLabels) {
-      hiddenKeys.add(normalizeLabelKey(label));
+    for (const key of labels.hiddenLabelSet) {
+      hiddenKeys.add(key);
     }
   }
   for (const key of poolKeys) {
@@ -265,56 +274,32 @@ function buildHiddenLabelKeySet(nodes: ClassifiedNode[]): Set<string> {
   return hiddenKeys;
 }
 
-function collectPoolLabels(
-  nodes: ClassifiedNode[],
+function indexPoolLabels(
+  nodes: NodeCapacityNodeViewModel[],
   queueItems: QueueWorkItemViewModel[],
   hiddenLabelKeys: Set<string>
-): string[] {
+) {
   const labelsByKey = new Map<string, string>();
-  for (const { labels } of nodes) {
-    for (const label of labels.poolLabels) {
-      labelsByKey.set(normalizeLabelKey(label), label);
-    }
-  }
-  for (const item of queueItems) {
-    for (const label of item.queuedForLabels) {
-      const key = normalizeLabelKey(label);
-      if (!hiddenLabelKeys.has(key)) {
-        labelsByKey.set(key, label);
-      }
-    }
-  }
-  return [...labelsByKey.values()];
-}
-
-function buildNodeViewModelsByLabel(
-  nodes: NodeCapacityNodeViewModel[]
-): Map<string, NodeCapacityNodeViewModel[]> {
-  const grouped = new Map<string, NodeCapacityNodeViewModel[]>();
+  const nodeViewModelsByLabel = new Map<string, NodeCapacityNodeViewModel[]>();
+  const queueItemsByLabel = new Map<string, QueueWorkItemViewModel[]>();
   for (const node of nodes) {
+    // Assigned labels are already trimmed and case-sensitive.
     for (const label of node.poolLabels) {
-      const key = normalizeLabelKey(label);
-      getOrCreateGroup(grouped, key).push(node);
+      labelsByKey.set(label, label);
+      getOrCreateGroup(nodeViewModelsByLabel, label).push(node);
     }
   }
-  return grouped;
-}
-
-function groupQueueItemsByLabel(
-  queueItems: QueueWorkItemViewModel[],
-  hiddenLabelKeys: Set<string>
-): Map<string, QueueWorkItemViewModel[]> {
-  const grouped = new Map<string, QueueWorkItemViewModel[]>();
   for (const item of queueItems) {
     for (const label of item.queuedForLabels) {
       const key = normalizeLabelKey(label);
       if (hiddenLabelKeys.has(key)) {
         continue;
       }
-      getOrCreateGroup(grouped, key).push(item);
+      labelsByKey.set(key, label);
+      getOrCreateGroup(queueItemsByLabel, key).push(item);
     }
   }
-  return grouped;
+  return { labelsByKey, nodeViewModelsByLabel, queueItemsByLabel };
 }
 
 function getOrCreateGroup<TKey, TValue>(map: Map<TKey, TValue[]>, key: TKey): TValue[] {

@@ -10,8 +10,9 @@ import type {
 } from "../src/jenkins/coverage/JenkinsCoverageTypes";
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
 import type { BuildDetailsCoverageBackend } from "../src/panels/buildDetails/BuildDetailsBackend";
-import type { BuildDetailsCoverageDecorationsAdapter } from "../src/panels/buildDetails/BuildDetailsCoverageDecorationsAdapter";
+import { BuildDetailsCoverageDecorationsAdapter } from "../src/panels/buildDetails/BuildDetailsCoverageDecorationsAdapter";
 import type { BuildDetailsPanelState } from "../src/panels/buildDetails/BuildDetailsPanelState";
+import type { CoverageDecorationService } from "../src/services/CoverageDecorationService";
 
 const configValues: Record<string, unknown> = {};
 
@@ -66,6 +67,7 @@ function createModifiedFiles(): JenkinsModifiedCoverageFile[] {
 }
 
 interface HarnessOptions {
+  decorationsAdapter?: BuildDetailsCoverageDecorationsAdapter;
   environment?: JenkinsEnvironmentRef | undefined;
   buildUrl?: string | undefined;
   details?: JenkinsBuildDetails | undefined;
@@ -133,7 +135,7 @@ function createHarness(options: HarnessOptions = {}) {
     }
   };
 
-  const decorationsAdapter = {
+  const decorationsAdapter = options.decorationsAdapter ?? {
     dispose: (): void => {
       calls.push("adapter.dispose");
     },
@@ -242,6 +244,24 @@ describe("planCoverageRefresh", () => {
 });
 
 describe("BuildDetailsCoverageCoordinator refresh", () => {
+  it("activates the decoration owner once when refreshing an already visible panel", async () => {
+    setCoverageConfig();
+    const activateOwner = vi.fn();
+    const setCoverageContext = vi.fn();
+    const decorationsAdapter = new BuildDetailsCoverageDecorationsAdapter({
+      activateOwner,
+      setCoverageContext
+    } as unknown as CoverageDecorationService);
+    const { coordinator } = createHarness({ decorationsAdapter });
+    coordinator.handlePanelVisible();
+    activateOwner.mockClear();
+
+    await coordinator.refresh(1);
+
+    assert.equal(setCoverageContext.mock.calls.length, 1);
+    assert.deepEqual(activateOwner.mock.calls, [[setCoverageContext.mock.calls[0][0]]]);
+  });
+
   it.each([
     [17, 18],
     [17, undefined],
@@ -485,6 +505,17 @@ describe("BuildDetailsCoverageCoordinator refresh", () => {
 
     assert.ok(!calls.includes("state.setCoverage"));
     assert.ok(!calls.includes("adapter.apply"));
+  });
+
+  it("loads modified files when only coverage is enabled", async () => {
+    setCoverageConfig({ coverage: true, decorations: false });
+    const { coordinator, calls } = createHarness({
+      details: createDetailsWithCoverageAction()
+    });
+
+    await coordinator.refresh(1);
+
+    assert.ok(calls.includes("backend.modifiedFiles"));
   });
 
   it("skips the overview fetch and stores no coverage when only decorations are enabled", async () => {

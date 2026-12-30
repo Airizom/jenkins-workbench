@@ -237,6 +237,10 @@ describe("stage statistics", () => {
     const intermittent = (...statuses: string[]) =>
       analyzeStages(statuses.map((s) => sample(s)))[0].intermittent;
     expect(intermittent("FAILURE", "SUCCESS", "SUCCESS", "FAILURE")).toBe(true);
+    const pair = [sample("FAILURE"), sample("SUCCESS")];
+    expect(
+      analyzeStages([...pair, normalizeStageWorkflow(undefined), ...pair])[0].intermittent
+    ).toBe(false);
     expect(intermittent("FAILURE", "FAILURE", "SUCCESS")).toBe(false);
     expect(intermittent("FAILURE", "SUCCESS", "UNSTABLE", "SUCCESS", "FAILURE")).toBe(false);
     expect(intermittent("FAILURE", "SUCCESS", "SKIPPED", "FAILURE")).toBe(false);

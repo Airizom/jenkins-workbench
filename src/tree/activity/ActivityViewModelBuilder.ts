@@ -21,20 +21,14 @@ export function buildActivityViewModel(groups: ActivityGroups, limit: number): A
       continue;
     }
 
-    const groupIsTruncated = entries.length > limit;
+    const groupSummary = { kind, displayedCount, isTruncated: entries.length > limit };
+    summaryGroups.push(groupSummary);
     groupViewModels.push({
-      kind,
-      items: mapActivityJobs(entries, kind, displayedCount),
-      displayedCount,
-      isTruncated: groupIsTruncated
-    });
-    summaryGroups.push({
-      kind,
-      displayedCount,
-      isTruncated: groupIsTruncated
+      ...groupSummary,
+      items: mapActivityJobs(entries, kind, displayedCount)
     });
     displayedTotal += displayedCount;
-    isTruncated ||= groupIsTruncated;
+    isTruncated ||= groupSummary.isTruncated;
   }
 
   return {

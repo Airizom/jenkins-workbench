@@ -2,7 +2,10 @@ import * as vscode from "vscode";
 import { formatError } from "../formatters/ErrorFormatters";
 import { displayEnvironment } from "../jenkins/EnvironmentLabels";
 import type { JenkinsDataService } from "../jenkins/JenkinsDataService";
-import { toJenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
+import {
+  type JenkinsEnvironmentRef,
+  toJenkinsEnvironmentRef
+} from "../jenkins/JenkinsEnvironmentRef";
 import { decodeJenkinsJobName } from "../jenkins/JenkinsJobNames";
 import { parseJobUrl, resolveExactJobUrlForEnvironment } from "../jenkins/urls";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
@@ -118,6 +121,25 @@ async function promptJobFilter(viewStateStore: JenkinsViewStateStore): Promise<v
   }
 }
 
+function validateBranchFilter(
+  palette: PaletteTargets,
+  viewStateStore: JenkinsViewStateStore,
+  environment: JenkinsEnvironmentRef,
+  folderUrl: string,
+  expectedFilter: string | undefined
+): boolean {
+  if (
+    !palette.current(environment) ||
+    viewStateStore.getBranchFilter(environment.environmentId, folderUrl) !== expectedFilter
+  ) {
+    void vscode.window.showWarningMessage(
+      "The selected environment or branch filter changed. Select it again."
+    );
+    return false;
+  }
+  return true;
+}
+
 async function promptBranchFilter(
   viewStateStore: JenkinsViewStateStore,
   item?: JenkinsFolderTreeItem,
@@ -140,13 +162,7 @@ async function promptBranchFilter(
     });
     if (!selected) return;
     const { environment, folderUrl } = selected.folder;
-    if (
-      !palette.current(environment) ||
-      viewStateStore.getBranchFilter(environment.environmentId, folderUrl) !== selected.existing
-    ) {
-      void vscode.window.showWarningMessage(
-        "The selected environment or branch filter changed. Select it again."
-      );
+    if (!validateBranchFilter(palette, viewStateStore, environment, folderUrl, selected.existing)) {
       return;
     }
     await viewStateStore.setBranchFilter(environment.environmentId, folderUrl, selected.input);
@@ -212,13 +228,7 @@ async function clearBranchFilter(
     );
     if (!selected) return;
     const { environment, folderUrl, filter } = selected;
-    if (
-      !palette.current(environment) ||
-      viewStateStore.getBranchFilter(environment.environmentId, folderUrl) !== filter
-    ) {
-      void vscode.window.showWarningMessage(
-        "The selected environment or branch filter changed. Select it again."
-      );
+    if (!validateBranchFilter(palette, viewStateStore, environment, folderUrl, filter)) {
       return;
     }
     await viewStateStore.clearBranchFilter(environment.environmentId, folderUrl);

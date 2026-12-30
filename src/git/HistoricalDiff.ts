@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import * as vscode from "vscode";
 import { fullGitRevision } from "../jenkins/JenkinsRevisionEvidence";
 import { isUriOpenInTabs } from "../ui/PreviewLifecycle";
-import { isGitPath } from "./GitComparisonFiles";
+import { isGitFileMode, isGitPath } from "./GitComparisonFiles";
 import type { GitFile } from "./GitComparisonTypes";
 import { LIMITS } from "./GitLimits";
 import type { GitReader } from "./LocalGit";
@@ -57,14 +57,15 @@ function metadata(side: Side, reason: string) {
   return lines.join("\n");
 }
 
-async function snapshots(reader: GitReader, sides: Side[], binary: boolean) {
+async function snapshots(reader: GitReader, sides: Side[], binary: boolean, sameBlob: boolean) {
   let reason: string | undefined;
   if (sides.some((side) => side.entry?.mode === "160000")) reason = "Submodule comparison";
   else if (binary) reason = "Binary file";
   else if (sides.some((side) => side.size !== undefined && side.size > LIMITS.blob))
     throw new HistoricalDiffError("A historical file exceeds the 2 MiB text diff limit.");
   else {
-    const [left, right] = await Promise.all(sides.map((side) => contents(reader, side)));
+    const first = contents(reader, sides[0]);
+    const [left, right] = await Promise.all([first, sameBlob ? first : contents(reader, sides[1])]);
     if (left !== undefined && right !== undefined) return { left, right, metadataOnly: false };
     reason = "Binary file or unsupported text encoding";
   }
@@ -147,7 +148,7 @@ function validEntry(entry: Entry | undefined, revision: string) {
     !entry ||
     (fullGitRevision(entry.oid) &&
       entry.oid.length === revision.length &&
-      ["100644", "100755", "120000", "160000"].includes(entry.mode))
+      isGitFileMode(entry.mode))
   );
 }
 
@@ -170,11 +171,24 @@ export async function openHistoricalDiff(
     (file.status === "deleted") !== !file.after
   )
     throw new HistoricalDiffError("The historical file reference is invalid.");
+  const sameBlob =
+    !!file.before &&
+    file.before.oid === file.after?.oid &&
+    file.before.mode !== "160000" &&
+    file.after.mode !== "160000";
+  const first = inspect(reader, original, file.before);
   const [before, after] = await Promise.all([
-    inspect(reader, original, file.before),
-    inspect(reader, file.path, file.after)
+    first,
+    sameBlob
+      ? first.then(({ size }) => ({ path: file.path, entry: file.after, size }))
+      : inspect(reader, file.path, file.after)
   ]);
-  const { left, right, metadataOnly } = await snapshots(reader, [before, after], !!file.binary);
+  const { left, right, metadataOnly } = await snapshots(
+    reader,
+    [before, after],
+    !!file.binary,
+    sameBlob
+  );
   const scheme = `jenkins-diff-${randomUUID()}`;
   const changed = !!file.before && !!file.after && file.before.mode !== file.after.mode;
   reader.check();

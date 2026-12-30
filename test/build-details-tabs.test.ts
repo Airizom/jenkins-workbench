@@ -72,6 +72,12 @@ describe("BuildDetailsTabs", () => {
         selectedTab: "changes",
         pipelinePresentation: "list",
         selectedGraphStageKey: "old",
+        selectedPipelineLogTarget: {
+          key: " stage ",
+          kind: "stage",
+          name: "Build",
+          childNodeIds: ["1", "1", "2"]
+        },
         search: "private",
         parameters: ["hidden"],
         targetId: "stale"
@@ -92,9 +98,9 @@ describe("BuildDetailsTabs", () => {
       normalizeBuildDetailsPanelUiState({ pipelinePresentation: "list" })
     );
     const restored = mergeBuildDetailsPanelState(previous, environment, previous.buildUrl, true);
-    assert.equal(
-      normalizeBuildDetailsPanelUiState(restored.buildDetailsUi)?.selectedGraphStageKey,
-      "old"
+    assert.deepEqual(
+      restored.buildDetailsUi,
+      normalizeBuildDetailsPanelUiState(previous.buildDetailsUi)
     );
     assert.doesNotMatch(JSON.stringify(restored), /private|hidden|stale/);
   });

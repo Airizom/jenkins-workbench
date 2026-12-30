@@ -1,6 +1,4 @@
 import type * as vscode from "vscode";
-import type { EnvironmentRecordsCopy, EnvironmentRecordsRef } from "./EnvironmentRecordCopy";
-import type { EnvironmentRecordStore } from "./EnvironmentRecordParticipant";
 import type { EnvironmentScope } from "./JenkinsEnvironmentStore";
 import {
   JenkinsScopedJobStore,
@@ -14,10 +12,7 @@ export interface PinnedJobEntry extends ScopedJobStoreEntry {
 
 export const PINNED_JOBS_KEY = "jenkinsWorkbench.pinnedJobs";
 
-export class JenkinsPinStore
-  extends JenkinsScopedJobStore<ScopedJobStoreEntry>
-  implements EnvironmentRecordStore
-{
+export class JenkinsPinStore extends JenkinsScopedJobStore<ScopedJobStoreEntry> {
   constructor(context: vscode.ExtensionContext) {
     super(context, PINNED_JOBS_KEY);
   }
@@ -57,10 +52,6 @@ export class JenkinsPinStore
     return this.remove(scope, environmentId, jobUrl, assertCurrent);
   }
 
-  async removePinsForEnvironment(scope: EnvironmentScope, environmentId: string): Promise<void> {
-    await this.removeForEnvironment(scope, environmentId);
-  }
-
   async updatePinUrl(
     scope: EnvironmentScope,
     environmentId: string,
@@ -76,18 +67,6 @@ export class JenkinsPinStore
       newJobName,
       mergeScopedJobEntryMetadata
     );
-  }
-
-  /** Copies an environment's pinned jobs to another environment id or scope; see EnvironmentRecordsCopy. */
-  copyEnvironmentRecords(
-    from: EnvironmentRecordsRef,
-    to: EnvironmentRecordsRef
-  ): Promise<EnvironmentRecordsCopy> {
-    return this.copyForEnvironment(from, to);
-  }
-
-  removeEnvironmentRecords(ref: EnvironmentRecordsRef): Promise<void> {
-    return this.removePinsForEnvironment(ref.scope, ref.environmentId);
   }
 
   async rebasePinUrls(

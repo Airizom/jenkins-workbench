@@ -5,6 +5,7 @@ import { matchesWorkflowNumber } from "../jenkins/pipeline/JenkinsPipelineAdapte
 import type { JenkinsBuild } from "../jenkins/types";
 import { isBuildQueueId, isBuildTimestamp } from "../shared/build/BuildCompletionEvidence";
 import { verifiedHistoryRun } from "./HistoryBuildRoute";
+import { trimHistoryCache } from "./HistoryCache";
 import type { HistoryRequest, HistoryService } from "./HistoryService";
 import { normalizeStageWorkflow, type StageWorkflow } from "./StageAnalysis";
 
@@ -79,13 +80,7 @@ export class StageHistory {
   private remember(key: string, workflow: StageWorkflow): void {
     if (workflow.status !== "available" || workflow.stages.length > MAX_STAGES) return;
     this.cache.set(key, { workflow, expires: Date.now() + 300_000 });
-    let total = 0;
-    for (const entry of this.cache.values()) total += entry.workflow.stages.length;
-    for (const [oldest, entry] of this.cache) {
-      if (this.cache.size <= MAX_RUNS && total <= MAX_STAGES) break;
-      this.cache.delete(oldest);
-      total -= entry.workflow.stages.length;
-    }
+    trimHistoryCache(this.cache, MAX_RUNS, MAX_STAGES, (entry) => entry.workflow.stages.length);
   }
 
   private takeCachedWorkflow(key: string, request: StageHistoryRequest): StageWorkflow | undefined {

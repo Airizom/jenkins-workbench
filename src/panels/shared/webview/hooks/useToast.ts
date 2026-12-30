@@ -49,23 +49,15 @@ function clearDismissTimeout(id: string): void {
   }
 }
 
-function scheduleDismiss(id: string, durationMs: number): void {
+function scheduleToastTimer(id: string, delayMs: number, callback: (id: string) => void): void {
   clearDismissTimeout(id);
   const timeout = setTimeout(() => {
     timeouts.delete(id);
-    dismissToast(id);
-  }, durationMs);
+    callback(id);
+  }, delayMs);
   timeouts.set(id, timeout);
 }
 
-function scheduleRemove(id: string): void {
-  clearDismissTimeout(id);
-  const timeout = setTimeout(() => {
-    timeouts.delete(id);
-    removeToast(id);
-  }, TOAST_REMOVE_DELAY_MS);
-  timeouts.set(id, timeout);
-}
 export function toast(options: ToastOptions): { id: string; dismiss: () => void } {
   const id = generateId();
   const durationMs = options.durationMs ?? 3000;
@@ -79,16 +71,14 @@ export function toast(options: ToastOptions): { id: string; dismiss: () => void 
     durationMs
   };
 
-  const cappedToasts = [next, ...currentToasts].slice(0, 5);
-  const cappedToastIds = new Set(cappedToasts.map((toastState) => toastState.id));
-  for (const toastState of currentToasts) {
-    if (!cappedToastIds.has(toastState.id)) {
-      clearDismissTimeout(toastState.id);
-    }
+  const cappedToasts = [next, ...currentToasts];
+  const evicted = cappedToasts.length > 5 ? cappedToasts.pop() : undefined;
+  if (evicted) {
+    clearDismissTimeout(evicted.id);
   }
   currentToasts = cappedToasts;
   emit();
-  scheduleDismiss(id, durationMs);
+  scheduleToastTimer(id, durationMs, dismissToast);
 
   return { id, dismiss: () => dismissToast(id) };
 }
@@ -97,12 +87,11 @@ function dismissToast(id: string): void {
   currentToasts = currentToasts.map((toastState) =>
     toastState.id === id ? { ...toastState, open: false } : toastState
   );
-  scheduleRemove(id);
+  scheduleToastTimer(id, TOAST_REMOVE_DELAY_MS, removeToast);
   emit();
 }
 
 function removeToast(id: string): void {
-  clearDismissTimeout(id);
   currentToasts = currentToasts.filter((toastState) => toastState.id !== id);
   emit();
 }

@@ -40,6 +40,48 @@ const { JenkinsfileValidationCodeLensProvider } = await import(
 );
 
 describe("Jenkinsfile providers with non-code pipelines", () => {
+  it("masks each line once for missing agent and stages fixes", () => {
+    const lines = ["pipeline {", "  // agent any", "  options {}", "}"];
+    const lineAt = vi.fn((line: number) => ({ text: lines[line] }));
+    const document = {
+      uri: vscodeStub.Uri.file("/Jenkinsfile"),
+      lineCount: lines.length,
+      lineAt
+    } as unknown as TextDocument;
+    const matcher = { matches: () => true } as unknown as ConstructorParameters<
+      typeof JenkinsfileQuickFixProvider
+    >[0];
+    const range = new vscodeStub.Range(0, 0, 0, 8);
+    const diagnostics = ["missing-agent", "missing-stages"].map((code) => {
+      const diagnostic = new vscodeStub.Diagnostic(range, code);
+      diagnostic.source = "jenkins";
+      diagnostic.code = code;
+      return diagnostic;
+    });
+    const actions = new JenkinsfileQuickFixProvider(matcher).provideCodeActions(
+      document,
+      range as unknown as Range,
+      { diagnostics } as unknown as CodeActionContext
+    );
+
+    assert.deepEqual(lineAt.mock.calls, [[0], [1], [2], [3]]);
+    assert.deepEqual(
+      actions.map((action) => {
+        const insertion = (action.edit as unknown as TestWorkspaceEdit).insertions[0];
+        return [
+          insertion.position.line,
+          insertion.position.character,
+          insertion.text.split("\n")[0]
+        ];
+      }),
+      [
+        [2, 0, "  agent any"],
+        [2, 0, "  agent none"],
+        [2, 0, "  stages {"]
+      ]
+    );
+  });
+
   it.each(["  }\n}", "  }}"])(
     "inserts both agent choices outside stages opened on the pipeline header (%j)",
     (closing) => {

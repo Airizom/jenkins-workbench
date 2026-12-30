@@ -44,12 +44,6 @@ export async function handlePresetSave(
     selectedPreset?: ParameterPresetSummary;
   }
 ): Promise<boolean> {
-  const existing = await options.presetStore.listPresets(
-    options.environment.scope,
-    options.environment.environmentId,
-    options.jobUrl
-  );
-
   let targetId: string | undefined;
   let targetName: string;
 
@@ -57,6 +51,11 @@ export async function handlePresetSave(
     targetId = input.selectedPreset.id;
     targetName = input.selectedPreset.name;
   } else {
+    const existing = await options.presetStore.listPresets(
+      options.environment.scope,
+      options.environment.environmentId,
+      options.jobUrl
+    );
     const suggested = suggestPresetName(existing);
     const name = await vscode.window.showInputBox({
       prompt: "Preset name",

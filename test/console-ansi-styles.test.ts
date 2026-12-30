@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { resolveConsoleAnsiClassNames } from "../src/panels/buildDetails/webview/lib/consoleAnsiStyles";
 import { parseConsoleHtml } from "../src/panels/buildDetails/webview/lib/consoleHtml";
+import { ANSI_KEYS } from "../src/panels/buildDetails/webview/lib/consoleTheme";
 
 describe("resolveConsoleAnsiClassNames", () => {
   it("maps AnsiColor palette colors to ANSI indexes", () => {
@@ -14,6 +15,17 @@ describe("resolveConsoleAnsiClassNames", () => {
       "console-ansi-fg-6",
       "console-ansi-bold"
     ]);
+  });
+
+  it("aligns named foregrounds with theme keys and offsets bright colors by eight", () => {
+    const colors = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
+    colors.forEach((color, index) => {
+      assert.deepEqual(resolveConsoleAnsiClassNames(`color: ${color.toLowerCase()}`), [
+        `console-ansi-fg-${index}`
+      ]);
+      assert.equal(ANSI_KEYS[index], `--vscode-terminal-ansi${color}`);
+      assert.equal(ANSI_KEYS[index + 8], `--vscode-terminal-ansiBright${color}`);
+    });
   });
 
   it("drops colors outside the known palettes", () => {

@@ -426,11 +426,7 @@ export class JenkinsJobIndex {
 
   private toSearchEntry(job: JenkinsJobInfo, path: JobPathSegment[]): JobSearchEntry {
     return {
-      name: job.name,
-      url: job.url,
-      color: job.color,
-      ...(job.buildable !== undefined && { buildable: job.buildable }),
-      kind: job.kind,
+      ...job,
       fullName: path.map((segment) => segment.name).join(" / "),
       path
     };

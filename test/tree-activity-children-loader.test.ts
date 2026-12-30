@@ -134,29 +134,35 @@ describe("TreeActivityChildrenLoader", () => {
     }
   );
 
-  it("returns an error placeholder when an uncached group load fails to collect activity", async () => {
+  it("shows collection errors for the root and current groups only", async () => {
     const failure = new Error("Jenkins unavailable");
     const collector = {
       collect: async () => {
         throw failure;
       }
     } as unknown as ActivityCollector;
+    const createErrorPlaceholder = vi.fn(placeholders.createErrorPlaceholder);
     const loader = new TreeActivityChildrenLoader(
       collector,
       new FakeTreeChildrenCacheManager() as unknown as TreeChildrenCacheManager,
       {} as TreeJobUrlStateLoader,
       (kind, env, extra) => `${env.scope}:${env.environmentId}:${kind}:${extra ?? ""}`,
       {} as never,
-      placeholders,
+      { ...placeholders, createErrorPlaceholder },
       () => undefined
     );
 
-    const children = await loader.loadActivityGroup(
-      new ActivityGroupTreeItem(environment, "running", 1)
-    );
+    const group = new ActivityGroupTreeItem(environment, "running", 1);
+    const root = loader.loadActivityGroups(new ActivityFolderTreeItem(environment));
+    const children = loader.loadActivityGroup(group);
+    let current = true;
+    const stale = loader.loadActivityGroup(group, () => current);
+    current = false;
 
-    assert.deepEqual(children, [
-      { kind: "error", label: "Unable to load activity.", error: failure }
-    ]);
+    const expected = [{ kind: "error", label: "Unable to load activity.", error: failure }];
+    assert.deepEqual(await root, expected);
+    assert.deepEqual(await children, expected);
+    assert.deepEqual(await stale, []);
+    assert.equal(createErrorPlaceholder.mock.calls.length, 2);
   });
 });

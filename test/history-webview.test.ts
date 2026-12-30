@@ -44,6 +44,14 @@ describe("history webview contract", () => {
     );
     expect(normalizeHistoryUi({ count: 1000, filter: "invalid" }).count).toBe(20);
   });
+  it("restores only positive safe integers as the selected build", () => {
+    for (const selectedBuild of [1, Number.MAX_SAFE_INTEGER]) {
+      expect(normalizeHistoryUi({ selectedBuild }).selectedBuild).toBe(selectedBuild);
+    }
+    for (const selectedBuild of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(normalizeHistoryUi({ selectedBuild }).selectedBuild).toBeUndefined();
+    }
+  });
   it("accepts every build-window size from the shared list and nothing else", () => {
     const state = emptyHistory();
     for (const count of HISTORY_WINDOW_SIZES) {
@@ -274,7 +282,14 @@ describe("history webview states", () => {
     expect(html).toContain("1–50 of 60");
     expect(html).toContain('aria-label="Test pages"');
   });
-  it("renders the expanded test with its baseline outcome", () => {
+  it.each([
+    ["failed", "Also failing"],
+    ["passed", "Passing"],
+    ["missing", "Not reported"],
+    [undefined, "Not reported"],
+    ["ambiguous", "Ambiguous"],
+    ["unavailable", "Unavailable"]
+  ] as const)("renders the expanded test with baseline outcome %s", (outcome, label) => {
     const model = failingModel();
     const key = model.tests[0].key;
     const html = renderToStaticMarkup(
@@ -282,7 +297,7 @@ describe("history webview states", () => {
         model: {
           ...model,
           baseline: { status: "available" },
-          baselineOutcomes: { [key]: "failed" }
+          baselineOutcomes: outcome ? { [key]: outcome } : {}
         },
         ui: { ...normalizeHistoryUi({}), selectedTest: key },
         setUi: () => undefined,
@@ -293,7 +308,7 @@ describe("history webview states", () => {
     // The visible heading does not repeat the row's test name; screen readers still get it.
     expect(html).toContain('Outcomes by build<span class="sr-only"> for suite · test</span>');
     expect(html).toContain("Newest first.");
-    expect(html).toContain("Baseline: Also failing");
+    expect(html).toContain(`Baseline: ${label}`);
     expect(html).toContain("suite");
   });
   it("filters tests by search and failure kind", () => {

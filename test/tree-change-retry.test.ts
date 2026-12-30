@@ -149,7 +149,7 @@ describe("retryOnTreeChange", () => {
     assert.equal(vi.getTimerCount(), 0);
   });
 
-  it("does not count a change for a different element seen during the operation", async () => {
+  it("ignores unrelated changes during the operation and while waiting", async () => {
     vi.useFakeTimers();
     const changes = new TestTreeChanges();
     let operationCount = 0;
@@ -161,6 +161,9 @@ describe("retryOnTreeChange", () => {
       })
     );
 
+    await vi.advanceTimersByTimeAsync(0);
+    changes.fire(createElement("jobs"));
+    changes.fire(createElement("queue"));
     await vi.advanceTimersByTimeAsync(50);
 
     assert.equal((await resolution).pending, true);

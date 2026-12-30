@@ -28,17 +28,24 @@ export function workbenchLink(
   url: string,
   node?: PipelineNodeSelection
 ): string | undefined {
-  return formatWorkbenchDeepLink(vscode.env.uriScheme, kind, jenkinsLink(url), node);
+  return prepareLinks(kind, url, node).workbench;
+}
+
+function prepareLinks(kind: ShareLinkKind, url: string, node?: PipelineNodeSelection) {
+  const jenkins = jenkinsLink(url);
+  const workbench = formatWorkbenchDeepLink(vscode.env.uriScheme, kind, jenkins, node);
+  return { jenkins, workbench };
 }
 
 /** `[folder/job #12](<jenkins>) · [Open in VS Code](<workbench>)`, or undefined without a Workbench link. */
 export function markdownLink(target: ShareLinkTarget): string | undefined {
-  const workbench = workbenchLink(target.kind, target.url, target.node);
-  if (!workbench) {
-    return undefined;
-  }
-  const label = escapeMarkdownLabel(formatShareLinkLabel(target));
-  const jenkins = escapeMarkdownDestination(jenkinsLink(target.url));
+  const { jenkins, workbench } = prepareLinks(target.kind, target.url, target.node);
+  return workbench ? composeMarkdown(target, jenkins, workbench) : undefined;
+}
+
+function composeMarkdown(target: ShareLinkTarget, url: string, workbench: string): string {
+  const label = escapeMarkdownLabel(formatShareLinkLabel(target, url));
+  const jenkins = escapeMarkdownDestination(url);
   return `[${label}](${jenkins}) · [Open in VS Code](${workbench})`;
 }
 
@@ -70,13 +77,12 @@ interface ShareLinkQuickPickItem extends vscode.QuickPickItem {
 /** Lets the user choose between the Jenkins, Workbench, and Markdown links and copies it. */
 export async function pickAndCopyBuildLink(target: ShareLinkTarget): Promise<void> {
   const items: ShareLinkQuickPickItem[] = [];
-  const jenkins = jenkinsLink(target.url);
+  const node = target.kind === "build" ? target.node : undefined;
+  const { jenkins, workbench } = prepareLinks(target.kind, target.url, node);
   items.push({ label: "Copy Jenkins Link", detail: jenkins, text: jenkins, what: "Jenkins link" });
 
-  const node = target.kind === "build" ? target.node : undefined;
-  const nodeDescription = node ? describeNode(node) : undefined;
-  const workbench = workbenchLink(target.kind, target.url, node);
   if (workbench) {
+    const nodeDescription = node ? describeNode(node) : undefined;
     items.push({
       label: "Copy Workbench Link",
       description: nodeDescription,
@@ -84,9 +90,7 @@ export async function pickAndCopyBuildLink(target: ShareLinkTarget): Promise<voi
       text: workbench,
       what: "Workbench link"
     });
-  }
-  const markdown = markdownLink({ ...target, node });
-  if (markdown) {
+    const markdown = composeMarkdown(target, jenkins, workbench);
     items.push({
       label: "Copy Markdown Link",
       description: nodeDescription
@@ -107,8 +111,7 @@ export async function pickAndCopyBuildLink(target: ShareLinkTarget): Promise<voi
   await copyLink(picked.text, picked.what);
 }
 
-function formatShareLinkLabel(target: ShareLinkTarget): string {
-  const url = jenkinsLink(target.url);
+function formatShareLinkLabel(target: ShareLinkTarget, url: string): string {
   if (target.kind === "job") {
     return formatJobUrlLabel(url, target.environmentUrl);
   }

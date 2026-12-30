@@ -15,6 +15,7 @@ vi.doMock("vscode", () => ({
   }
 }));
 
+const { BULK_ACTIONS } = await import("../src/commands/bulk/BulkActionTargets");
 const { TreeBulkSelection } = await import("../src/commands/bulk/TreeBulkSelection");
 const { BuildTreeItem, JobTreeItem, QueueItemTreeItem, StalePinnedJobTreeItem } = await import(
   "../src/tree/TreeItems"
@@ -68,6 +69,15 @@ function context(action: string): boolean | undefined {
 }
 
 describe("TreeBulkSelection", () => {
+  it("initializes every bulk action context for an empty selection", () => {
+    contextValues.clear();
+    const f = fixture([]);
+    for (const action of BULK_ACTIONS) {
+      assert.equal(context(action), false, action);
+    }
+    f.service.dispose();
+  });
+
   it("snapshots palette selection and preserves explicit single-item calls", () => {
     const first = job("first");
     const second = job("second");

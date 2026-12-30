@@ -1,4 +1,5 @@
 import type {
+  BuildCompareStageDiffItem,
   BuildCompareViewModel,
   CompareSectionStatus
 } from "../../../shared/BuildCompareContracts";
@@ -55,9 +56,37 @@ function resolveTestsChip(tests: BuildCompareViewModel["tests"]): CompareSection
   return { text: `${tests.ambiguousTests.length} ambiguous`, tone: "neutral" };
 }
 
+function hasStageChange(item: BuildCompareStageDiffItem): boolean {
+  return (
+    item.changeType !== "matched" ||
+    item.baselineStatusClass !== item.targetStatusClass ||
+    (item.deltaSignificant === true && item.deltaDirection === "faster")
+  );
+}
+
+function countStageChanges(items: BuildCompareStageDiffItem[]) {
+  let regressed = 0;
+  let newUnsuccessful = 0;
+  let slower = 0;
+  let changed = 0;
+  let ambiguous = 0;
+  for (const item of items) {
+    if (isStageStatusRegression(item)) regressed++;
+    if (isNewUnsuccessfulStage(item)) newUnsuccessful++;
+    if (item.deltaSignificant && item.deltaDirection === "slower") slower++;
+    if (item.ambiguous) {
+      ambiguous++;
+    } else if (hasStageChange(item)) {
+      changed++;
+    }
+  }
+  return { regressed, newUnsuccessful, slower, changed, ambiguous };
+}
+
 function resolveStagesChip(stages: BuildCompareViewModel["stages"]): CompareSectionNavChip {
-  const regressed = stages.items.filter(isStageStatusRegression).length;
-  const newUnsuccessful = stages.items.filter(isNewUnsuccessfulStage).length;
+  const { regressed, newUnsuccessful, slower, changed, ambiguous } = countStageChanges(
+    stages.items
+  );
   if (regressed > 0 || newUnsuccessful > 0) {
     const parts = [
       regressed > 0 ? `${regressed} regressed` : undefined,
@@ -65,21 +94,10 @@ function resolveStagesChip(stages: BuildCompareViewModel["stages"]): CompareSect
     ];
     return { text: parts.filter(Boolean).join(", "), tone: "failure" };
   }
-  const slower = stages.items.filter(
-    (item) => item.deltaSignificant && item.deltaDirection === "slower"
-  ).length;
   if (slower > 0) {
     return { text: `${slower} slower`, tone: "failure" };
   }
-  const changed = stages.items.filter(
-    (item) =>
-      !item.ambiguous &&
-      (item.changeType !== "matched" ||
-        item.baselineStatusClass !== item.targetStatusClass ||
-        (item.deltaSignificant && item.deltaDirection === "faster"))
-  ).length;
   if (changed) return { text: plural(changed, "change"), tone: "neutral" };
-  const ambiguous = stages.items.filter((item) => item.ambiguous).length;
   return { text: ambiguous ? `${ambiguous} ambiguous` : "no changes", tone: "neutral" };
 }
 

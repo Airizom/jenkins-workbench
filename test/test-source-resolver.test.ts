@@ -79,8 +79,9 @@ describe("TestSourceResolver", () => {
   });
 
   it("uses the shared Git repository inventory for eligibility and resolution", async () => {
+    const link = { repositoryUri: repositoryRoot.toString() };
     const repositoryLinkStore = {
-      findLinksForMultibranch: () => [{ repositoryUri: repositoryRoot.toString() }]
+      findLinksForMultibranch: () => [link, link]
     };
     const fileMatchStrategy = {
       findMatches: vi.fn(async () => [])
@@ -89,6 +90,7 @@ describe("TestSourceResolver", () => {
 
     await resolver.whenReady();
 
+    assert.equal(resolver.canResolve({ environment: context.environment }, "BuildTest"), false);
     assert.equal(resolver.canResolve(context, "com.example.BuildTest"), true);
     assert.deepEqual(
       await resolver.resolve(context, { testName: "build", className: "BuildTest" }),

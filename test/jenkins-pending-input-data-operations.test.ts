@@ -32,6 +32,7 @@ describe("JenkinsPendingInputDataOperations", () => {
       }
     });
     const summaryKey = await context.buildCacheKey(environment, "pending-input-summary", buildUrl);
+    const fetchSpy = vi.spyOn(client, "getPendingInputActions");
     const getSpy = vi.spyOn(context.getCache(), "get");
     const buildCacheKeySpy = vi.spyOn(context, "buildCacheKey");
     const operations = new JenkinsPendingInputDataOperations(context);
@@ -55,6 +56,19 @@ describe("JenkinsPendingInputDataOperations", () => {
     assert.equal(buildCacheKeySpy.mock.calls.length, 3);
     assert.equal(getSpy.mock.calls.filter(([key]) => key === summaryKey).length, 1);
     assert.equal(context.getCache().get(summaryKey), summary);
+    const actions = await operations.getPendingInputActions(environment, buildUrl);
+    assert.equal(actions.length, 2);
+    assert.equal(fetchSpy.mock.calls.length, 1);
+
+    context.clearCache();
+    const refreshed = await operations.getPendingInputActions(environment, buildUrl, {
+      mode: "refresh"
+    });
+    assert.deepEqual(refreshed, actions);
+    assert.equal(await operations.getPendingInputActions(environment, buildUrl), refreshed);
+    const cached = await operations.getPendingInputSummary(environment, buildUrl);
+    assert.equal(cached.signature, summary.signature);
+    assert.equal(fetchSpy.mock.calls.length, 2);
   });
 
   it("preserves unsupported pending-input capability in refreshed summaries", async () => {
@@ -78,12 +92,26 @@ describe("JenkinsPendingInputDataOperations", () => {
     const operations = new JenkinsPendingInputDataOperations(context);
 
     const first = await operations.refreshPendingInputSummary(environment, buildUrl);
+    const actionsKey = await context.buildCacheKey(environment, "pending-inputs", buildUrl);
+    assert.deepEqual(context.getCache().get(actionsKey), []);
     const second = await operations.refreshPendingInputSummary(environment, buildUrl);
 
     assert.equal(first.availability, "unsupported");
     assert.equal(first.awaitingInput, false);
     assert.equal(second.availability, "unsupported");
     assert.equal(calls, 1);
+
+    context.clearCache();
+    const actions = await operations.getPendingInputActions(environment, buildUrl, {
+      mode: "refresh"
+    });
+    assert.deepEqual(actions, []);
+    assert.equal(context.getCache().get(actionsKey), actions);
+    const cached = await operations.getPendingInputSummary(environment, buildUrl, {
+      mode: "cached"
+    });
+    assert.equal(cached.availability, "unsupported");
+    assert.equal(calls, 2);
   });
 
   it("does not cache an in-flight fetch that finishes after an input is approved", async () => {

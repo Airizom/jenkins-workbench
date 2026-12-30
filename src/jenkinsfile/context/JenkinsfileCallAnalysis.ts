@@ -199,19 +199,18 @@ function findBareCallStatementStart(maskedText: string, offset: number): number 
       return current + 1;
     }
     if (character === "\n") {
-      const previous = findPreviousMeaningfulIndex(maskedText, current - 1);
-      if (
-        (previous !== undefined && maskedText[previous] === ",") ||
-        maskedText
-          .slice(current + 1, offset)
-          .trimStart()
-          .startsWith(",")
-      ) {
-        current -= 1;
+      const previous = findPreviousMeaningfulIndex(maskedText, current - 1) ?? -1;
+      let next = current + 1;
+      while (next < offset && !maskedText[next].trim()) {
+        next += 1;
+      }
+      if (maskedText[previous] === "," || (next < offset && maskedText[next] === ",")) {
+        current = previous;
         continue;
       }
+      return current + 1;
     }
-    if (character === "\n" || character === ";" || character === "{") {
+    if (character === ";" || character === "{") {
       return current + 1;
     }
     current -= 1;

@@ -111,6 +111,15 @@ describe("PanelLoadTracker", () => {
 });
 
 describe("bindEnvironmentRefresh", () => {
+  it("disposes the previous subscription even when the host is absent", () => {
+    let disposals = 0;
+    const current = { dispose: () => disposals++ };
+    const subscription = bindEnvironmentRefresh(current, undefined, async () => {});
+
+    assert.equal(disposals, 1);
+    assert.equal(subscription, undefined);
+  });
+
   it("routes rejected refresh callbacks to the refresh error handler", async () => {
     let listener: ((environmentId?: string) => void) | undefined;
     const refreshError = new Error("refresh failed");

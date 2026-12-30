@@ -11,23 +11,19 @@ interface ApplyCoverageDecorationsOptions {
 
 export class BuildDetailsCoverageDecorationsAdapter {
   private readonly ownerId = `build-details:${Math.random().toString(36).slice(2)}`;
-  private active = false;
 
   constructor(private readonly coverageDecorationService: CoverageDecorationService) {}
 
   dispose(): void {
-    this.active = false;
     this.coverageDecorationService.deactivateOwner(this.ownerId);
     this.coverageDecorationService.clearCoverageContext(this.ownerId);
   }
 
   activate(): void {
-    this.active = true;
     this.coverageDecorationService.activateOwner(this.ownerId);
   }
 
   deactivate(): void {
-    this.active = false;
     this.coverageDecorationService.deactivateOwner(this.ownerId);
   }
 
@@ -47,9 +43,6 @@ export class BuildDetailsCoverageDecorationsAdapter {
       buildUrl,
       modifiedFiles: modifiedCoverageFiles
     });
-    if (this.active) {
-      this.coverageDecorationService.activateOwner(this.ownerId);
-    }
   }
 
   clear(): void {

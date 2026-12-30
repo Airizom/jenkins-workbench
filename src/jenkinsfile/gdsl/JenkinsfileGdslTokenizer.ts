@@ -19,10 +19,6 @@ export class GdslTokenizer {
     return token;
   }
 
-  rewind(): void {
-    this.index = Math.max(0, this.index - 1);
-  }
-
   peek(type: TokenType): Token | undefined {
     const token = this.current();
     return token.type === type ? token : undefined;

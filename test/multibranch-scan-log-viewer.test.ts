@@ -252,6 +252,20 @@ describe("MultibranchScanLogViewer", () => {
     assert.equal(read().includes("encoded payload"), false);
   });
 
+  it("reuses short log text and preserves upstream truncation notices", async () => {
+    await viewer.open(target);
+    const text = "Scanning 🚀";
+    const from = vi.spyOn(Array, "from");
+    try {
+      store.set(state({ log: log(text, { truncated: true }) }));
+      assert.ok(!from.mock.calls.some(([input]) => input === text));
+    } finally {
+      from.mockRestore();
+    }
+    assert.ok(read().endsWith(text));
+    assert.match(read(), /Log output is truncated/);
+  });
+
   it("bounds Unicode output and identifies truncation without opening the browser", async () => {
     store.set(state({ log: log("😀".repeat(200005)) }));
     await viewer.open(target);
@@ -340,6 +354,16 @@ describe("MultibranchScanLogViewer", () => {
     assert.equal(read(), stoppedText);
     await viewer.open(target);
     assert.equal(showTextDocument.mock.calls.length, 1);
+  });
+
+  it("keeps newer output when attachment returns an older observation", async () => {
+    service.attach.mockImplementationOnce(async () => {
+      store.set(state({ observedAt: 2000, log: log("latest output") }));
+      return state({ observedAt: 1000, log: log("stale output") });
+    });
+    await viewer.open(target);
+    assert.match(read(), /latest output/);
+    assert.doesNotMatch(read(), /stale output/);
   });
 
   it("does not open a document when disposal occurs during attachment", async () => {

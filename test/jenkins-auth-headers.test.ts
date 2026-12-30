@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { buildAuthHeaders, parseHeadersJson } from "../src/jenkins/auth";
+import { buildAuthHeaders, parseAuthConfig, parseHeadersJson } from "../src/jenkins/auth";
+
+describe("parseAuthConfig", () => {
+  it("rejects stored headers with any non-string value", () => {
+    assert.equal(parseAuthConfig({ type: "headers", headers: { A: "ok", B: 1 } }), undefined);
+  });
+
+  it("trims stored headers and skips blank names and values", () => {
+    const headers = { " A ": " ok ", " ": "ignored", B: " " };
+    assert.deepEqual(parseAuthConfig({ type: "headers", headers }), {
+      type: "headers",
+      headers: { A: "ok" }
+    });
+  });
+});
 
 describe("parseHeadersJson", () => {
   it("accepts valid header names and values", () => {

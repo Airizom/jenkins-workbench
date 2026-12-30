@@ -68,14 +68,16 @@ async function runTreeChangeAttempt<Result>(
     // Record every change during the operation so the resolved pending element can be
     // checked afterwards. The timeout only starts once the operation finishes, so a slow
     // operation cannot use up the wait before the pending element is known.
-    observedChanges.push(changedElement);
-    if (waiting && doesTreeChangeMatch(changedElement, pendingElement)) {
+    if (!waiting) {
+      observedChanges.push(changedElement);
+    } else if (doesTreeChangeMatch(changedElement, pendingElement)) {
       finishWaiting(true);
     }
   });
   const startWaiting = () =>
     new Promise<boolean>((resolve) => {
       settleChange = resolve;
+      observedChanges.length = 0;
       waiting = true;
       timer = setTimeout(
         () => finishWaiting(false),

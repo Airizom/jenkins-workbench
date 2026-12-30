@@ -1,5 +1,5 @@
+import { resolveBuildResultStyle } from "../lib/statusStyles";
 import { cn } from "../lib/utils";
-import { getResultBadgeClass } from "./resultBadgeClass";
 import { Badge } from "./ui/badge";
 
 export function ResultBadge({
@@ -13,7 +13,7 @@ export function ResultBadge({
   className?: string;
   id?: string;
 }) {
-  const badgeClass = getResultBadgeClass(status);
+  const badgeClass = resolveBuildResultStyle(status).badge;
   return (
     <Badge id={id} variant="outline" className={cn("font-semibold", badgeClass, className)}>
       {label}

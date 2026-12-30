@@ -55,11 +55,16 @@ export interface CopyNodeJsonMessage {
   content: string;
 }
 
-export type NodeManagementAction =
-  | "editNodeLabels"
-  | "disconnectNodeAgent"
-  | "copyNode"
-  | "deleteNode";
+const NODE_MANAGEMENT_ACTIONS = [
+  "editNodeLabels",
+  "disconnectNodeAgent",
+  "copyNode",
+  "deleteNode"
+] as const;
+
+export type NodeManagementAction = (typeof NODE_MANAGEMENT_ACTIONS)[number];
+
+const NODE_MANAGEMENT_ACTION_VALUES: readonly string[] = NODE_MANAGEMENT_ACTIONS;
 
 export type NodeDetailsIncomingMessage =
   | { type: NodeManagementAction }
@@ -121,12 +126,8 @@ const QUEUED_WORK_ARRAY_FIELDS = [
   "selfLabelQueueItems"
 ] as const;
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
-}
-
-function isRecordArray(value: unknown): value is Record<string, unknown>[] {
-  return Array.isArray(value) && value.every((entry) => isPlainRecord(entry));
+function isString(value: unknown): boolean {
+  return typeof value === "string";
 }
 
 function isArrayOf(value: unknown, isEntry: (entry: unknown) => boolean): boolean {
@@ -185,7 +186,7 @@ export function isNodeDetailsViewModel(value: unknown): value is NodeDetailsView
   if (typeof value.statusClass !== "string" || !NODE_STATUS_CLASSES.has(value.statusClass)) {
     return false;
   }
-  if (!isStringArray(value.labels) || !isStringArray(value.errors)) {
+  if (!isArrayOf(value.labels, isString) || !isArrayOf(value.errors, isString)) {
     return false;
   }
   if (
@@ -201,7 +202,7 @@ export function isNodeDetailsViewModel(value: unknown): value is NodeDetailsView
   if (!isPlainRecord(queuedWork)) {
     return false;
   }
-  return QUEUED_WORK_ARRAY_FIELDS.every((field) => isRecordArray(queuedWork[field]));
+  return QUEUED_WORK_ARRAY_FIELDS.every((field) => isArrayOf(queuedWork[field], isPlainRecord));
 }
 
 export function parseNodeDetailsOutgoingMessage(
@@ -293,7 +294,7 @@ export function isNodeManagementMessage(
   return (
     isPlainRecord(message) &&
     typeof message.type === "string" &&
-    ["editNodeLabels", "disconnectNodeAgent", "copyNode", "deleteNode"].includes(message.type)
+    NODE_MANAGEMENT_ACTION_VALUES.includes(message.type)
   );
 }
 

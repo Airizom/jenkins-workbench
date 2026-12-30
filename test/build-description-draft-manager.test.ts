@@ -53,7 +53,11 @@ it("submits description drafts on manual save and lists visible drafts by label"
   const uri = manager.createDraft(draft.label, draft.originalDescription, draft);
   const submitted: string[] = [];
   manager.onDidRequestSubmit((submittedUri) => submitted.push(submittedUri.toString()));
-  visibleTextEditors.push({ document: { uri } });
+  visibleTextEditors.push(
+    { document: { uri } },
+    { document: { uri: filesystem.createDraft("untracked", "") } },
+    { document: { uri } }
+  );
 
   const document = { uri } as vscode.TextDocument;
   willSaves.fire({ document, reason: 1 } as vscode.TextDocumentWillSaveEvent);

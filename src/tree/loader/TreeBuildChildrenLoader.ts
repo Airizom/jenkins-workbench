@@ -15,7 +15,6 @@ import type { TreeChildrenKeyBuilder } from "./TreeCacheKeys";
 import type { TreeChildrenCacheManager } from "./TreeChildrenCacheManager";
 import {
   buildArtifactChildrenKey,
-  buildBuildArtifactsKey,
   buildBuildsChildrenKey,
   treeJobRequestUrl
 } from "./TreeChildrenMapping";
@@ -68,7 +67,12 @@ export class TreeBuildChildrenLoader {
   /** Notification and deep-link builds can be newer than the cached list. Refresh only
    * that job, through the usual load token and tree-change notification path. */
   async refreshBuildList(job: JobTreeItem): Promise<void> {
-    const key = this.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope);
+    const key = buildBuildsChildrenKey(
+      this.buildChildrenKey,
+      job.environment,
+      job.jobUrl,
+      job.jobScope
+    );
     this.cacheManager.clearChildrenCache(key);
     await this.loadBuildChildren(job, true);
   }
@@ -77,7 +81,12 @@ export class TreeBuildChildrenLoader {
     element: JobTreeItem | PipelineTreeItem,
     bypassCache = false
   ): Promise<WorkbenchTreeElement[]> {
-    const key = this.buildBuildsChildrenKey(element.environment, element.jobUrl, element.jobScope);
+    const key = buildBuildsChildrenKey(
+      this.buildChildrenKey,
+      element.environment,
+      element.jobUrl,
+      element.jobScope
+    );
     const cached = this.cacheManager.getCachedChildren<WorkbenchTreeElement[]>(key);
     const prefix = cached && this.extending.delete(cached) ? cached : undefined;
     if (prefix) this.cacheManager.clearChildrenCache(key);
@@ -112,7 +121,12 @@ export class TreeBuildChildrenLoader {
    * rendered job element. Returns false once the cap is reached.
    */
   loadMoreBuilds(job: JobTreeItem | PipelineTreeItem, page?: BuildPageRequest): boolean {
-    const key = this.buildBuildsChildrenKey(job.environment, job.jobUrl, job.jobScope);
+    const key = buildBuildsChildrenKey(
+      this.buildChildrenKey,
+      job.environment,
+      job.jobUrl,
+      job.jobScope
+    );
     const current = this.getRequestedBuildCount(key);
     if (current >= MAX_TREE_BUILDS || (page && page.shown !== current)) {
       return false;
@@ -176,30 +190,6 @@ export class TreeBuildChildrenLoader {
     }
   }
 
-  buildBuildsChildrenKey(
-    environment: JenkinsEnvironmentRef,
-    jobUrl: string,
-    jobScope: TreeJobScope
-  ): string {
-    return buildBuildsChildrenKey(this.buildChildrenKey, environment, jobUrl, jobScope);
-  }
-
-  buildBuildArtifactsKey(
-    environment: JenkinsEnvironmentRef,
-    buildUrl: string,
-    jobScope: TreeJobScope
-  ): string {
-    return buildBuildArtifactsKey(this.buildChildrenKey, environment, buildUrl, jobScope);
-  }
-
-  buildArtifactChildrenKey(
-    environment: JenkinsEnvironmentRef,
-    buildUrl: string,
-    jobScope: TreeJobScope
-  ): string {
-    return buildArtifactChildrenKey(this.buildChildrenKey, environment, buildUrl, jobScope);
-  }
-
   private getRequestedBuildCount(key: string): number {
     return this.requestedBuildCounts.get(key) ?? this.buildLimit;
   }
@@ -245,7 +235,7 @@ export class TreeBuildChildrenLoader {
     isCurrent: () => boolean
   ): Promise<WorkbenchTreeElement[]> {
     const { environment, jobUrl, jobScope } = job;
-    const key = this.buildBuildsChildrenKey(environment, jobUrl, jobScope);
+    const key = buildBuildsChildrenKey(this.buildChildrenKey, environment, jobUrl, jobScope);
     const count = this.getRequestedBuildCount(key);
     try {
       const requestUrl = treeJobRequestUrl(environment, jobUrl);
@@ -328,7 +318,7 @@ export class TreeBuildChildrenLoader {
     jobScope: TreeJobScope,
     isCurrentLoad: () => boolean
   ): Promise<JenkinsArtifact[]> {
-    const key = this.buildArtifactChildrenKey(environment, buildUrl, jobScope);
+    const key = buildArtifactChildrenKey(this.buildChildrenKey, environment, buildUrl, jobScope);
     const cached = this.cacheManager.getCachedArtifacts<JenkinsArtifact[]>(key);
     if (cached) {
       return cached;

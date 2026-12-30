@@ -34,11 +34,26 @@ function entries(specs: EntrySpec[]): readonly JenkinsfileDeclarativeEntry[] {
   }));
 }
 
+function repeatableEntries(
+  kind: JenkinsfileDeclarativeEntryKind,
+  specs: [name: string, snippet: string, documentation: string][]
+): readonly JenkinsfileDeclarativeEntry[] {
+  return specs.map(([name, snippet, documentation]) => ({
+    name,
+    snippet,
+    documentation,
+    kind,
+    singleton: false
+  }));
+}
+
 function block(name: string, body = "$0"): string {
-  return `${name} {\n\t${body}\n}`;
+  return `${name} {\n\t${body.replaceAll("\n", "\n\t")}\n}`;
 }
 
 const STAGE_SNIPPET = "stage('${1:Name}') {\n\tsteps {\n\t\t$0\n\t}\n}";
+const AXIS_SNIPPET = "axis {\n\tname '${1:AXIS}'\n\tvalues ${2:'a', 'b'}\n}";
+const EXCLUDE_SNIPPET = block("exclude", block("axis", "name '${1:AXIS}'\nvalues ${2:'a'}"));
 
 const PIPELINE_ENTRY = entries([
   [
@@ -75,7 +90,7 @@ const TOOLS_SECTION: EntrySpec = [
 ];
 const POST_SECTION: EntrySpec = [
   "post",
-  block("post", "${1:always} {\n\t\t$0\n\t}"),
+  block("post", block("${1:always}")),
   "Steps that run after the Pipeline or stage, grouped by build-result condition.",
   "section"
 ];
@@ -87,7 +102,7 @@ const WHEN_SECTION: EntrySpec = [
 ];
 const STAGES_SECTION: EntrySpec = [
   "stages",
-  "stages {\n\tstage('${1:Name}') {\n\t\tsteps {\n\t\t\t$0\n\t\t}\n\t}\n}",
+  block("stages", STAGE_SNIPPET),
   "A sequence of one or more `stage` directives.",
   "section"
 ];
@@ -138,12 +153,7 @@ const STAGE_SECTIONS = entries([
   TOOLS_SECTION,
   ["steps", block("steps"), "The steps this stage executes.", "section"],
   STAGES_SECTION,
-  [
-    "parallel",
-    "parallel {\n\tstage('${1:Name}') {\n\t\tsteps {\n\t\t\t$0\n\t\t}\n\t}\n}",
-    "Nested stages that run in parallel.",
-    "section"
-  ],
+  ["parallel", block("parallel", STAGE_SNIPPET), "Nested stages that run in parallel.", "section"],
   [
     "matrix",
     "matrix {\n\taxes {\n\t\taxis {\n\t\t\tname '${1:AXIS}'\n\t\t\tvalues ${2:'a', 'b'}\n\t\t}\n\t}\n\tstages {\n\t\tstage('${3:Name}') {\n\t\t\tsteps {\n\t\t\t\t$0\n\t\t\t}\n\t\t}\n\t}\n}",
@@ -162,16 +172,11 @@ const STAGE_SECTIONS = entries([
 const MATRIX_SECTIONS = entries([
   [
     "axes",
-    "axes {\n\taxis {\n\t\tname '${1:AXIS}'\n\t\tvalues ${2:'a', 'b'}\n\t}\n}",
+    block("axes", AXIS_SNIPPET),
     "The axes whose value combinations form the matrix cells.",
     "section"
   ],
-  [
-    "excludes",
-    "excludes {\n\texclude {\n\t\taxis {\n\t\t\tname '${1:AXIS}'\n\t\t\tvalues ${2:'a'}\n\t\t}\n\t}\n}",
-    "Matrix cells to skip.",
-    "section"
-  ],
+  ["excludes", block("excludes", EXCLUDE_SNIPPET), "Matrix cells to skip.", "section"],
   AGENT_SECTION,
   ENVIRONMENT_SECTION,
   OPTIONS_SECTION,
@@ -180,8 +185,6 @@ const MATRIX_SECTIONS = entries([
   POST_SECTION,
   STAGES_SECTION
 ]);
-
-const AXIS_SNIPPET = "axis {\n\tname '${1:AXIS}'\n\tvalues ${2:'a', 'b'}\n}";
 
 const AXES_ENTRIES = entries([
   ["axis", AXIS_SNIPPET, "A matrix axis: a name and its values.", "section", false]
@@ -198,13 +201,7 @@ const AXIS_ENTRIES = entries([
 ]);
 
 const EXCLUDES_ENTRIES = entries([
-  [
-    "exclude",
-    "exclude {\n\taxis {\n\t\tname '${1:AXIS}'\n\t\tvalues ${2:'a'}\n\t}\n}",
-    "A combination of axis values to skip.",
-    "section",
-    false
-  ]
+  ["exclude", EXCLUDE_SNIPPET, "A combination of axis values to skip.", "section", false]
 ]);
 
 const EXCLUDE_ENTRIES = entries([
@@ -279,49 +276,37 @@ const AGENT_ENTRIES = entries([
   ]
 ]);
 
-const WHEN_CONDITIONS = entries(
-  (
-    [
-      ["branch", "branch '${1:main}'", "Run when the branch name matches the pattern."],
-      ["buildingTag", "buildingTag()", "Run when the build is building a tag."],
-      ["changelog", "changelog '${1:regex}'", "Run when a commit message matches the pattern."],
-      ["changeset", "changeset '${1:**/*.js}'", "Run when the change set has a matching file."],
-      ["changeRequest", "changeRequest()", "Run when building a change request (pull request)."],
-      [
-        "environment",
-        "environment name: '${1:NAME}', value: '${2:value}'",
-        "Run when an environment variable has the given value."
-      ],
-      [
-        "equals",
-        "equals expected: ${1:2}, actual: ${2:currentBuild.number}",
-        "Run when the expected value equals the actual value."
-      ],
-      [
-        "expression",
-        "expression { ${1:return true} }",
-        "Run when the Groovy expression evaluates to true."
-      ],
-      ["tag", "tag '${1:release-*}'", "Run when the tag name matches the pattern."],
-      ["not", block("not"), "Run when the nested condition is false."],
-      ["allOf", block("allOf"), "Run when all nested conditions are true."],
-      ["anyOf", block("anyOf"), "Run when at least one nested condition is true."],
-      [
-        "triggeredBy",
-        "triggeredBy '${1:SCMTrigger}'",
-        "Run when the build was triggered by the given cause."
-      ]
-    ] as const
-  ).map(
-    ([name, snippet, documentation]): EntrySpec => [
-      name,
-      snippet,
-      documentation,
-      "condition",
-      false
-    ]
-  )
-);
+const WHEN_CONDITIONS = repeatableEntries("condition", [
+  ["branch", "branch '${1:main}'", "Run when the branch name matches the pattern."],
+  ["buildingTag", "buildingTag()", "Run when the build is building a tag."],
+  ["changelog", "changelog '${1:regex}'", "Run when a commit message matches the pattern."],
+  ["changeset", "changeset '${1:**/*.js}'", "Run when the change set has a matching file."],
+  ["changeRequest", "changeRequest()", "Run when building a change request (pull request)."],
+  [
+    "environment",
+    "environment name: '${1:NAME}', value: '${2:value}'",
+    "Run when an environment variable has the given value."
+  ],
+  [
+    "equals",
+    "equals expected: ${1:2}, actual: ${2:currentBuild.number}",
+    "Run when the expected value equals the actual value."
+  ],
+  [
+    "expression",
+    "expression { ${1:return true} }",
+    "Run when the Groovy expression evaluates to true."
+  ],
+  ["tag", "tag '${1:release-*}'", "Run when the tag name matches the pattern."],
+  ["not", block("not"), "Run when the nested condition is false."],
+  ["allOf", block("allOf"), "Run when all nested conditions are true."],
+  ["anyOf", block("anyOf"), "Run when at least one nested condition is true."],
+  [
+    "triggeredBy",
+    "triggeredBy '${1:SCMTrigger}'",
+    "Run when the build was triggered by the given cause."
+  ]
+]);
 
 const WHEN_EVALUATION_ORDER = entries([
   [
@@ -443,45 +428,33 @@ const TRIGGER_ENTRIES = entries([
   ]
 ]);
 
-const PARAMETER_ENTRIES = entries(
-  (
-    [
-      [
-        "string",
-        "string(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
-        "A single-line string parameter."
-      ],
-      [
-        "text",
-        "text(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
-        "A multi-line text parameter."
-      ],
-      [
-        "booleanParam",
-        "booleanParam(name: '${1:NAME}', defaultValue: ${2:false}, description: '${3:}')",
-        "A boolean parameter."
-      ],
-      [
-        "choice",
-        "choice(name: '${1:NAME}', choices: [${2:'a', 'b'}], description: '${3:}')",
-        "A choice parameter; the first choice is the default."
-      ],
-      [
-        "password",
-        "password(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
-        "A password parameter."
-      ]
-    ] as const
-  ).map(
-    ([name, snippet, documentation]): EntrySpec => [
-      name,
-      snippet,
-      documentation,
-      "directive",
-      false
-    ]
-  )
-);
+const PARAMETER_ENTRIES = repeatableEntries("directive", [
+  [
+    "string",
+    "string(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
+    "A single-line string parameter."
+  ],
+  [
+    "text",
+    "text(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
+    "A multi-line text parameter."
+  ],
+  [
+    "booleanParam",
+    "booleanParam(name: '${1:NAME}', defaultValue: ${2:false}, description: '${3:}')",
+    "A boolean parameter."
+  ],
+  [
+    "choice",
+    "choice(name: '${1:NAME}', choices: [${2:'a', 'b'}], description: '${3:}')",
+    "A choice parameter; the first choice is the default."
+  ],
+  [
+    "password",
+    "password(name: '${1:NAME}', defaultValue: '${2:}', description: '${3:}')",
+    "A password parameter."
+  ]
+]);
 
 const TOOL_ENTRIES = entries([
   ["maven", "maven '${1:name}'", "A Maven installation configured in Jenkins.", "directive"],

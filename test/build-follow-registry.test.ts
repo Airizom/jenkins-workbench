@@ -47,6 +47,19 @@ function entry(target: FollowedQueueItem | FollowedBuild, runQueueId?: number): 
   };
 }
 
+describe("QueueItemEvidence", () => {
+  it("selects a build without a fallback without reading its status", async () => {
+    const evidence = new QueueItemEvidence({ environment, queueId: 17, label: "app" });
+    const run = build("job/app/8/");
+    const selected = await evidence.selectExecutable(
+      run,
+      () => assert.fail("Unexpected status read"),
+      () => true
+    );
+    assert.deepEqual(selected, run);
+  });
+});
+
 describe("BuildFollowRegistry", () => {
   it("transfers a pending queue read and all numbered URLs to one owner", async () => {
     const registry = new BuildFollowRegistry();

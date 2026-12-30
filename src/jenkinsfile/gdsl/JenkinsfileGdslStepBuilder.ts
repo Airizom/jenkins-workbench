@@ -3,8 +3,8 @@ import type {
   JenkinsfileStepParameter,
   JenkinsfileStepSignature
 } from "../JenkinsfileIntelligenceTypes";
-import type { GdslArgument, GdslCall, GdslValue } from "./JenkinsfileGdslTypes";
-import { isGdslCall } from "./JenkinsfileGdslValueParser";
+import type { GdslCall, GdslValue } from "./JenkinsfileGdslTypes";
+import { isGdslCall, toNamedArgumentMap } from "./JenkinsfileGdslValueParser";
 
 export function toStepDefinition(
   methodCall: GdslCall,
@@ -135,17 +135,6 @@ function toNamedParams(value: GdslValue | undefined): JenkinsfileStepParameter[]
     });
   }
   return parameters;
-}
-
-function toNamedArgumentMap(args: GdslArgument[]): Record<string, GdslValue | undefined> {
-  const named: Record<string, GdslValue | undefined> = {};
-  for (const arg of args) {
-    if (!arg.name) {
-      continue;
-    }
-    named[arg.name] = arg.value;
-  }
-  return named;
 }
 
 function asString(value: GdslValue | undefined): string | undefined {

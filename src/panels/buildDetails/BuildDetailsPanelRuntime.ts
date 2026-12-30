@@ -17,6 +17,7 @@ import {
 } from "./BuildDetailsConfig";
 import { BuildDetailsCoverageCoordinator } from "./BuildDetailsCoverageCoordinator";
 import { BuildDetailsCoverageDecorationsAdapter } from "./BuildDetailsCoverageDecorationsAdapter";
+import { resolvePanelTitle } from "./BuildDetailsInitialState";
 import { type BuildDetailsPanelState, getPanelBuildRequestOrder } from "./BuildDetailsPanelState";
 import type { BuildDetailsPanelView } from "./BuildDetailsPanelView";
 import type { BuildDetailsPollingController } from "./BuildDetailsPollingController";
@@ -139,7 +140,7 @@ export class BuildDetailsPanelRuntime {
     if (!this.isVisibilityCurrent(token, generation)) {
       return false;
     }
-    void this.refreshRestartFromStageInfo(token, { postUpdate: true });
+    if (!change?.firstTerminal) void this.refreshRestartFromStageInfo(token, { postUpdate: true });
     return true;
   }
 
@@ -185,9 +186,7 @@ export class BuildDetailsPanelRuntime {
       state.adoptManagementFields(details)
     ) {
       this.postStateUpdate();
-      this.options.view.setTitle(
-        state.currentDetails?.fullDisplayName ?? state.currentDetails?.displayName
-      );
+      this.options.view.setTitle(resolvePanelTitle(state.currentDetails));
     }
     return change;
   }
@@ -579,7 +578,7 @@ export class BuildDetailsPanelRuntime {
     }
     if (updateUi && this.options.view.isVisible()) {
       this.postStateUpdate();
-      this.options.view.setTitle(details.fullDisplayName ?? details.displayName);
+      this.options.view.setTitle(resolvePanelTitle(details));
     }
     if (change.completedNow) {
       this.handleBuildCompleted(details, this.options.getCurrentToken());

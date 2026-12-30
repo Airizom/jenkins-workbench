@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { Uri } from "vscode";
+import type { JenkinsDataService } from "../src/jenkins/JenkinsDataService";
 import { describe, it, vi } from "vitest";
 import type { JenkinsNodeDetails } from "../src/jenkins/types";
 import type { NodeDetailsPanel as NodeDetailsPanelType } from "../src/panels/NodeDetailsPanel";
@@ -105,6 +107,22 @@ it("loads advanced data when the restored Diagnostics tab selection arrives", as
   assert.equal(panel["advancedLoaded"], true);
 });
 
+it("loads on reveal before rendering and preserves advanced details on later reveals", async () => {
+  const load = vi.fn();
+  const refreshDetailsWith = vi.fn();
+  const { panel } = createPanel({ hasRendered: false, load, refreshDetailsWith });
+
+  await panel["handlePanelVisible"]();
+  assert.equal(load.mock.calls.length, 1);
+  assert.equal(refreshDetailsWith.mock.calls.length, 0);
+
+  panel["hasRendered"] = true;
+  panel["advancedLoaded"] = true;
+  await panel["handlePanelVisible"]();
+  assert.equal(load.mock.calls.length, 1);
+  assert.deepEqual(refreshDetailsWith.mock.calls, [["advanced"]]);
+});
+
 function createPanel(overrides: Record<string, unknown> = {}) {
   const postMessage = vi.fn();
   const panel = Object.assign(Object.create(NodeDetailsPanel.prototype), {
@@ -185,6 +203,35 @@ describe("NodeDetailsPanel failed refresh", () => {
 });
 
 describe("NodeDetailsPanel node actions", () => {
+  it.each(["bringNodeOnline", "editNodeLabels"] as const)(
+    "%s uses the node name and skips refresh after switching nodes",
+    async (action) => {
+      const perform = vi.fn().mockResolvedValue(true);
+      const refreshDetailsWith = vi.fn();
+      const { panel } = createPanel({
+        lastDetails: { name: "agent-1", busyExecutors: 2 },
+        nodeActionService: { [action]: perform },
+        refreshDetailsWith
+      });
+      const environment = panel["environment"];
+      const nodeUrl = panel["nodeUrl"];
+      const pending =
+        action === "bringNodeOnline"
+          ? panel["handleNodeAction"](action)
+          : panel["handleManagementAction"](action);
+      panel["nodeUrl"] = "https://jenkins.example/computer/agent-2/";
+      await pending;
+
+      assert.deepEqual(perform.mock.calls[0][0], {
+        environment,
+        nodeUrl,
+        label: "agent-1",
+        busyExecutors: 2
+      });
+      assert.equal(refreshDetailsWith.mock.calls.length, 0);
+    }
+  );
+
   const details = { displayName: "agent-1", offline: false, temporarilyOffline: false };
 
   for (const action of ["bringNodeOnline", "launchNodeAgent"] as const) {
@@ -261,4 +308,30 @@ it("distinguishes a failed queue request from a successful empty retry", async (
   assert.match(failed.errors[0], /HTTP 403/);
   assert.deepEqual(retried.queuedWork, empty);
   assert.deepEqual(retried.errors, []);
+});
+
+it("rebinds environment refreshes and queued work to the latest services on reuse", async () => {
+  const { panel, updates } = createPanel();
+  function configure() {
+    const refresh = new vscodeStub.EventEmitter<string | undefined>();
+    const dataService = {
+      getNodeDetails: vi.fn().mockResolvedValue({ displayName: "agent" }),
+      getQueueItems: vi.fn().mockResolvedValue([]),
+      getNodes: vi.fn().mockResolvedValue([])
+    };
+    panel["configure"]({
+      extensionUri: Uri.file("/extension"),
+      dataService: dataService as unknown as JenkinsDataService,
+      refreshHost: { fullEnvironmentRefresh: vi.fn(), onDidRefreshEnvironment: refresh.event }
+    });
+    return { refresh, dataService };
+  }
+  const first = configure();
+  const second = configure();
+  first.refresh.fire("environment");
+  assert.equal(second.dataService.getNodeDetails.mock.calls.length, 0);
+  second.refresh.fire("environment");
+  await vi.waitFor(() => assert.equal(updates().length, 1));
+  assert.equal(first.dataService.getNodeDetails.mock.calls.length, 0);
+  assert.equal(second.dataService.getQueueItems.mock.calls.length, 1);
 });

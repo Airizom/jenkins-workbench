@@ -81,6 +81,10 @@ function Timing({ timing, active }: { timing: BuildTiming; active: boolean }) {
   );
 }
 
+function formatExecutorNumbers(executors: readonly (number | null)[]): string {
+  return executors.map((n) => (n === null ? "number unavailable" : `#${n}`)).join(", ");
+}
+
 function Agents({
   model,
   request,
@@ -192,18 +196,11 @@ function Agents({
                 {!!node.oneOffExecutors?.length && (
                   <p>
                     Active one-off executors at last refresh ·{" "}
-                    {node.oneOffExecutors
-                      .map((n) => (n === null ? "number unavailable" : `#${n}`))
-                      .join(", ")}
+                    {formatExecutorNumbers(node.oneOffExecutors)}
                   </p>
                 )}
                 {!!node.executors?.length && (
-                  <p>
-                    Active executors at last refresh ·{" "}
-                    {node.executors
-                      .map((n) => (n === null ? "number unavailable" : `#${n}`))
-                      .join(", ")}
-                  </p>
+                  <p>Active executors at last refresh · {formatExecutorNumbers(node.executors)}</p>
                 )}
               </li>
             );

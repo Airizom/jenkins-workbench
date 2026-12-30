@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { describe, it, vi } from "vitest";
 import {
   CUSTOM_MATCHER_CAPTURE_PROPERTIES,
   CUSTOM_MATCHER_WORKER_PROTOCOL_VERSION,
   isWorkerRequestId,
+  MAX_CUSTOM_MATCHER_BATCH_CHARS,
   MAX_CUSTOM_MATCHER_DIAGNOSTICS_PER_BATCH,
   MAX_CUSTOM_MATCHER_ERROR_MESSAGE_LENGTH,
   parseCustomMatcherWorkerData,
@@ -53,9 +55,8 @@ function createInProcessWorker(data: CustomMatcherWorkerData): CustomMatcherWork
   let messageListener: ((value: unknown) => void) | undefined;
   const worker = {
     postMessage(request: CustomMatcherWorkerRequest): void {
-      const diagnostics = (
-        request.type === "acceptChunk" ? parser.acceptChunk(request.chunk) : parser.finish()
-      ).filter((diagnostic) => diagnostic.parserId.startsWith("custom:"));
+      const diagnostics =
+        request.type === "acceptChunk" ? parser.acceptChunk(request.chunk) : parser.finish();
       const response: CustomMatcherWorkerResponse = {
         protocolVersion: CUSTOM_MATCHER_WORKER_PROTOCOL_VERSION,
         id: request.id,
@@ -274,6 +275,26 @@ describe("isolated custom matcher worker", () => {
     assert.equal(findings[0].line, 7);
   });
 
+  it("keeps unrelated base matches out of the custom pattern result budget", async () => {
+    const client = new BuildDiagnosticCustomMatcherWorkerClient({
+      matchers: normalizeMatchers([
+        { name: "explicit", base: "$typescript", pattern: { regexp: "^FILE (.+)$", file: 1 } }
+      ]),
+      batchChars: MAX_CUSTOM_MATCHER_BATCH_CHARS,
+      workerFactory: createInProcessWorker
+    });
+    const noise = "a.ts(1,2): error TS1234: broken\n".repeat(
+      MAX_CUSTOM_MATCHER_DIAGNOSTICS_PER_BATCH
+    );
+    const findings = await client.acceptChunk(`${noise}FILE b.ts\n`);
+    await client.finish();
+
+    assert.deepEqual(
+      findings.map((finding) => finding.parserId),
+      ["custom:explicit"]
+    );
+  });
+
   it("returns base-parser overrides without leaking duplicate built-in findings", async () => {
     const matchers = normalizeMatchers([
       {
@@ -295,6 +316,38 @@ describe("isolated custom matcher worker", () => {
     assert.equal(findings[0].parserId, "custom:wrapped-compiler");
     assert.equal(findings[0].source, "wrapped");
     assert.equal(findings[0].severity, "information");
+  });
+
+  it("serializes queued chunks and skips finish when disposed mid-request", async () => {
+    const requests: CustomMatcherWorkerRequest[] = [];
+    const worker = Object.assign(new EventEmitter(), {
+      postMessage: (request: CustomMatcherWorkerRequest) => requests.push(request),
+      terminate: async () => 0
+    });
+    const client = new BuildDiagnosticCustomMatcherWorkerClient({
+      matchers: normalizeMatchers([{ name: "wrapped", base: "$gcc-clang" }]),
+      workerFactory: () => worker
+    });
+    const first = client.acceptChunk("a");
+    const second = client.acceptChunk("b");
+    const finish = client.finish();
+    await Promise.resolve();
+    const protocolVersion = CUSTOM_MATCHER_WORKER_PROTOCOL_VERSION;
+    assert.deepEqual(requests, [{ protocolVersion, id: 1, type: "acceptChunk", chunk: "a" }]);
+
+    worker.emit("message", { protocolVersion, type: "ready" });
+    const response = { protocolVersion, ok: true, diagnostics: [], lineTruncated: false };
+    worker.emit("message", { ...response, id: 2 });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    worker.emit("message", { ...response, id: 1 });
+    await first;
+    await Promise.resolve();
+    assert.deepEqual(requests[1], { protocolVersion, id: 2, type: "acceptChunk", chunk: "b" });
+
+    client.dispose();
+    assert.deepEqual(await Promise.all([second, finish]), [[], []]);
+    assert.equal(requests.length, 2);
   });
 
   it("disables itself and resolves safely when a worker batch times out", async () => {

@@ -25,6 +25,16 @@ import {
 import { type Choice, PickerFlow, selectionError } from "../../ui/PickerFlow";
 import { treeBuildActionTarget } from "../build/BuildCommandTargets";
 
+export function createEnvironmentLookup(environments: JenkinsEnvironmentRef[]) {
+  const index = new Map<string, JenkinsEnvironmentRef>();
+  for (const env of environments) {
+    const key = `${env.scope}:${env.environmentId}`;
+    if (!index.has(key)) index.set(key, env);
+  }
+  return (entry: { scope: string; environmentId: string }) =>
+    index.get(`${entry.scope}:${entry.environmentId}`);
+}
+
 interface Dependencies {
   data: ExtensionTokenMap["dataService"];
   store: ExtensionTokenMap["environmentStore"];
@@ -275,13 +285,12 @@ export class PaletteTargets implements vscode.Disposable {
   ): Promise<JobHints> {
     const suggested = this.suggestedJobs(multibranch, fileSpecific);
     if (multibranch) return { suggested, pinned: new Set(), watched: new Set() };
+    const lookup = createEnvironmentLookup(environments);
     const aliases = new Map<string, string[]>();
     const keys = (entries: { scope: string; environmentId: string; jobUrl: string }[]) =>
       new Set(
         entries.flatMap((entry) => {
-          const environment = environments.find(
-            (env) => env.scope === entry.scope && env.environmentId === entry.environmentId
-          );
+          const environment = lookup(entry);
           if (!environment) return [];
           const id = jobKey(environment, entry.jobUrl);
           const urls = aliases.get(id) ?? [];

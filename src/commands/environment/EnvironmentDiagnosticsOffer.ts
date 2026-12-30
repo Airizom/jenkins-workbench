@@ -4,6 +4,7 @@ import type {
   EnvironmentScope,
   JenkinsEnvironmentStore
 } from "../../storage/JenkinsEnvironmentStore";
+import { resolveSavedEnvironment } from "./EnvironmentCommandHelpers";
 import type { EnvironmentDiagnosticsOfferOptions } from "./EnvironmentCommandTypes";
 
 /** Called after persistence and refresh; a dismissed or failed test never rolls back a save. */
@@ -29,9 +30,7 @@ export async function offerEnvironmentDiagnostics(
     return;
   }
   // Resolve again: another command may have edited or removed it while the offer was open.
-  const environment = (await store.getEnvironments(scope)).find(
-    (entry) => entry.id === environmentId
-  );
+  const environment = await resolveSavedEnvironment(store, { scope, id: environmentId }, false);
   if (!environment) {
     return;
   }

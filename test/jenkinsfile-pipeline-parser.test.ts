@@ -25,6 +25,18 @@ function parsePipeline(text: string): {
 }
 
 describe("Jenkinsfile pipeline parser", () => {
+  it("ignores commented braces around pipeline and agent headers", () => {
+    const { document, context } = parsePipeline(
+      "pipeline // {\n/* }\n*/ { // }\n  agent // {\n  /* }\n  */ { // }\n    label 'linux'\n  }\n}"
+    );
+
+    assert.equal(context.openLine, 2);
+    assert.equal(context.openChar, 3);
+    assert.equal(context.closeLine, 8);
+    assert.equal(context.closeChar, 0);
+    assert.deepEqual(resolveInsertLocation(document, context, "stages"), { line: 8, character: 0 });
+  });
+
   it("ignores nested inline section tokens when checking top-level sections", () => {
     const { document, context } = parsePipeline(
       'pipeline { stages { stage("x") { steps { echo "agent" } } } }'
@@ -162,7 +174,9 @@ describe("Jenkinsfile pipeline parser", () => {
     it("parses a multi-line pipeline block with indentation metadata", () => {
       const context = findPipelineBlock(createDocument("pipeline {\n  agent any\n}"));
       assert.ok(context);
-      assert.deepEqual(context, {
+      const { source, ...metadata } = context;
+      assert.equal(source.lineAt(1), "  agent any");
+      assert.deepEqual(metadata, {
         openLine: 0,
         openChar: 9,
         closeLine: 2,

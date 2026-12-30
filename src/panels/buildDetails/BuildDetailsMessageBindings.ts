@@ -1,4 +1,5 @@
 import type { BuildDiagnosticsCoordinator } from "../../buildDiagnostics/BuildDiagnosticsCoordinator";
+import { resolvePanelTitle } from "./BuildDetailsInitialState";
 import { BuildDetailsMessageRouter } from "./BuildDetailsMessageRouter";
 import type { BuildDetailsPanelActions } from "./BuildDetailsPanelActions";
 import type { BuildDetailsPanelController } from "./BuildDetailsPanelController";
@@ -53,7 +54,7 @@ export function createBuildDetailsMessageRouter({
       actions.cancelBuildAction();
       const details = controller.getCurrentDetails();
       void controller.refreshBuildDetails({
-        label: details?.fullDisplayName ?? details?.displayName,
+        label: resolvePanelTitle(details),
         panelState: getSerializedState()
       });
     },

@@ -5,7 +5,6 @@ export interface PipelineGraphNodeModel {
   stage: PipelineStageViewModel;
   width: number;
   height: number;
-  order: number;
 }
 
 export interface PipelineGraphEdgeModel {

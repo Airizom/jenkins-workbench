@@ -173,7 +173,7 @@ export class JenkinsRepositoryLinkStore implements EnvironmentRecordStore {
     return this.mutationQueue(async () => {
       let moved = 0;
       for (const scope of ["workspace", "global"] as const) {
-        const state = scope === "workspace" ? this.getWorkspaceState() : this.getGlobalState();
+        const state = this.getScopeState(scope);
         const rebased = rebaseRepositoryLinks(state.links ?? {}, environment, oldBases, newBase);
 
         const count = Object.keys(rebased).length;
@@ -326,7 +326,7 @@ export class JenkinsRepositoryLinkStore implements EnvironmentRecordStore {
     scope: JenkinsEnvironmentRef["scope"],
     update: (links: Record<string, StoredRepositoryLink>) => void
   ): Promise<void> {
-    const state = scope === "workspace" ? this.getWorkspaceState() : this.getGlobalState();
+    const state = this.getScopeState(scope);
     const memento = getScopedMemento(this.context, scope);
     const links = { ...(state.links ?? {}) };
     update(links);

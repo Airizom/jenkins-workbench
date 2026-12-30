@@ -51,21 +51,20 @@ type NodeCapacityRefreshHost = EnvironmentPanelRefreshHost;
 
 const NODE_CAPACITY_VISIBLE_REFRESH_INTERVAL_MS = 10_000;
 
-interface NodeCapacityPanelShowOptions {
+interface NodeCapacityPanelOptions {
   dataService: JenkinsDataService;
-  environment: JenkinsEnvironmentRef;
   extensionUri: vscode.Uri;
   refreshHost?: NodeCapacityRefreshHost;
   /** Opens running builds in Build Details; without it they open in the browser. */
   buildDetailsPanelLauncher?: BuildDetailsPanelLauncher;
 }
 
-interface NodeCapacityPanelReviveOptions {
-  dataService: JenkinsDataService;
+interface NodeCapacityPanelShowOptions extends NodeCapacityPanelOptions {
+  environment: JenkinsEnvironmentRef;
+}
+
+interface NodeCapacityPanelReviveOptions extends NodeCapacityPanelOptions {
   environmentStore: JenkinsEnvironmentStore;
-  extensionUri: vscode.Uri;
-  refreshHost?: NodeCapacityRefreshHost;
-  buildDetailsPanelLauncher?: BuildDetailsPanelLauncher;
 }
 
 export class NodeCapacityPanel {
@@ -90,8 +89,7 @@ export class NodeCapacityPanel {
   private nonce = createNonce();
 
   static async show(options: NodeCapacityPanelShowOptions): Promise<void> {
-    const { dataService, environment, extensionUri, refreshHost, buildDetailsPanelLauncher } =
-      options;
+    const { environment, extensionUri } = options;
 
     if (!NodeCapacityPanel.currentPanel) {
       const panel = vscode.window.createWebviewPanel(
@@ -109,11 +107,8 @@ export class NodeCapacityPanel {
     }
 
     const activePanel = NodeCapacityPanel.currentPanel;
-    activePanel.dataService = dataService;
-    activePanel.buildDetailsPanelLauncher = buildDetailsPanelLauncher;
-    activePanel.capacityService = new NodeCapacityService(dataService);
     activePanel.environment = environment;
-    activePanel.setRefreshHost(refreshHost);
+    activePanel.configure(options);
     activePanel.panel.title = "Node Capacity";
     activePanel.panel.reveal(undefined, true);
     await activePanel.load();
@@ -129,10 +124,7 @@ export class NodeCapacityPanel {
 
     const revived = new NodeCapacityPanel(panel, options.extensionUri);
     NodeCapacityPanel.currentPanel = revived;
-    revived.dataService = options.dataService;
-    revived.buildDetailsPanelLauncher = options.buildDetailsPanelLauncher;
-    revived.capacityService = new NodeCapacityService(options.dataService);
-    revived.setRefreshHost(options.refreshHost);
+    revived.configure(options);
 
     const restored = await resolveRestoredPanelEnvironment({
       panel: revived.panel,
@@ -381,8 +373,12 @@ export class NodeCapacityPanel {
     this.postMessage({ type: "updateNodeCapacityNodeExecutors", requestId, payload });
   }
 
-  private setRefreshHost(refreshHost?: NodeCapacityRefreshHost): void {
+  private configure(options: NodeCapacityPanelOptions): void {
+    const { dataService, refreshHost } = options;
+    this.dataService = dataService;
     this.refreshHost = refreshHost;
+    this.buildDetailsPanelLauncher = options.buildDetailsPanelLauncher;
+    this.capacityService = new NodeCapacityService(dataService);
     this.refreshSubscription = bindEnvironmentRefresh(
       this.refreshSubscription,
       refreshHost,

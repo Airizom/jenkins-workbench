@@ -91,7 +91,6 @@ export interface DefaultStageSelectionGate {
   done: boolean;
   isActive: boolean;
   canValidateLogTarget: boolean;
-  stageCount: number;
   hasRestoredTarget: boolean;
   restoreConsumed: boolean;
 }
@@ -105,7 +104,6 @@ export function isDefaultStageSelectionDue(gate: DefaultStageSelectionGate): boo
     !gate.done &&
     gate.isActive &&
     gate.canValidateLogTarget &&
-    gate.stageCount > 0 &&
     !(gate.hasRestoredTarget && !gate.restoreConsumed)
   );
 }
@@ -162,6 +160,8 @@ export function canFollowPipelineNodeLog(
   log: PipelineNodeLogViewModel,
   isRunning: boolean
 ): boolean {
-  const nodeLogStatus = findPipelineLogTargetStatus(stages, log.target);
-  return isRunning && (log.polling === true || nodeLogStatus === "running");
+  return (
+    isRunning &&
+    (log.polling === true || findPipelineLogTargetStatus(stages, log.target) === "running")
+  );
 }

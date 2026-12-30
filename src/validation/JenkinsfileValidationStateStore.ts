@@ -193,11 +193,9 @@ export class JenkinsfileValidationStateStore {
       clearTimeout(timer);
     }
     this.pendingChangeTimers.clear();
-    for (const tokenSource of this.changeTokenSources.values()) {
-      tokenSource.cancel();
-      tokenSource.dispose();
+    for (const key of this.changeTokenSources.keys()) {
+      this.cancelChangeTokenSource(key);
     }
-    this.changeTokenSources.clear();
   }
 
   private updateStatusState(

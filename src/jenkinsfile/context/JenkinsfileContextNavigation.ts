@@ -201,9 +201,6 @@ export function isValidStepStart(maskedText: string, offset: number): boolean {
   const partial = findPartialIdentifier(maskedText, offset);
   const anchor = partial?.start ?? offset;
   const statementStart = findStatementStart(maskedText, anchor);
-  if (anchor > 0 && WORD_CHAR_PATTERN.test(maskedText[anchor - 1])) {
-    return false;
-  }
   const previous = findPreviousMeaningfulIndex(maskedText, anchor - 1);
   if (previous === undefined || previous < statementStart) {
     return true;

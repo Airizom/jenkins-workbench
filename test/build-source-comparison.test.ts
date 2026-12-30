@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sourceCheckouts } from "../src/jenkins/changesets/BuildSource";
 import {
   captureSource,
   pairSources,
@@ -33,6 +34,28 @@ const compare = (...actions: NonNullable<JenkinsBuildDetails["actions"]>) =>
   pairSources(baseline, captureSource(details(...actions)));
 
 describe("Build Compare checkout evidence", () => {
+  it("keeps PR display rows separate from checkout identities and remote disputes", () => {
+    const build = details(
+      checkout(base, library),
+      { ...scm, revision },
+      checkout(pull, library, "https://github.com/fork/app"),
+      checkout(merge)
+    );
+    expect(sourceCheckouts(build)).toMatchObject([
+      { repository: "git.example:2222/team/Library", revision: base },
+      { ambiguousRemote: true, revision: pull },
+      { repository: app, revision: merge },
+      { label: "Pull request source", revision: pull },
+      { label: "Pull request merge", revision: merge }
+    ]);
+    const snapshot = captureSource(build);
+    expect([...snapshot.checkouts]).toEqual([
+      ["git.example:2222/team/Library", undefined],
+      [app, { sha: merge, strategy: "MERGE", pull }]
+    ]);
+    expect(snapshot.notices).toEqual(["A checkout has ambiguous or malformed remotes."]);
+  });
+
   it("matches normalized distinct repositories across jobs and retains only safe evidence", () => {
     const left = captureSource(
       details(

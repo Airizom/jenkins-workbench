@@ -35,6 +35,10 @@ export function isGitPath(value: unknown): value is string {
   return parts.length <= 128 && parts.every((part) => part && part !== "." && part !== "..");
 }
 
+export function isGitFileMode(mode: string): boolean {
+  return ["100644", "100755", "120000", "160000"].includes(mode);
+}
+
 function invalid(): never {
   throw new Error("Invalid Git file difference.");
 }
@@ -44,8 +48,7 @@ function side(mode: string, oid: string, absent: boolean) {
     if (mode !== "000000" || !/^0+$/.test(oid)) invalid();
     return undefined;
   }
-  if (!/^(100644|100755|120000|160000)$/.test(mode) || !fullGitRevision(oid) || /^0+$/.test(oid))
-    invalid();
+  if (!isGitFileMode(mode) || !fullGitRevision(oid) || /^0+$/.test(oid)) invalid();
   return { oid, mode };
 }
 

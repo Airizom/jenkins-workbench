@@ -39,7 +39,7 @@ export function parseUriQueryParams(
 }
 
 const MAX_DEEP_LINK_PAYLOAD_LENGTH = 16_384;
-const DEEP_LINK_NODE_KEYS = ["nodeId", "nodeKind", "nodeName"] as const;
+export const DEEP_LINK_NODE_KEYS = ["nodeId", "nodeKind", "nodeName"] as const;
 
 export interface DeepLinkPayloadFields {
   url: string;

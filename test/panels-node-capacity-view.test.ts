@@ -161,12 +161,13 @@ describe("pool filtering", () => {
   });
 
   it("orders disconnected, then temporarily offline, then online nodes stably", () => {
-    const ordered = orderPoolNodes([
+    const nodes = Object.freeze([
       node("a"),
       node("b", { isOffline: true, isTemporarilyOffline: true }),
       node("c"),
       node("d", { isOffline: true })
     ]);
+    const ordered = orderPoolNodes(nodes);
     assert.deepEqual(
       ordered.map((n) => n.name),
       ["d", "b", "a", "c"]

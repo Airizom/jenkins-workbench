@@ -136,7 +136,14 @@ export class EnvironmentSyncService implements vscode.Disposable {
       return;
     }
     try {
-      const current = this.readSnapshot().environments.get(environmentId);
+      const stored = this.readStoredEnvironments();
+      let current: string | undefined;
+      for (let index = stored.length - 1; index >= 0; index--) {
+        if (stored[index]?.id === environmentId) {
+          current = JSON.stringify(stored[index]);
+          break;
+        }
+      }
       if (snapshot.environments.get(environmentId) === current) {
         return;
       }
@@ -184,15 +191,17 @@ export class EnvironmentSyncService implements vscode.Disposable {
     }
   }
 
+  private readStoredEnvironments(): JenkinsEnvironment[] {
+    const stored = this.dependencies.globalState.get<unknown>(ENVIRONMENTS_KEY);
+    return Array.isArray(stored) ? stored : [];
+  }
+
   private readSnapshot(): SyncedStateSnapshot {
     const { globalState } = this.dependencies;
     const environments = new Map<string, string>();
-    const stored = globalState.get<unknown>(ENVIRONMENTS_KEY);
-    if (Array.isArray(stored)) {
-      for (const environment of stored as JenkinsEnvironment[]) {
-        if (typeof environment?.id === "string") {
-          environments.set(environment.id, JSON.stringify(environment));
-        }
+    for (const environment of this.readStoredEnvironments()) {
+      if (typeof environment?.id === "string") {
+        environments.set(environment.id, JSON.stringify(environment));
       }
     }
     // Watch status fields change on every poll in each window; only membership matters here.

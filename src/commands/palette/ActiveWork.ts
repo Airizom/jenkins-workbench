@@ -289,15 +289,17 @@ export async function pickPendingInput(
     async (flow) => {
       const [build] = await pickRunning(palette, flow, "input");
       const inputs = build.pending?.inputs ?? [];
+      const idCounts = new Map<string, number>();
+      for (const { id } of inputs) {
+        if (id) idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      }
       const label = `${build.label} · ${displayEnvironment(build.environment)}`;
       const input = await flow.pick(
         "input",
         `Select the input to ${action} for ${label}`,
         async () =>
           inputs
-            .filter(
-              (entry) => entry.id && inputs.filter((other) => other.id === entry.id).length === 1
-            )
+            .filter(({ id }) => id && idCounts.get(id) === 1)
             .map((entry) => ({
               id: entry.id,
               label: workMessage(entry.message) ?? `Input ${entry.id}`,

@@ -8,7 +8,6 @@ import {
   toJenkinsEnvironmentRef
 } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsAuthConfig } from "../../jenkins/types";
-import { rebaseEnvironmentUrl } from "../../jenkins/urls";
 import type { BrowserSsoAuthenticator } from "../../services/BrowserSsoAuthenticationService";
 import { isDeclaredEnvironmentId } from "../../storage/DeclaredEnvironmentView";
 import {
@@ -27,6 +26,7 @@ import {
   parseHttpUrl,
   promptEnvironmentTarget,
   resolveSavedEnvironment,
+  resolveStoredLoginUrl,
   toEnvironmentTarget
 } from "./EnvironmentCommandHelpers";
 import type {
@@ -196,9 +196,7 @@ export async function signInWithBrowserSso(
     return false;
   }
 
-  const latest = (await store.getEnvironments(target.scope)).find(
-    (entry) => entry.id === target.id
-  );
+  const latest = await resolveSavedEnvironment(store, target, false);
   if (latest?.url !== current.url) {
     void vscode.window.showWarningMessage(
       "The environment was removed or its URL changed while signing in. Try again."
@@ -343,10 +341,7 @@ async function resolveBrowserSsoLoginUrl(
   authConfig: JenkinsAuthConfig | undefined
 ): Promise<string | undefined> {
   if (authConfig?.type === "sso") {
-    return (
-      rebaseEnvironmentUrl(authConfig.loginUrl, environment.previousUrls ?? [], environment.url) ??
-      authConfig.loginUrl
-    );
+    return resolveStoredLoginUrl(authConfig.loginUrl, environment);
   }
   if (isDeclaredEnvironmentId(environment.id) && environment.authHint?.type === "sso") {
     return environment.authHint.loginUrl;

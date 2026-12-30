@@ -7,6 +7,7 @@ import {
   type MetadataModel,
   type MetadataRequest
 } from "../../shared/Metadata";
+import { OffsetPagination } from "./OffsetPagination";
 
 type MetadataProps = SectionProps<MetadataModel, MetadataRequest>;
 
@@ -87,28 +88,18 @@ export function Metadata({ model, loading, error, request }: MetadataProps) {
               {total === 0 ? "Jenkins reported no build causes." : "Build causes are unavailable."}
             </p>
           )}
-          {total !== undefined && total > CAUSES_PER_PAGE && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loading || offset === 0}
-                onClick={() => request({ kind: "load", offset: offset - CAUSES_PER_PAGE })}
-              >
-                Previous causes
-              </Button>
-              <span role="status">
-                {offset + 1}–{offset + model.causes.length} of {total}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={loading || offset + model.causes.length >= total}
-                onClick={() => request({ kind: "load", offset: offset + CAUSES_PER_PAGE })}
-              >
-                Next causes
-              </Button>
-            </div>
+          {total !== undefined && (
+            <OffsetPagination
+              standalone
+              offset={offset}
+              count={model.causes.length}
+              total={total}
+              pageSize={CAUSES_PER_PAGE}
+              disabled={loading}
+              previousLabel="Previous causes"
+              nextLabel="Next causes"
+              onPage={(offset) => request({ kind: "load", offset })}
+            />
           )}
         </>
       )}

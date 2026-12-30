@@ -338,6 +338,29 @@ describe("BuildCompletionTracker", () => {
     }
   );
 
+  it.each(["direct", "pending queue"])(
+    "records only fresh running evidence for a %s subscription",
+    (subscription) => {
+      const { tracker } = createHarness([]);
+      const build = { ...createBuild(9, "app"), queueId: 17 };
+      if (subscription === "direct") tracker.follow(build);
+      else tracker.followQueueItem({ environment: build.environment, queueId: 17, label: "app" });
+
+      const observedUrl = createBuild(9, "alternate").buildUrl;
+      const requestOrder = nextBuildObservationOrder();
+      tracker.observeRunningBuild({ ...build, observedUrl, requestOrder }, true);
+      tracker.observeRunningBuild({
+        ...build,
+        observedUrl,
+        requestOrder: nextBuildObservationOrder()
+      });
+
+      const [entry] = tracker["registry"].active();
+      assert.deepEqual(entry.observedRunIds?.get(observedUrl), { queueId: 17, requestOrder });
+      tracker.dispose();
+    }
+  );
+
   it("accepts an automatic queue match only for the same environment, queue and executable", async () => {
     const build = createBuild(9, "app");
     const { tracker, getQueueItem } = createHarness([]);

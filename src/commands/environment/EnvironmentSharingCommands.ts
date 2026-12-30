@@ -412,20 +412,25 @@ async function confirmImportedInsecureTls(
 ): Promise<EnvironmentDeclaration[]> {
   const confirmed: EnvironmentDeclaration[] = [];
   for (const declaration of declarations) {
-    if (declaration.allowInsecureTls !== true) {
-      confirmed.push(declaration);
-      continue;
-    }
-    const allowInsecureTls =
-      isHttps(declaration.url) &&
-      // eslint-disable-next-line react-doctor/async-await-in-loop -- Show one TLS confirmation at a time.
-      (await promptTlsCertificateValidation(undefined, {
-        placeHolder: `TLS certificate validation for ${declaration.name ?? declaration.id} (the file turns verification off)`
-      })) === true;
-    const { allowInsecureTls: _requested, ...rest } = declaration;
-    confirmed.push(allowInsecureTls ? { ...rest, allowInsecureTls: true } : rest);
+    // eslint-disable-next-line react-doctor/async-await-in-loop -- Show one TLS confirmation at a time.
+    confirmed.push(await confirmDeclarationTls(declaration));
   }
   return confirmed;
+}
+
+async function confirmDeclarationTls(
+  declaration: EnvironmentDeclaration
+): Promise<EnvironmentDeclaration> {
+  if (declaration.allowInsecureTls !== true) {
+    return declaration;
+  }
+  const confirmed =
+    isHttps(declaration.url) &&
+    (await promptTlsCertificateValidation(undefined, {
+      placeHolder: `TLS certificate validation for ${declaration.name ?? declaration.id} (the file turns verification off)`
+    })) === true;
+  const { allowInsecureTls: _requested, ...rest } = declaration;
+  return confirmed ? declaration : rest;
 }
 
 async function importLocally(
@@ -466,13 +471,7 @@ async function importLocally(
 async function buildLocalEnvironment(
   declaration: EnvironmentDeclaration
 ): Promise<JenkinsEnvironment> {
-  const label = declaration.name ?? declaration.id;
-  const allowInsecureTls =
-    declaration.allowInsecureTls === true && isHttps(declaration.url)
-      ? (await promptTlsCertificateValidation(undefined, {
-          placeHolder: `TLS certificate validation for ${label} (the file turns verification off)`
-        })) === true
-      : false;
+  const { allowInsecureTls } = await confirmDeclarationTls(declaration);
   const authHint = parseEnvironmentAuthHint(declaration.auth);
   const environment: JenkinsEnvironment = {
     id: crypto.randomUUID(),

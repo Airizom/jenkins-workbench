@@ -69,6 +69,22 @@ describe("stageStripModel", () => {
 
     assert.equal(segments[0]?.statusClass, "failure");
     assert.equal(segments[0]?.statusLabel, "Failed");
+    assert.equal(segments[0]?.branchCount, 3);
+  });
+
+  it("counts nested failures without escalating a running parent", () => {
+    const failure = makeStage({ statusClass: "failure", statusLabel: "Failed" });
+    const [segment] = buildStageStripSegments([
+      makeStage({
+        statusClass: "running",
+        statusLabel: "Running",
+        parallelBranches: [makeStage({ parallelBranches: [failure] })]
+      })
+    ]);
+
+    assert.equal(segment?.branchCount, 2);
+    assert.equal(segment?.statusClass, "running");
+    assert.equal(segment?.statusLabel, "Running");
   });
 
   it("keeps a neutral parent neutral when nested branches succeeded", () => {

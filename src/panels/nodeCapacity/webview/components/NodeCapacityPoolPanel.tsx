@@ -9,10 +9,6 @@ import { resolveSeverityBadgeClass } from "../../../shared/webview/lib/statusSty
 import { cn } from "../../../shared/webview/lib/utils";
 import {
   CAPACITY_TONE_TEXT_CLASSES,
-  filterPoolNodes,
-  getVisiblePoolNodes,
-  isNodeListCapped,
-  orderPoolNodes,
   resolveIdleTone,
   resolveOfflineTone,
   resolveQueuedTone
@@ -68,26 +64,14 @@ export const NodeCapacityPoolPanel = React.memo(function NodeCapacityPoolPanel({
   onShowAllNodesChange: (poolId: string, showAll: boolean) => void;
 }): React.JSX.Element {
   const contentId = `capacity-pool-${React.useId()}`;
-  const matchingNodes = React.useMemo(() => filterPoolNodes(pool, nodeQuery), [pool, nodeQuery]);
-  const orderedNodes = React.useMemo(() => orderPoolNodes(matchingNodes), [matchingNodes]);
-  const visibleNodes = React.useMemo(
-    () => getVisiblePoolNodes(orderedNodes, showAllNodes),
-    [orderedNodes, showAllNodes]
-  );
-  const handleShowAllChange = React.useCallback(
-    (showAll: boolean) => onShowAllNodesChange(pool.id, showAll),
-    [onShowAllNodesChange, pool.id]
-  );
   const hasQueue = pool.queueItems.length > 0;
   const nodeList = (
     <NodeCapacityNodeList
-      nodes={visibleNodes}
-      totalCount={orderedNodes.length}
-      poolNodeCount={pool.nodes.length}
-      capped={isNodeListCapped(orderedNodes.length, showAllNodes)}
-      canCollapse={showAllNodes && isNodeListCapped(orderedNodes.length, false)}
+      pool={pool}
+      nodeQuery={nodeQuery}
+      showAllNodes={showAllNodes}
       wide={!hasQueue}
-      onShowAllChange={handleShowAllChange}
+      onShowAllNodesChange={onShowAllNodesChange}
       onOpenNodeDetails={onOpenNodeDetails}
       onOpenBuildDetails={onOpenBuildDetails}
       onOpenExternal={onOpenExternal}

@@ -155,15 +155,9 @@ export function registerEnvironmentCommands(
     vscode.commands.registerCommand("jenkinsWorkbench.showHiddenEnvironments", () =>
       showHiddenEnvironments(registry, refreshHost)
     ),
-    vscode.commands.registerCommand(
-      "jenkinsWorkbench.removeEnvironment",
-      (item?: JenkinsEnvironmentRef) => remove(item)
-    ),
+    vscode.commands.registerCommand("jenkinsWorkbench.removeEnvironment", remove),
     // Tree title for shared environments; the same flow hides instead of removing them.
-    vscode.commands.registerCommand(
-      "jenkinsWorkbench.hideEnvironment",
-      (item?: JenkinsEnvironmentRef) => remove(item)
-    ),
+    vscode.commands.registerCommand("jenkinsWorkbench.hideEnvironment", remove),
     vscode.commands.registerCommand(
       "jenkinsWorkbench.exportEnvironments",
       withSharing(exportEnvironments)

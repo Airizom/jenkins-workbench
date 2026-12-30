@@ -20,11 +20,7 @@ import type {
   JenkinsfileStatementHead,
   JenkinsfileTextRange
 } from "./JenkinsfileDocumentModelTypes";
-import {
-  scanLibraryAnnotation,
-  scanLibraryDirective,
-  scanLibraryStep
-} from "./JenkinsfileLibraryRefScanner";
+import { scanLibraryAnnotation, scanLibraryCall } from "./JenkinsfileLibraryRefScanner";
 import {
   type JenkinsfileMethodCandidate,
   readMethodCandidate,
@@ -271,11 +267,6 @@ class JenkinsfileModelParser {
       index += 1;
     }
 
-    for (const entry of this.braceStack) {
-      entry.block.closeBrace = text.length;
-      entry.block.closed = false;
-    }
-
     return {
       text,
       maskedText,
@@ -350,14 +341,14 @@ class JenkinsfileModelParser {
       token.name === "library" &&
       this.canStartLibraryStep(previousCharacter, atStatementStart)
     ) {
-      scanLibraryStep(text, token.end, this.libraryRefs);
+      scanLibraryCall(text, token.end, "step", this.libraryRefs);
     } else if (
       token.name === "lib" &&
       atStatementStart &&
       directlyInTop &&
       top.block.label === "libraries"
     ) {
-      scanLibraryDirective(text, token.end, this.libraryRefs);
+      scanLibraryCall(text, token.end, "directive", this.libraryRefs);
     }
   }
 
@@ -503,7 +494,7 @@ class JenkinsfileModelParser {
       label,
       headerStart: index,
       openBrace: index,
-      closeBrace: maskedText.length,
+      closeBrace: this.source.text.length,
       closed: false,
       children: [],
       statementHeads: []

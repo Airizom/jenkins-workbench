@@ -22,6 +22,25 @@ export interface DraftSubmitTarget<TDraft> {
 }
 
 /**
+ * Submit commands can upload a dirty editor without a manual save. Flush only
+ * the submitted text to the in-memory draft while the submit guard is held.
+ * A save participant or the user may edit it again before the save finishes.
+ */
+export async function canCloseSubmittedDraft(
+  document: vscode.TextDocument,
+  submitted: string
+): Promise<boolean> {
+  if (document.isClosed || document.getText() !== submitted) return false;
+  if (!document.isDirty) return true;
+  try {
+    return (await document.save()) && !document.isClosed && document.getText() === submitted;
+  } catch {
+    // Jenkins already accepted the update. Leave the local draft available.
+    return false;
+  }
+}
+
+/**
  * Resolves which draft a submit command applies to: the given URI when it is a draft,
  * otherwise the single visible draft, otherwise a quick pick over the visible drafts.
  * Shows an information message and resolves to `null` when nothing is resolved.

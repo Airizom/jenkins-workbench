@@ -16,8 +16,15 @@ export interface EnvironmentDiagnosticsViewModel {
   notice?: string;
 }
 
+const payloadFreeMessageTypes = [
+  "environmentDiagnosticsReady",
+  "run",
+  "cancel",
+  "copyReport"
+] as const;
+
 export type EnvironmentDiagnosticsIncomingMessage =
-  | { type: "environmentDiagnosticsReady" | "run" | "cancel" | "copyReport" }
+  | { type: (typeof payloadFreeMessageTypes)[number] }
   | { type: "recover"; action: RecoveryAction };
 
 export interface EnvironmentDiagnosticsOutgoingMessage {
@@ -35,8 +42,9 @@ export function parseEnvironmentDiagnosticsIncomingMessage(
   if (!value || typeof value !== "object" || !("type" in value) || typeof value.type !== "string") {
     return undefined;
   }
-  if (["environmentDiagnosticsReady", "run", "cancel", "copyReport"].includes(value.type)) {
-    return { type: value.type as "environmentDiagnosticsReady" | "run" | "cancel" | "copyReport" };
+  const type = payloadFreeMessageTypes.find((name) => name === value.type);
+  if (type !== undefined) {
+    return { type };
   }
   if (value.type === "recover" && "action" in value && isRecoveryAction(value.action)) {
     return { type: "recover", action: value.action };

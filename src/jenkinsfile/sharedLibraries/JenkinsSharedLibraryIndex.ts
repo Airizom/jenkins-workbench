@@ -27,7 +27,7 @@ const WORKSPACE_DELETE_GLOB = "**/*";
 const SHARED_LIBRARY_ROOT_VARS_PATTERN = "*.{groovy,txt}";
 
 const VAR_NAME = /^[A-Za-z_$][\w$]*$/;
-const VARS_FILE_PATH = /^(.*)\/vars\/([A-Za-z_$][\w$]*)\.groovy$/;
+const VARS_FILE_PATH = /^(.*)\/vars\/([^/]+)\.(groovy|txt)$/;
 const WORKSPACE_FOLDER_VARIABLE = /^\$\{workspaceFolder(?::([^}]*))?\}(?=$|[\\/])/;
 const HOME_DIRECTORY_PREFIX = /^~(?=$|[\\/])/;
 const GLOB_SPECIAL_CHARACTERS = /[*?[\]{},!]/g;
@@ -130,13 +130,13 @@ export class JenkinsSharedLibraryIndex
   }
 
   private invalidateVar(uri: vscode.Uri): void {
-    const match = /^(.*)\/vars\/([A-Za-z_$][\w$]*)\.(?:groovy|txt)$/.exec(uri.path);
+    const match = matchVarsFile(uri);
     if (!match || (!this.snapshot && !this.reusable)) {
       this.invalidate();
       return;
     }
     this.reusable ??= this.snapshot;
-    this.changedVars.add(`${toRootKey(uri.with({ path: match[1] }))}/${match[2]}`);
+    this.changedVars.add(`${match.rootKey}/${match.name}`);
     this.markStale();
   }
 
@@ -224,13 +224,14 @@ export class JenkinsSharedLibraryIndex
    * watchers for roots still wanted, disposes the rest, and creates missing ones.
    */
   private syncRootWatchers(snapshot: IndexSnapshot): void {
-    const outsideKeys = new Set(
-      snapshot.outsideConfiguredRoots.map((root) => toRootKey(root.rootUri))
-    );
+    const parents = new Map<string, vscode.Uri>();
+    for (const root of snapshot.outsideConfiguredRoots) {
+      parents.set(toRootKey(root.rootUri), root.rootUri);
+    }
     const loaded = new Map<string, vscode.Uri>();
     for (const library of snapshot.libraries) {
       const key = toRootKey(library.rootUri);
-      if (outsideKeys.has(key)) {
+      if (parents.has(key)) {
         // Keyed on `vars/` existing so its file watcher is rebuilt once the folder appears or
         // goes away, rather than left on a path that did not exist when it was created.
         loaded.set(`${key}|${library.hasVarsFolder ? "vars" : "no-vars"}`, library.rootUri);
@@ -255,10 +256,6 @@ export class JenkinsSharedLibraryIndex
       };
     });
 
-    const parents = new Map<string, vscode.Uri>();
-    for (const root of snapshot.outsideConfiguredRoots) {
-      parents.set(toRootKey(root.rootUri), root.rootUri);
-    }
     syncWatchers(this.rootParentWatchers, parents, (rootUri) => {
       const parentUri = rootUri.with({ path: path.posix.dirname(rootUri.path) });
       const name = toGlobLiteral(path.posix.basename(rootUri.path));
@@ -570,9 +567,18 @@ function joinSegments(base: vscode.Uri, relativePath: string): vscode.Uri {
   return segments.length > 0 ? vscode.Uri.joinPath(base, ...segments) : base;
 }
 
-function getVarsFileRootKey(uri: vscode.Uri): string | undefined {
+function matchVarsFile(uri: vscode.Uri) {
   const match = VARS_FILE_PATH.exec(uri.path);
-  return match ? toRootKey(uri.with({ path: match[1], query: "", fragment: "" })) : undefined;
+  if (!match || !VAR_NAME.test(match[2])) {
+    return undefined;
+  }
+  const [, root, name, extension] = match;
+  return { rootKey: toRootKey(uri.with({ path: root })), name, extension };
+}
+
+function getVarsFileRootKey(uri: vscode.Uri): string | undefined {
+  const match = matchVarsFile(uri);
+  return match?.extension === "groovy" ? match.rootKey : undefined;
 }
 
 function isSameOrInside(key: string, folderKey: string): boolean {

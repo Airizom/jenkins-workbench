@@ -11,7 +11,9 @@ export function buildConsoleSegments(
   onOpenDiagnosticSource?: (targetId: string) => void
 ): React.ReactNode[] {
   const validMatches = isSearchActive ? matches : [];
-  const references = normalizeConsoleSourceReferences(sourceReferences, consoleText.length);
+  const references = onOpenDiagnosticSource
+    ? normalizeConsoleSourceReferences(sourceReferences, consoleText.length)
+    : [];
   if (validMatches.length === 0 && references.length === 0) {
     return [consoleText];
   }

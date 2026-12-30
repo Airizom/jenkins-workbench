@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import { classifyNodeLabels } from "../src/services/NodeLabelClassification";
 import {
   buildNodeQueuedWorkViewModel,
@@ -30,6 +30,26 @@ describe("QueueWorkViewModel label identity", () => {
       model.matchingQueueItems.map((item) => item.id),
       [2]
     );
+  });
+
+  it("reads all node labels once per view with compound expressions", () => {
+    const labels = classifyNodeLabels({
+      displayName: "agent",
+      assignedLabels: [{ name: "agent" }, { name: "linux" }]
+    });
+    const reads = vi.spyOn(labels.allLabels, Symbol.iterator);
+    const items = buildQueueWorkItems([
+      { id: 1, name: "literal", position: 1, assignedLabelName: "other" },
+      { id: 2, name: "both", position: 2, assignedLabelName: "linux && agent" },
+      { id: 3, name: "excluded", position: 3, assignedLabelName: "linux && !agent" },
+      { id: 4, name: "allowed", position: 4, assignedLabelName: "!windows" }
+    ]);
+
+    buildNodeQueuedWorkViewModel(items.slice(0, 1), labels);
+    assert.equal(reads.mock.calls.length, 0);
+    const model = buildNodeQueuedWorkViewModel(items, labels);
+    assert.equal(reads.mock.calls.length, 1);
+    assert.deepEqual(model.matchingQueueItems, [items[1], items[3]]);
   });
 
   it("preserves inferred label case while looking up node names case-insensitively", () => {

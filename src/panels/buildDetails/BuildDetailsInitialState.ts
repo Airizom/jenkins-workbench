@@ -61,9 +61,9 @@ export function buildInitialBuildDetailsViewModel(
   });
 }
 
-export function resolveInitialPanelTitle(
+export function resolvePanelTitle(
   details: JenkinsBuildDetails | undefined,
-  fallback: string | undefined
+  fallback?: string
 ): string | undefined {
   return details?.fullDisplayName ?? details?.displayName ?? fallback;
 }

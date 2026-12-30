@@ -111,39 +111,37 @@ export class CurrentBranchTargetResolver {
       { mode: "refresh" }
     );
 
-    const pullRequestTarget = this.selectPullRequestTarget(localState, jobs, pullRequestContext);
-    if (pullRequestTarget) {
+    const pullRequestTarget = this.selectPullRequestTarget(jobs, pullRequestContext);
+    const branchName = pullRequestTarget
+      ? localState.branchName
+      : resolveBranchLookupName(localState, pullRequestContext);
+    const selectedTarget = pullRequestTarget ?? this.selectBranchTarget(jobs, branchName);
+    if (selectedTarget) {
       return {
         kind: "selected",
-        cacheKey: `${cacheKeyBase}::target:pullRequest:${pullRequestTarget.selectedTarget.jobUrl}`,
-        target: pullRequestTarget
-      };
-    }
-
-    const branchLookupName = resolveBranchLookupName(localState, pullRequestContext);
-    const branchTarget = this.selectBranchTarget(localState, jobs, branchLookupName);
-    if (branchTarget) {
-      return {
-        kind: "selected",
-        cacheKey: `${cacheKeyBase}::target:branch:${branchTarget.selectedTarget.jobUrl}`,
-        target: branchTarget
+        cacheKey: `${cacheKeyBase}::target:${selectedTarget.kind}:${selectedTarget.jobUrl}`,
+        target: {
+          branchName,
+          link: localState.link,
+          environment: localState.environment,
+          selectedTarget
+        }
       };
     }
 
     return {
       kind: "branchMissing",
-      cacheKey: `${cacheKeyBase}::target:missing:${branchLookupName}`,
-      branchName: branchLookupName,
+      cacheKey: `${cacheKeyBase}::target:missing:${branchName}`,
+      branchName,
       link: localState.link,
       environment: localState.environment
     };
   }
 
   private selectPullRequestTarget(
-    localState: CurrentBranchLinkedContext,
     jobs: CurrentBranchPullRequestJobRef[],
     pullRequestContext: CurrentBranchPullRequestResolution
-  ): CurrentBranchResolvedTarget | undefined {
+  ): CurrentBranchSelectedTargetInfo | undefined {
     const pullRequestMatch = this.pullRequestJobMatcher.findMatch(jobs, pullRequestContext);
     if (!pullRequestMatch) {
       return undefined;
@@ -154,35 +152,21 @@ export class CurrentBranchTargetResolver {
       );
     }
 
-    return {
-      branchName: localState.branchName,
-      link: localState.link,
-      environment: localState.environment,
-      selectedTarget: createSelectedTargetInfo(pullRequestMatch.job, "pullRequest", {
-        number: pullRequestMatch.pullRequest.number,
-        title: pullRequestMatch.pullRequest.title,
-        url: pullRequestMatch.pullRequest.url,
-        headBranch: pullRequestMatch.pullRequest.headBranch
-      })
-    };
+    const { number, title, url, headBranch } = pullRequestMatch.pullRequest;
+    return createSelectedTargetInfo(pullRequestMatch.job, "pullRequest", {
+      number,
+      title,
+      url,
+      headBranch
+    });
   }
 
   private selectBranchTarget(
-    localState: CurrentBranchLinkedContext,
     jobs: CurrentBranchPullRequestJobRef[],
     branchName: string
-  ): CurrentBranchResolvedTarget | undefined {
+  ): CurrentBranchSelectedTargetInfo | undefined {
     const branchMatch = jobs.find((job) => matchesBranchName(job.name, branchName));
-    if (!branchMatch) {
-      return undefined;
-    }
-
-    return {
-      branchName,
-      link: localState.link,
-      environment: localState.environment,
-      selectedTarget: createSelectedTargetInfo(branchMatch, "branch")
-    };
+    return branchMatch ? createSelectedTargetInfo(branchMatch, "branch") : undefined;
   }
 }
 

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { type GitApi, getGitApi } from "../git/GitExtensionApi";
+import { type GitApi, type GitRepository, getGitApi } from "../git/GitExtensionApi";
 import { checkoutFingerprint } from "./CurrentBranchCheckout";
 import { isUriInside, toRepositoryContext, toRepositoryInfo } from "./CurrentBranchRepositoryUtils";
 import type {
@@ -104,11 +104,17 @@ export class CurrentBranchRepositoryResolver implements vscode.Disposable {
     const activeEditor = vscode.window.activeTextEditor;
     const activeUri = activeEditor?.document.uri;
     if (activeUri) {
-      const matching = repositories
-        .filter((repository) => isUriInside(activeUri, repository.rootUri))
-        .sort((left, right) => right.rootUri.fsPath.length - left.rootUri.fsPath.length);
-      if (matching.length > 0) {
-        return toRepositoryContext(matching[0]);
+      let deepest: GitRepository | undefined;
+      for (const repository of repositories) {
+        if (
+          (!deepest || repository.rootUri.fsPath.length > deepest.rootUri.fsPath.length) &&
+          isUriInside(activeUri, repository.rootUri)
+        ) {
+          deepest = repository;
+        }
+      }
+      if (deepest) {
+        return toRepositoryContext(deepest);
       }
     }
 

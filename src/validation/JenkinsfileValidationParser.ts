@@ -158,11 +158,12 @@ function parseJsonErrorMessage(
   const column = toNumber(record.column ?? record.Column);
   const embedded =
     line === undefined || column === undefined ? parseFindingLine(message) : undefined;
-  return buildFinding(
-    embedded?.message ?? message,
-    line ?? embedded?.line,
-    column ?? embedded?.column
-  );
+  if (!embedded) {
+    return buildFinding(message, line, column);
+  }
+  embedded.line = line ?? embedded.line;
+  embedded.column = column ?? embedded.column;
+  return embedded;
 }
 
 function toNumber(value: unknown): number | undefined {

@@ -1,5 +1,5 @@
 import type { BuildDiagnosticSeverity } from "../../../shared/BuildDiagnosticContracts";
-import { asRecord } from "../../../shared/runtimeGuards";
+import { asRecord, isNonNegativeSafeInteger } from "../../../shared/runtimeGuards";
 import type {
   BuildDiagnosticConsoleReference,
   BuildDiagnosticInsightItem,
@@ -112,7 +112,7 @@ function normalizeBuildDiagnosticConsoleReference(
 }
 
 function parseNonNegativeInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return isNonNegativeSafeInteger(value) ? value : undefined;
 }
 
 function isBuildDiagnosticScanStatus(

@@ -52,7 +52,7 @@ async function missingPins(
           await data.getJob(environment, url);
           return undefined;
         } catch (error) {
-          if (isNotFoundError(error)) return entry;
+          if (isNotFoundError(error)) return { entry, url };
           throw error;
         }
       });
@@ -84,13 +84,8 @@ export async function removeMissingPins(
     const label = "Remove Pins";
     const detail = missing
       .map(
-        (entry) =>
-          parseJobUrl(
-            resolveExactJobUrlForEnvironment(environment.url, entry.jobUrl, "comparison") ??
-              entry.jobUrl,
-            environment.url,
-            "configured"
-          )?.fullPath.join(" / ") ??
+        ({ entry, url }) =>
+          parseJobUrl(url, environment.url, "configured")?.fullPath.join(" / ") ??
           entry.jobName ??
           "Stored job"
       )
@@ -105,7 +100,7 @@ export async function removeMissingPins(
       if (!current()) throw new Error("The selected Jenkins environment changed. Select it again.");
     };
     let removed = 0;
-    for (const entry of missing) {
+    for (const { entry } of missing) {
       if (!current()) return;
       if (
         await pinStore.removePin(

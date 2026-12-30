@@ -37,26 +37,27 @@ function appendChangePage(
   targets: JenkinsChangeSet[],
   rows: JenkinsChangeSet[]
 ) {
-  const used = new Set<number>();
   const keys = targets.map(checkoutKey);
   const observed = rows.map(checkoutKey);
   const stable = keys.length === observed.length && keys.every((key, i) => key === observed[i]);
-  const original = uniqueIndices(keys);
-  const current = uniqueIndices(observed);
+  const fallback = stable
+    ? undefined
+    : { original: uniqueIndices(keys), current: uniqueIndices(observed), used: new Set<number>() };
   function matchingIndex(target: JenkinsChangeSet, i: number) {
-    if (stable) return i;
+    if (!fallback) return i;
     const key = keys[i];
-    if (checkoutRepository(target) && original.get(key) === i) return current.get(key);
+    if (checkoutRepository(target) && fallback.original.get(key) === i)
+      return fallback.current.get(key);
     return undefined;
   }
   for (const [i, target] of targets.entries()) {
     const index = matchingIndex(target, i);
-    if (index !== undefined) used.add(index);
+    if (fallback && index !== undefined) fallback.used.add(index);
     const row = index === undefined ? undefined : rows[index];
     if (row?.items) target.items?.push(...row.items);
     if (!stable || row?.truncated) target.truncated = true;
   }
-  if (!stable) retainOrphans(first, rows, used);
+  if (fallback) retainOrphans(first, rows, fallback.used);
 }
 
 function appendArtifacts(first: JenkinsBuildDetails, next: JenkinsBuildDetails) {

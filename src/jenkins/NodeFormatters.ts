@@ -1,5 +1,6 @@
 import { isFiniteNumber, toNonNegativeInteger } from "../shared/numbers";
 import { firstNonEmpty } from "../shared/stringValues";
+import { isExecutorBusy } from "./NodeExecutorFormatters";
 import type { JenkinsNodeExecutor } from "./types";
 
 export interface JenkinsNodeOfflineCauseFields {
@@ -113,13 +114,5 @@ export function resolveBusyExecutors(
   if (!Array.isArray(node.executors)) {
     return 0;
   }
-  return Math.min(
-    totalExecutors,
-    node.executors.filter(
-      (executor) =>
-        executor.currentExecutable != null ||
-        executor.currentWorkUnit != null ||
-        executor.idle === false
-    ).length
-  );
+  return Math.min(totalExecutors, node.executors.filter(isExecutorBusy).length);
 }

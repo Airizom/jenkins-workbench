@@ -99,8 +99,3 @@ export function scanLineCode(
 
   return {};
 }
-
-export function codeBeforeLineComment(lineText: string): string {
-  const { lineCommentIndex } = maskLine(lineText, { inBlockComment: false });
-  return lineText.slice(0, lineCommentIndex ?? lineText.length);
-}

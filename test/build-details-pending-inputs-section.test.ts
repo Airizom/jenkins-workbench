@@ -9,21 +9,21 @@ import type { PendingInputProcessingAction } from "../src/panels/buildDetails/we
 
 const BROWSER_APPROVE_TITLE = "Open the Jenkins input page to enter these values and approve";
 
-function invokeInputActions(node: ReactNode): void {
+function invokeInputAction(node: ReactNode, action: PendingInputProcessingAction): void {
   for (const child of Children.toArray(node)) {
     if (
       !isValidElement<{
         children?: ReactNode;
         action?: PendingInputProcessingAction;
-        onAction?: (action: PendingInputProcessingAction) => void;
+        onAction?: () => void;
       }>(child)
     ) {
       continue;
     }
-    if (child.props.action) {
-      child.props.onAction?.(child.props.action);
+    if (child.props.action === action) {
+      child.props.onAction?.();
     }
-    invokeInputActions(child.props.children);
+    invokeInputAction(child.props.children, action);
   }
 }
 
@@ -265,8 +265,10 @@ describe("PendingInputsSection", () => {
       assert.equal(html.match(/<button/g)?.length, 2);
       assert.doesNotMatch(html, /disabled=""/);
       assert.match(html, /aria-busy="false"/);
-      invokeInputActions(section);
+      invokeInputAction(section, "approve");
       assert.deepEqual(approved, [id]);
+      assert.deepEqual(rejected, []);
+      invokeInputAction(section, "reject");
       assert.deepEqual(rejected, [id]);
     });
 
@@ -293,7 +295,8 @@ describe("PendingInputsSection", () => {
         assert.equal(html.match(/<button[^>]*disabled=""/g)?.length, 2);
         assert.match(html, /aria-busy="true"/);
         assert.ok(html.includes(action === "approve" ? "Approving…" : "Rejecting…"));
-        invokeInputActions(section);
+        invokeInputAction(section, "approve");
+        invokeInputAction(section, "reject");
       });
     }
   }

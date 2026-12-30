@@ -388,6 +388,20 @@ describe("BuildDetailsPanelController", () => {
     }
   });
 
+  it("propagates a diagnostic sync rejection and runs the queued append", async () => {
+    const changed = vi.fn().mockImplementationOnce(() => {
+      throw new Error("notification failed");
+    });
+    const sync = createDiagnosticConsoleSync(async () => ({ text: "tail" }), changed);
+    const first = sync.sync({ start: 0, end: 0 });
+    const range = { start: 0, end: 4 };
+    const next = sync.sync(range, range);
+
+    await assert.rejects(first, /notification failed/);
+    await next;
+    assert.equal(sync.getText(), "tail");
+  });
+
   it("refreshes the exact raw console byte window used for HTML diagnostic offsets", async () => {
     const changed = vi.fn();
     const getConsoleTextProgressive = vi.fn(async () => ({ text: "new HTML-backed text" }));
@@ -410,6 +424,21 @@ describe("BuildDetailsPanelController", () => {
     assert.equal(sync.getText(), "seedtail");
     assert.deepEqual(getConsoleTextProgressive.mock.calls, [[environment, buildUrl, 4, 4]]);
     assert.equal(changed.mock.calls.length, 1);
+  });
+
+  it("ignores empty console appends and clears text once on an empty replacement", async () => {
+    const changed = vi.fn();
+    const getConsoleTextProgressive = vi.fn();
+    const sync = createDiagnosticConsoleSync(getConsoleTextProgressive, changed, "seed");
+
+    await sync.sync({ start: 0, end: 4 }, { start: 4, end: 4 });
+    assert.equal(sync.getText(), "seed");
+    assert.equal(changed.mock.calls.length, 0);
+
+    await sync.sync({ start: 0, end: 0 });
+    assert.equal(sync.getText(), "");
+    assert.equal(changed.mock.calls.length, 1);
+    assert.equal(getConsoleTextProgressive.mock.calls.length, 0);
   });
 
   it("clears diagnostic console offsets when current HTML text synchronization fails", async () => {

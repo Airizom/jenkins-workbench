@@ -1,5 +1,4 @@
 import * as React from "react";
-import { getResultBadgeClass } from "../../../../../shared/webview/components/resultBadgeClass";
 import { Button } from "../../../../../shared/webview/components/ui/button";
 import {
   Collapsible,
@@ -7,12 +6,12 @@ import {
   CollapsibleTrigger
 } from "../../../../../shared/webview/components/ui/collapsible";
 import { ChevronDownIcon, TerminalIcon } from "../../../../../shared/webview/icons";
+import { resolveBuildResultStyle } from "../../../../../shared/webview/lib/statusStyles";
 import { cn } from "../../../../../shared/webview/lib/utils";
 import type {
   PipelineLogTargetViewModel,
   PipelineStageViewModel
 } from "../../../../shared/BuildDetailsContracts";
-import { EmptyStepsMessage } from "./EmptyStepsMessage";
 import { getStageIcon } from "./PipelineStageIcons";
 import { formatStatusText } from "./pipelineStagesUtils";
 import { StepsList } from "./StepsList";
@@ -32,9 +31,8 @@ export function BranchCard({
   const [expanded, setExpanded] = useState(() => expandedPath?.includes(branch) ?? false);
   const hasBranches = branch.parallelBranches.length > 0;
   const hasDirectSteps = branch.stepsAll.length > 0;
-  const steps = showAll ? branch.stepsAll : branch.stepsFailedOnly;
   const branchIcon = getStageIcon(branch.statusClass);
-  const statusClass = getResultBadgeClass(branch.statusClass);
+  const statusClass = resolveBuildResultStyle(branch.statusClass).badge;
   const branchTarget = branch.logTarget;
   const branchName = branch.name || "Branch";
   const branchLogLabel = `Open log for ${branch.name.trim() || "branch"}`;
@@ -107,11 +105,12 @@ export function BranchCard({
               </div>
             ) : null}
             {hasDirectSteps ? (
-              steps.length > 0 ? (
-                <StepsList steps={steps} compact onSelectPipelineLog={onSelectPipelineLog} />
-              ) : (
-                <EmptyStepsMessage showAll={showAll} />
-              )
+              <StepsList
+                stage={branch}
+                showAll={showAll}
+                compact
+                onSelectPipelineLog={onSelectPipelineLog}
+              />
             ) : null}
           </CollapsibleContent>
         ) : null}

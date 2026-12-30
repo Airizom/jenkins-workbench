@@ -42,7 +42,6 @@ interface ScanSession {
   abort: AbortController;
   stopped: boolean;
   requested: boolean;
-  submitted: boolean;
   trackCompletion: boolean;
   confirmedNewLog: boolean;
   baseline?: JenkinsIndexingLog;
@@ -171,7 +170,6 @@ export class MultibranchScanService implements vscode.Disposable {
       abort: new AbortController(),
       stopped: false,
       requested: submit,
-      submitted: false,
       trackCompletion: false,
       confirmedNewLog: false,
       lastEvidenceAt: Date.now(),
@@ -213,7 +211,6 @@ export class MultibranchScanService implements vscode.Disposable {
       if (!this.isCurrent(session) || !result) {
         return session.state;
       }
-      session.submitted = true;
       session.trackCompletion = true;
       session.lastEvidenceAt = Date.now();
       session.queueId = parseQueueItemId(result.queueLocation);
@@ -325,7 +322,7 @@ export class MultibranchScanService implements vscode.Disposable {
       this.finish(session, { ...patch, outcome: logOutcome(log.text) });
       return;
     }
-    if (initial && !session.submitted && !observation.logError && !observation.queueError) {
+    if (initial && !observation.logError && !observation.queueError) {
       this.publish(session, {
         ...patch,
         phase: "unavailable",
@@ -372,7 +369,7 @@ export class MultibranchScanService implements vscode.Disposable {
     }
     // An attachment that has never seen active work may recover to the historical
     // completed log after an initial request failure. It must not announce completion.
-    const historicalAttachment = !session.submitted && !session.trackCompletion;
+    const historicalAttachment = !session.trackCompletion;
     const belongsToScan = historicalAttachment || session.confirmedNewLog || changed;
     return log.moreData === false && log.textSize > 0 && belongsToScan;
   }

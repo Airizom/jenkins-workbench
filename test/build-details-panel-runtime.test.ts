@@ -2181,6 +2181,50 @@ describe("BuildDetailsPanelRuntime", () => {
     }
   );
 
+  it("loads restart stages once when reveal discovers completion and again on later reveals", async () => {
+    const state = new BuildDetailsPanelState();
+    const url = "https://ci/job/app/42/";
+    state.resetForLoad({ environmentId: "env", scope: "global", url: "https://ci/" }, url, "nonce");
+    state.updateDetails({ number: 42, url, building: true });
+    const terminal = { number: 42, url, building: false, result: "FAILURE" };
+    const getRestartFromStageInfo = vi.fn(async () => ({
+      restartEnabled: true,
+      restartableStages: ["Deploy"],
+      availability: "supported"
+    }));
+    const runtime = new BuildDetailsPanelRuntime({
+      state,
+      view: {
+        isVisible: () => true,
+        postStateUpdate: vi.fn(),
+        postErrors: vi.fn(),
+        setTitle: vi.fn()
+      } as never,
+      coverageDecorationService: {
+        activateOwner: vi.fn(),
+        deactivateOwner: vi.fn(),
+        clearCoverageContext: vi.fn()
+      } as never,
+      getBackend: () =>
+        ({
+          status: { getBuildDetails: async () => terminal },
+          restart: { getRestartFromStageInfo }
+        }) as never,
+      getPollingController: () => undefined,
+      getCurrentToken: () => 1,
+      isTokenCurrent: () => true
+    });
+    try {
+      await runtime.handlePanelVisible(1);
+      assert.equal(getRestartFromStageInfo.mock.calls.length, 1);
+      runtime.handlePanelHidden(1);
+      await runtime.handlePanelVisible(1);
+      assert.equal(getRestartFromStageInfo.mock.calls.length, 2);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
   it("resynchronizes reduced terminal warnings after hidden completion", async () => {
     vi.useFakeTimers();
     let visible = false;

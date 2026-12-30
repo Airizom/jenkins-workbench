@@ -47,6 +47,7 @@ class TestNodeActionService {
     return actionResult;
   }
   async createNode(environment: JenkinsEnvironmentRef) {
+    if (!actionResult) return undefined;
     return { environment, nodeUrl: "computer/new-agent/", label: "new-agent" };
   }
   async takeNodeOffline(target: { nodeUrl: string; label: string }): Promise<boolean> {
@@ -163,22 +164,24 @@ describe("node mutating command handlers", () => {
     ]);
   });
 
-  it("allows node tree items for node actions", async () => {
-    const item = new TestNodeTreeItem(environment, "computer/agent-1/", "agent-1") as never;
+  it.each([
+    ["editNodeLabels", "edit labels"],
+    ["disconnectNodeAgent", "disconnect"],
+    ["copyNode", "copy"],
+    ["deleteNode", "delete"],
+    ["takeNodeOffline", "take offline"],
+    ["bringNodeOnline", "bring online"],
+    ["launchNodeAgent", "launch agent"]
+  ] as const)("prompts and dispatches %s", async (action, label) => {
+    const handle = handlers[action];
+    assert.equal(await handle({} as never, refreshHost), false);
+    assert.deepEqual(informationMessages, [`Select a node to ${label}.`]);
 
-    assert.equal(await handlers.bringNodeOnline({} as never, refreshHost, item), true);
-
-    assert.deepEqual(actionCalls, [
-      {
-        action: "bringNodeOnline",
-        target: {
-          environment,
-          nodeUrl: "computer/agent-1/",
-          label: "agent-1"
-        }
-      }
-    ]);
-    assert.deepEqual(informationMessages, []);
+    const target = { environment, nodeUrl: "computer/agent-1/", label: "agent-1" };
+    const item = new TestNodeTreeItem(environment, target.nodeUrl, target.label) as never;
+    assert.equal(await handle({} as never, refreshHost, item), true);
+    assert.deepEqual(actionCalls, [{ action, target }]);
+    assert.equal(informationMessages.length, 1);
   });
 });
 
@@ -232,7 +235,29 @@ describe("node management commands", () => {
       new TestNodesFolderTreeItem(environment) as never
     );
     assert.equal(store.listEnvironmentsWithScope.mock.calls.length, 0);
-    assert.equal(detailsPanelCalls.length, 1);
+    assert.deepEqual(detailsPanelCalls, [
+      {
+        dataService: {},
+        environment,
+        nodeUrl: "computer/new-agent/",
+        extensionUri: {},
+        label: "new-agent",
+        refreshHost,
+        initialTab: undefined
+      }
+    ]);
+  });
+
+  it("opens no details panel when node creation is cancelled", async () => {
+    actionResult = false;
+    await handlers.createNode(
+      {} as never,
+      {} as never,
+      refreshHost,
+      {} as never,
+      new TestNodesFolderTreeItem(environment) as never
+    );
+    assert.deepEqual(detailsPanelCalls, []);
   });
 
   it("reports when creation has no configured environment", async () => {

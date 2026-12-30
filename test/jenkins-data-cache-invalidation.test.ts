@@ -80,6 +80,32 @@ const cases = [
 ];
 
 describe("asynchronous data cache invalidation", () => {
+  it("clears cached coverage and skips write guards for incomplete builds", async () => {
+    let count = 0;
+    const client = { discoverCoverageActionPath: async () => `coverage-${++count}` };
+    const context = new JenkinsDataRuntimeContext(
+      {
+        getClient: async () => client,
+        getAuthSignature: async () => "auth"
+      } as unknown as JenkinsClientProvider,
+      {
+        buildParameterRequestPreparer: {
+          prepareBuildParameters: async () => ({ hasParameters: false })
+        }
+      }
+    );
+    const coverage = new JenkinsCoverageDataOperations(context);
+    const read = (buildCompleted: boolean) =>
+      coverage.discoverCoverageActionPath(environment, url, { buildCompleted });
+    assert.equal(await read(true), "coverage-1");
+    assert.equal(await read(true), "coverage-1");
+    const guard = vi.spyOn(context.getCache(), "withWriteGuard");
+    assert.equal(await read(false), "coverage-2");
+    assert.equal(await read(false), "coverage-3");
+    assert.equal(guard.mock.calls.length, 0);
+    assert.equal(await read(true), "coverage-4");
+  });
+
   it("reuses completed history pages and keeps refresh and aborted reads independent", async () => {
     const getBuilds = vi
       .fn()
@@ -246,4 +272,38 @@ describe("asynchronous data cache invalidation", () => {
     assert.deepEqual(await testCase.load(context, false), newValue);
     assert.equal(request.mock.calls.length, 2);
   });
+});
+
+it("caches mapped root, view and folder-in-view jobs independently", async () => {
+  const viewUrl = `${environment.url}view/team/`;
+  const client = {
+    getRootJobs: vi.fn(async () => [{ name: "root", url }]),
+    getViewJobs: vi.fn(async () => [{ name: "view", url }]),
+    getFolderJobsInView: vi.fn(async () => [{ name: "nested", url }]),
+    classifyJob: () => "job"
+  };
+  const provider = {
+    getClient: async () => client,
+    getAuthSignature: async () => "auth"
+  } as unknown as JenkinsClientProvider;
+  const context = new JenkinsDataRuntimeContext(provider, {
+    buildParameterRequestPreparer: {
+      prepareBuildParameters: async () => ({ hasParameters: false })
+    }
+  });
+  const jobs = new JenkinsJobDataOperations(context);
+  for (let pass = 0; pass < 2; pass++) {
+    const lists = [
+      await jobs.getJobsForEnvironment(environment),
+      await jobs.getJobsForView(environment, viewUrl),
+      await jobs.getJobsForFolderInView(environment, url, viewUrl)
+    ];
+    assert.deepEqual(
+      lists,
+      ["root", "view", "nested"].map((name) => [{ name, url, color: undefined, kind: "job" }])
+    );
+  }
+  assert.deepEqual(client.getRootJobs.mock.calls, [[]]);
+  assert.deepEqual(client.getViewJobs.mock.calls, [[viewUrl]]);
+  assert.deepEqual(client.getFolderJobsInView.mock.calls, [[url, viewUrl]]);
 });

@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it, vi } from "vitest";
 import type { JenkinsDataService } from "../src/jenkins/JenkinsDataService";
-import type { JenkinsEnvironmentStore } from "../src/storage/JenkinsEnvironmentStore";
+import type {
+  EnvironmentWithScope,
+  JenkinsEnvironmentStore
+} from "../src/storage/JenkinsEnvironmentStore";
 import type { JenkinsTaskDefinition } from "../src/tasks/JenkinsTaskTypes";
 import * as vscodeStub from "./helpers/vscodeStub";
 
 interface TestRunRequest {
+  environment: { environmentId: string };
   waitForCompletion: boolean;
 }
 
@@ -83,15 +87,14 @@ function createDefinition(overrides: Partial<JenkinsTaskDefinition> = {}): Jenki
   };
 }
 
-function createTerminal(definition = createDefinition()): InstanceType<typeof JenkinsTaskTerminal> {
+function createTerminal(
+  definition = createDefinition(),
+  environments: EnvironmentWithScope[] = [
+    { id: "env-1", scope: "workspace", url: "https://jenkins.example/" }
+  ]
+): InstanceType<typeof JenkinsTaskTerminal> {
   const environmentStore = {
-    listEnvironmentsWithScope: async () => [
-      {
-        id: "env-1",
-        scope: "workspace" as const,
-        url: "https://jenkins.example/"
-      }
-    ]
+    listEnvironmentsWithScope: async () => environments
   } as JenkinsEnvironmentStore;
   const refreshHost = {
     fullEnvironmentRefresh: vi.fn()
@@ -136,6 +139,30 @@ beforeEach(() => {
 });
 
 describe("JenkinsTaskTerminal", () => {
+  it("ignores invalid URLs and prefers the unique workspace URL match", async () => {
+    const terminal = createTerminal(createDefinition({ environmentId: undefined }), [
+      { id: "invalid", scope: "workspace", url: "invalid" },
+      { id: "global", scope: "global", url: "https://jenkins.example/" },
+      { id: "local", scope: "workspace", url: "https://jenkins.example" }
+    ]);
+
+    terminal.open();
+    await waitUntil(() => runnerInstances[0]?.request !== undefined);
+    assert.equal(runnerInstances[0].request?.environment.environmentId, "local");
+  });
+
+  it("rejects multiple workspace URL matches without an environment ID", async () => {
+    const terminal = createTerminal(createDefinition({ environmentId: undefined }), [
+      { id: "one", scope: "workspace", url: "https://jenkins.example/" },
+      { id: "two", scope: "workspace", url: "https://jenkins.example" }
+    ]);
+
+    terminal.open();
+    await waitUntil(() => errorMessages.length > 0);
+    assert.match(errorMessages[0], /Multiple workspace Jenkins environments match/);
+    assert.equal(runnerInstances.length, 0);
+  });
+
   it("emits the runner's numeric exit code exactly once", async () => {
     runBehavior = () => ({ exitCode: 2, outcome: "failure" });
     const terminal = createTerminal();

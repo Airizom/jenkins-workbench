@@ -8,32 +8,8 @@ import type {
   ComparisonAccess
 } from "../../../shared/BuildCompareContracts";
 import type { BuildCompareBusyAction } from "../../state/buildCompareState";
+import { BuildReference } from "./BuildReference";
 import { resolveSharedJobName } from "./buildIdentity";
-
-function BuildReference({
-  build,
-  showJob
-}: {
-  build: BuildCompareBuildViewModel;
-  showJob: boolean;
-}) {
-  const jobName = showJob ? build.jobDisplayName : undefined;
-  return (
-    // Only a visible job name may shrink (wrapping on narrow panels); "#N" is never clipped.
-    <span
-      className={cn("flex max-w-full items-baseline gap-1", jobName ? "min-w-0" : "shrink-0")}
-      title={build.displayName}
-    >
-      <span className="shrink-0 text-caption font-medium text-muted-foreground">
-        {build.roleLabel}
-      </span>
-      {jobName ? (
-        <span className="min-w-0 font-normal [overflow-wrap:anywhere]">{jobName}</span>
-      ) : null}
-      <span className="shrink-0 tabular-nums">{build.buildNumberLabel}</span>
-    </span>
-  );
-}
 
 export function BuildCompareHeader({
   baseline,

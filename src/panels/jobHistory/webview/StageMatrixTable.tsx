@@ -204,9 +204,11 @@ export function StageMatrixTable({
     return () => {
       if (element && focusedStageCell(element)) {
         restoreFocus.current = true;
+        // A refresh can detach the focused table before scrollend fires.
+        onChange({ scrollLeft: element.scrollLeft, scrollTop: element.scrollTop });
       }
     };
-  }, [restoreFocus]);
+  }, [restoreFocus, onChange]);
   const canRestore =
     rows[rowIndex]?.number === ui.focusedBuild && selected?.key === ui.focusedStage;
   const previouslyLoading = React.useRef(loading);

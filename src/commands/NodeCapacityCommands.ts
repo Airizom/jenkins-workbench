@@ -28,41 +28,24 @@ export function registerNodeCapacityCommands(
   context.subscriptions.push(
     vscode.commands.registerCommand(
       "jenkinsWorkbench.showNodeCapacity",
-      (item?: NodeCapacityCommandSource) =>
-        showNodeCapacity(
-          dataService,
-          environmentStore,
-          refreshHost,
-          buildDetailsPanelLauncher,
-          context.extensionUri,
-          item
-        )
+      async (item?: NodeCapacityCommandSource) => {
+        const environment = await resolveEnvironment(environmentStore, item);
+        if (!environment) {
+          return;
+        }
+
+        await withActionErrorMessage("Unable to open node capacity", async () => {
+          await NodeCapacityPanel.show({
+            dataService,
+            environment,
+            extensionUri: context.extensionUri,
+            refreshHost,
+            buildDetailsPanelLauncher
+          });
+        });
+      }
     )
   );
-}
-
-async function showNodeCapacity(
-  dataService: JenkinsDataService,
-  environmentStore: JenkinsEnvironmentStore,
-  refreshHost: EnvironmentScopedRefreshHost,
-  buildDetailsPanelLauncher: BuildDetailsPanelLauncher,
-  extensionUri: vscode.Uri,
-  item?: NodeCapacityCommandSource
-): Promise<void> {
-  const environment = await resolveEnvironment(environmentStore, item);
-  if (!environment) {
-    return;
-  }
-
-  await withActionErrorMessage("Unable to open node capacity", async () => {
-    await NodeCapacityPanel.show({
-      dataService,
-      environment,
-      extensionUri,
-      refreshHost,
-      buildDetailsPanelLauncher
-    });
-  });
 }
 
 async function resolveEnvironment(

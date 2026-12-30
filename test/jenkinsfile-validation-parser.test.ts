@@ -79,6 +79,25 @@ describe("parseDeclarativeValidationOutput JSON object locations", () => {
     assert.equal(finding.column, 1);
   });
 
+  it("overrides only the embedded column and preserves step metadata", () => {
+    const detail = "Invalid step 'ech'. Did you mean echo?";
+    const error = `WorkflowScript: 3: ${detail} @ line 3, column 5`;
+    const findings = parseDeclarativeValidationOutput(
+      JSON.stringify({ errors: [{ error, column: 7 }] })
+    );
+
+    assert.deepEqual(findings, [
+      {
+        message: detail,
+        line: 3,
+        column: 7,
+        code: "invalid-step",
+        suggestions: ["echo"],
+        invalidStepToken: "ech"
+      }
+    ]);
+  });
+
   it("fills a missing column without replacing an explicit line", () => {
     const [finding] = parseDeclarativeValidationOutput(
       JSON.stringify({ data: { errors: [{ error: message, line: 2 }] } })

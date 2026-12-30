@@ -22,7 +22,7 @@ import {
   buildContentHeaders,
   buildHeadersWithCrumb,
   buildRawContentHeaders,
-  getHeaderFlags
+  hasHeaders
 } from "./JenkinsHttpHeaders";
 import { assertTrustedJenkinsRequestUrl, parseJenkinsBaseOrigin } from "./JenkinsRequestUrlPolicy";
 
@@ -129,9 +129,7 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     body?: string | Uint8Array,
     isCurrent?: () => boolean
   ): Promise<void> {
-    await this.requestWithSsoRetry(url, async () => {
-      await this.requestPostWithCrumbInternal(url, body, buildContentHeaders(body), isCurrent);
-    });
+    await this.requestPostWithCrumb(url, body, isCurrent);
   }
 
   async requestPostWithCrumb(
@@ -173,9 +171,7 @@ export class JenkinsHttpClient implements JenkinsClientContext {
       username: this.username,
       token: this.token
     });
-    this.baseHeaders = getHeaderFlags(authHeaders.headers).hasHeaders
-      ? authHeaders.headers
-      : undefined;
+    this.baseHeaders = hasHeaders(authHeaders.headers) ? authHeaders.headers : undefined;
     this.requestOptions = {
       authHeader: authHeaders.authHeader,
       headers: this.baseHeaders,
@@ -218,9 +214,7 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     contentHeaders: Record<string, string>,
     isCurrent?: () => boolean
   ): Promise<JenkinsPostResponse> {
-    const crumbHeader = await this.crumbService.getCrumbHeader();
-    const headers = buildHeadersWithCrumb(contentHeaders, crumbHeader, this.baseHeaders);
-    return this.requestPostWithCrumbRetry(contentHeaders, headers, (requestHeaders) => {
+    return this.requestPostWithCrumbRetry(contentHeaders, (requestHeaders) => {
       // A crumb fetch, refresh or SSO retry can outlive the displayed run.
       // Recheck on each POST attempt, without aborting a submission already sent.
       if (isCurrent && !isCurrent()) throw new CancellationError();
@@ -239,10 +233,8 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     contentHeaders: Record<string, string>,
     options?: { acceptErrorStatuses?: number[] }
   ): Promise<string> {
-    const crumbHeader = await this.crumbService.getCrumbHeader();
-    const headers = buildHeadersWithCrumb(contentHeaders, crumbHeader, this.baseHeaders);
     try {
-      return await this.requestPostWithCrumbRetry(contentHeaders, headers, (requestHeaders) =>
+      return await this.requestPostWithCrumbRetry(contentHeaders, (requestHeaders) =>
         requestTextInternal(url, {
           ...this.requestOptions,
           method: "POST",
@@ -267,9 +259,10 @@ export class JenkinsHttpClient implements JenkinsClientContext {
 
   private async requestPostWithCrumbRetry<T>(
     contentHeaders: Record<string, string>,
-    headers: Record<string, string>,
     request: (headers: Record<string, string>) => Promise<T>
   ): Promise<T> {
+    const crumbHeader = await this.crumbService.getCrumbHeader();
+    const headers = buildHeadersWithCrumb(contentHeaders, crumbHeader, this.baseHeaders);
     // The initial crumb or a retry may outlive the controller picked by the user.
     // Share this check across node, queue, job and build POSTs, including raw XML.
     this.assertCurrentController();
@@ -306,7 +299,7 @@ export class JenkinsHttpClient implements JenkinsClientContext {
     if (!baseHeaders) {
       return headers;
     }
-    if (!headers || !getHeaderFlags(headers).hasHeaders) {
+    if (!hasHeaders(headers)) {
       return baseHeaders;
     }
     return {

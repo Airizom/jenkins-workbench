@@ -59,6 +59,20 @@ function fixture(initial: JenkinsBuildDetails = details) {
   return { state, inspection, messages, handle, read, preview, first, request };
 }
 
+it("clears only the preview limit flags when both full collections match the summary", async () => {
+  const items = Array.from({ length: 101 }, (_, i) => ({ msg: String(i), commitId: String(i) }));
+  const build = { ...details, changeSet: { items }, artifacts: files(101) };
+  const { inspection, read, request, first, preview } = fixture(build);
+  assert.ok(first?.inspection?.artifactsPartial && first.inspection.changesPartial);
+  read.mockResolvedValue(build);
+  await inspection.handle(request);
+  await inspection.handle({ ...request, section: "changes" });
+  assert.deepEqual(preview(), {
+    ...first,
+    inspection: { ...first.inspection, artifactsPartial: false, changesPartial: false }
+  });
+});
+
 it("clears Overview controls instead of reconstructing raw rows when verification is blocked", () => {
   const { state, preview } = fixture();
   state.getInspection = preview;
@@ -685,13 +699,15 @@ it("combines Jenkins tree ranges and discloses incomplete secondary pages", asyn
       ...details,
       changeSets: [
         { items: files(offset ? 2 : 500, offset).map((f) => ({ commitId: f.fileName })) },
-        { items: offset ? [] : [{ msg: "b" }] }
+        { items: [{ msg: offset ? "continuation" : "b" }], truncated: offset > 0 }
       ]
     }),
     signal
   );
   assert.equal(changes.changeSets?.[0].items?.length, 502);
-  assert.equal(changes.changeSets?.[1].items?.length, 1);
+  assert.ok(!changes.changeSets?.[0].truncated);
+  assert.deepEqual(changes.changeSets?.[1].items, [{ msg: "b" }, { msg: "continuation" }]);
+  assert.ok(changes.changeSets?.[1].truncated);
   const partial = await readPages(
     "artifacts",
     async (offset) => {

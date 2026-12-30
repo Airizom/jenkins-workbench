@@ -22,7 +22,7 @@ import type {
   BuildDescriptionDraftManager
 } from "../BuildDescriptionDraftManager";
 import { DraftEditorService } from "../DraftEditorService";
-import { resolveDraftForSubmit } from "../DraftSubmitTarget";
+import { canCloseSubmittedDraft, resolveDraftForSubmit } from "../DraftSubmitTarget";
 
 /** A single build to manage, independent of where the action was started (tree or panel). */
 export interface BuildManagementTarget extends BuildSourceEvidence {
@@ -410,9 +410,10 @@ export class BuildManagementWorkflow {
     draft: BuildDescriptionDraft,
     targetUri: vscode.Uri
   ): Promise<BuildManagementResult> {
+    let document: vscode.TextDocument;
     let description: string;
     try {
-      const document = await vscode.workspace.openTextDocument(targetUri);
+      document = await vscode.workspace.openTextDocument(targetUri);
       description = document.getText();
     } catch (error) {
       void vscode.window.showErrorMessage(
@@ -486,6 +487,12 @@ export class BuildManagementWorkflow {
     // A later submit from the same draft compares against what Jenkins now holds.
     draft.originalDescription = description;
     this.refresh(target);
+    if (!(await canCloseSubmittedDraft(document, description))) {
+      void vscode.window.showInformationMessage(
+        `Updated the description of build ${draft.label}. The draft was left open for review.`
+      );
+      return "changed";
+    }
     void vscode.window.showInformationMessage(`Updated the description of build ${draft.label}.`);
     const closed = await this.editorService.closeUris([targetUri]);
     if (closed) {

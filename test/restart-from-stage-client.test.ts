@@ -47,7 +47,7 @@ describe("RestartFromStageResponseParser", () => {
     const parser = new RestartFromStageResponseParser();
 
     const result = parser.parseRestartFromStageInfo({
-      restartableStages: ["Build", " Build ", "Build", "   "]
+      restartableStages: ["Build", null, " Build ", "Build", "   ", 42]
     });
 
     assert.deepEqual(result.restartableStages, ["Build", " Build "]);

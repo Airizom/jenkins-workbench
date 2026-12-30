@@ -1,5 +1,6 @@
 import type { JenkinsChangesetViewModel } from "../../../jenkins/changesets/JenkinsChangesetViewModel";
 import type { BuildHeaderViewModel } from "../../../shared/build/BuildHeaderLabels";
+import { isPlainRecord } from "../../../shared/runtimeGuards";
 import type { StatusVisualTone } from "../../shared/TestStatusStyles";
 import type { SourceChangesModel } from "./SourceChanges";
 
@@ -19,6 +20,14 @@ export interface CompareSectionBaseViewModel {
   status: CompareSectionStatus;
   summaryLabel: string;
   detail?: string;
+}
+
+export function isSectionBaseShape(value: unknown): value is Record<string, unknown> {
+  return (
+    isPlainRecord(value) &&
+    compareSectionStatuses.includes(value.status as CompareSectionStatus) &&
+    typeof value.summaryLabel === "string"
+  );
 }
 
 export interface BuildCompareBuildViewModel extends BuildHeaderViewModel {
@@ -77,10 +86,13 @@ export interface BuildCompareTestsSectionViewModel extends CompareSectionBaseVie
   unchangedCount: number;
 }
 
+export const parameterChangeTypes = ["added", "removed", "changed", "notCompared"] as const;
+export type ParameterChangeType = (typeof parameterChangeTypes)[number];
+
 export interface BuildCompareParameterDiffItem {
   name: string;
   /** Protected or incomplete evidence cannot establish equality or a change. */
-  changeType: "added" | "removed" | "changed" | "notCompared";
+  changeType: ParameterChangeType;
   baselineValue?: string;
   targetValue?: string;
 }
@@ -132,7 +144,8 @@ export interface BuildCompareConsoleSectionViewModel extends CompareSectionBaseV
   targetLines: BuildCompareConsoleSnippetLine[];
 }
 
-export type ComparisonAccess = "sameJob" | "history" | "readOnly";
+export const comparisonAccessModes = ["sameJob", "history", "readOnly"] as const;
+export type ComparisonAccess = (typeof comparisonAccessModes)[number];
 
 export interface BuildCompareViewModel {
   /** Host-issued, per rendered model. Neither field grants the webview authority. */

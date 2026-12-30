@@ -409,56 +409,36 @@ describe("BuildDiagnosticScanSession", () => {
     assert.equal(completed.complete, true);
   });
 
-  it("marks a running scan complete and incomplete when the byte cap is reached", async () => {
-    const session = new BuildDiagnosticScanSession({
-      dataService: {
-        getConsoleTextProgressive: async () => ({
-          text: "a.ts:1:1:",
-          textSize: 10,
-          moreData: false,
-          bytesRead: 10
-        }),
-        getConsoleTextHead: async () => {
-          throw new Error("fallback should not run");
-        }
-      } as never,
-      environment,
-      buildUrl: "https://jenkins.example/job/app/9/",
-      profile: profile(),
-      maxLogBytes: 10
-    });
+  it.each([
+    { building: true, moreData: true, truncated: true },
+    { building: true, moreData: false, truncated: true },
+    { building: false, moreData: true, truncated: true },
+    { building: false, moreData: false, truncated: false }
+  ])(
+    "stops at the byte cap with building=$building and moreData=$moreData",
+    async ({ building, moreData, truncated }) => {
+      const getConsoleTextProgressive = vi.fn(async () => ({
+        text: "0123456789",
+        textSize: 10,
+        moreData,
+        bytesRead: 10
+      }));
+      const session = new BuildDiagnosticScanSession({
+        dataService: { getConsoleTextProgressive, getConsoleTextHead: vi.fn() },
+        environment,
+        buildUrl: "https://jenkins.example/job/app/10/",
+        profile: profile(),
+        maxLogBytes: 10
+      });
 
-    const result = await session.scan(true);
+      const result = await session.scan(building);
 
-    assert.equal(result.bytesRead, 10);
-    assert.equal(result.truncated, true);
-    assert.equal(result.complete, true);
-  });
-
-  it("does not report exact-cap completed output as truncated", async () => {
-    const session = new BuildDiagnosticScanSession({
-      dataService: {
-        getConsoleTextProgressive: async () => ({
-          text: "0123456789",
-          textSize: 10,
-          moreData: false,
-          bytesRead: 10
-        }),
-        getConsoleTextHead: async () => {
-          throw new Error("fallback should not run");
-        }
-      } as never,
-      environment,
-      buildUrl: "https://jenkins.example/job/app/10/",
-      profile: profile(),
-      maxLogBytes: 10
-    });
-
-    const result = await session.scan(false);
-
-    assert.equal(result.truncated, false);
-    assert.equal(result.complete, true);
-  });
+      assert.equal(getConsoleTextProgressive.mock.calls.length, 1);
+      assert.equal(result.bytesRead, 10);
+      assert.equal(result.truncated, truncated);
+      assert.equal(result.complete, true);
+    }
+  );
 
   it("caps progressive requests when draining a completed build", async () => {
     let calls = 0;
@@ -718,10 +698,13 @@ describe("BuildDiagnosticScanSession", () => {
       acceptChunk: async () => [
         diagnostic(1, "information"),
         diagnostic(2, "information"),
+        diagnostic(1, "information"),
         diagnostic(3, "warning"),
         diagnostic(4, "error"),
         diagnostic(5, "error"),
-        diagnostic(6, "warning")
+        diagnostic(4, "error"),
+        diagnostic(6, "warning"),
+        diagnostic(3, "warning")
       ],
       finish: async () => [],
       dispose: () => undefined
@@ -756,7 +739,7 @@ describe("BuildDiagnosticScanSession", () => {
         { sequence: 5, severity: "error" }
       ]
     );
-    assert.equal(result.omittedCount, 4);
+    assert.equal(result.omittedCount, 5);
   });
 
   it("keeps every later error when warnings fill a large retention buffer", async () => {

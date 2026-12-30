@@ -1,18 +1,27 @@
 import com.cloudbees.hudson.plugins.folder.Folder
+import hudson.model.BooleanParameterDefinition
+import hudson.model.ChoiceParameterDefinition
 import hudson.model.Item
+import hudson.model.ParametersDefinitionProperty
+import hudson.model.StringParameterDefinition
 import java.nio.charset.StandardCharsets
 import jenkins.model.Jenkins
 
 def jenkins = Jenkins.get()
 
-def createFromXml = { parent, String name, String xml ->
+def createFromXml = { parent, String name, String xml, List parameters = [] ->
     if (parent.getItem(name) != null) {
         return
     }
 
     def stream = new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))
     try {
-        parent.createProjectFromXML(name, stream)
+        def job = parent.createProjectFromXML(name, stream)
+        // Declarative parameters only become visible after the first run. The
+        // picker and live tests need buildWithParameters on a fresh controller.
+        if (parameters) {
+            job.addProperty(new ParametersDefinitionProperty(parameters))
+        }
         println("Created Jenkins Workbench test job: ${name}")
     } finally {
         stream.close()
@@ -40,11 +49,6 @@ createFromXml(jenkins, "Workbench - Success", pipelineXml(
     "Successful parameterized Declarative Pipeline with stages, JUnit results, and artifacts.",
     '''pipeline {
     agent any
-    parameters {
-        string(name: 'GREETING', defaultValue: 'Hello from Jenkins Workbench', description: 'Text written to the build artifact')
-        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Create and publish a JUnit report')
-        choice(name: 'TARGET', choices: ['development', 'staging', 'production'], description: 'Sample deployment target')
-    }
     options {
         timestamps()
         preserveStashes(buildCount: 5)
@@ -80,7 +84,11 @@ XML"""
         }
     }
 }'''
-))
+), [
+    new StringParameterDefinition('GREETING', 'Hello from Jenkins Workbench', 'Text written to the build artifact'),
+    new BooleanParameterDefinition('RUN_TESTS', true, 'Create and publish a JUnit report'),
+    new ChoiceParameterDefinition('TARGET', ['development', 'staging', 'production'] as String[], 'Sample deployment target')
+])
 
 createFromXml(jenkins, "Workbench - Failure", pipelineXml(
     "Declarative Pipeline with a deliberate failing stage for failure insights and restart-from-stage testing.",
@@ -139,9 +147,6 @@ createFromXml(jenkins, "Workbench - Slow Queue", pipelineXml(
         disableConcurrentBuilds()
         timestamps()
     }
-    parameters {
-        string(name: 'SECONDS', defaultValue: '120', description: 'How long the simulated build should run')
-    }
     stages {
         stage('Long running work') {
             steps {
@@ -151,7 +156,9 @@ createFromXml(jenkins, "Workbench - Slow Queue", pipelineXml(
         }
     }
 }'''
-))
+), [
+    new StringParameterDefinition('SECONDS', '120', 'How long the simulated build should run')
+])
 
 createFromXml(jenkins, "Workbench - Unstable", pipelineXml(
     "Pipeline that completes with an UNSTABLE result.",

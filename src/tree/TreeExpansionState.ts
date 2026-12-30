@@ -12,15 +12,17 @@ type ResolvePathOutcome = {
   wasPending: boolean;
 };
 
-type CollapsedPathOperation = {
+type ExpandedPath = {
   operationVersion: number;
   path: TreeExpansionPath;
+};
+
+type CollapsedPathOperation = ExpandedPath & {
   element: WorkbenchTreeElement;
 };
 
 export class TreeExpansionState implements vscode.Disposable {
-  private readonly expandedPaths = new Map<string, TreeExpansionPath>();
-  private readonly expandedPathVersions = new Map<string, number>();
+  private readonly expandedPaths = new Map<string, ExpandedPath>();
   private readonly collapsedPathOperations = new Map<string, CollapsedPathOperation>();
   private readonly pendingCollapsedElements = new Map<WorkbenchTreeElement, number>();
   private readonly elementOperationVersions = new WeakMap<WorkbenchTreeElement, number>();
@@ -54,7 +56,7 @@ export class TreeExpansionState implements vscode.Disposable {
   }
 
   snapshot(): TreeExpansionPath[] {
-    return Array.from(this.expandedPaths.values()).map((path) => [...path]);
+    return Array.from(this.expandedPaths.values(), ({ path }) => [...path]);
   }
 
   async restore(paths: TreeExpansionPath[]): Promise<void> {
@@ -91,15 +93,14 @@ export class TreeExpansionState implements vscode.Disposable {
   ): Promise<void> {
     for (const path of sortedPaths) {
       const key = this.buildKey(path);
-      const currentVersion = this.expandedPathVersions.get(key) ?? 0;
+      const currentVersion = this.expandedPaths.get(key)?.operationVersion ?? 0;
       if (
         currentVersion > operationVersion ||
         this.hasNewerCollapsedPrefix(path, operationVersion)
       ) {
         continue;
       }
-      this.expandedPaths.set(key, path);
-      this.expandedPathVersions.set(key, operationVersion);
+      this.expandedPaths.set(key, { path, operationVersion });
       const outcome = await this.resolvePathWithRetry(path, index);
       if (!outcome.element) {
         if (!outcome.wasPending) {
@@ -108,7 +109,7 @@ export class TreeExpansionState implements vscode.Disposable {
         continue;
       }
       if (
-        this.expandedPathVersions.get(key) !== operationVersion ||
+        this.expandedPaths.get(key)?.operationVersion !== operationVersion ||
         this.findNewerCollapsedElement(path, operationVersion, outcome.element) !== undefined
       ) {
         this.clearRestoredPath(key, operationVersion);
@@ -145,8 +146,7 @@ export class TreeExpansionState implements vscode.Disposable {
         return;
       }
       const key = this.buildKey(path);
-      this.expandedPaths.set(key, path);
-      this.expandedPathVersions.set(key, operationVersion);
+      this.expandedPaths.set(key, { path, operationVersion });
     } finally {
       this.endOperation(operationVersion);
     }
@@ -156,10 +156,9 @@ export class TreeExpansionState implements vscode.Disposable {
     const operationVersion = this.startElementOperation(element);
     this.pendingCollapsedElements.set(element, operationVersion);
     if (typeof element.id === "string") {
-      for (const [key, storedPath] of this.expandedPaths) {
-        if (storedPath.includes(element.id)) {
+      for (const [key, expanded] of this.expandedPaths) {
+        if (expanded.path.includes(element.id)) {
           this.expandedPaths.delete(key);
-          this.expandedPathVersions.delete(key);
         }
       }
     }
@@ -173,11 +172,9 @@ export class TreeExpansionState implements vscode.Disposable {
         path: [...path],
         element
       });
-      for (const [key, storedPath] of this.expandedPaths) {
-        const expandedVersion = this.expandedPathVersions.get(key) ?? 0;
-        if (expandedVersion < operationVersion && isPathPrefix(path, storedPath)) {
+      for (const [key, expanded] of this.expandedPaths) {
+        if (expanded.operationVersion < operationVersion && isPathPrefix(path, expanded.path)) {
           this.expandedPaths.delete(key);
-          this.expandedPathVersions.delete(key);
         }
       }
     } finally {
@@ -203,7 +200,7 @@ export class TreeExpansionState implements vscode.Disposable {
     for (const [key, collapsed] of this.collapsedPathOperations) {
       if (
         collapsed.operationVersion <= oldestInFlightVersion ||
-        (this.expandedPathVersions.get(key) ?? 0) > collapsed.operationVersion
+        (this.expandedPaths.get(key)?.operationVersion ?? 0) > collapsed.operationVersion
       ) {
         this.collapsedPathOperations.delete(key);
       }
@@ -241,11 +238,10 @@ export class TreeExpansionState implements vscode.Disposable {
   }
 
   private clearRestoredPath(key: string, operationVersion: number): void {
-    if (this.expandedPathVersions.get(key) !== operationVersion) {
+    if (this.expandedPaths.get(key)?.operationVersion !== operationVersion) {
       return;
     }
     this.expandedPaths.delete(key);
-    this.expandedPathVersions.delete(key);
   }
 
   private async buildCurrentExpansionPath(

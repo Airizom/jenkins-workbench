@@ -8,7 +8,7 @@ import type {
 } from "../ActivityTypes";
 import type { ActivityCollector, ActivitySnapshot } from "../activity/ActivityCollector";
 import { JobTreeItem } from "../items/TreeJobItems";
-import { ActivityFolderTreeItem, ActivityGroupTreeItem } from "../items/TreeRootItems";
+import { type ActivityFolderTreeItem, ActivityGroupTreeItem } from "../items/TreeRootItems";
 import type { WorkbenchTreeElement } from "../items/WorkbenchTreeElement";
 import { ROOT_TREE_JOB_SCOPE } from "../TreeJobScope";
 import { TreeActivityCache } from "./TreeActivityCache";
@@ -53,25 +53,12 @@ export class TreeActivityChildrenLoader {
 
   async loadActivityGroups(
     folder: ActivityFolderTreeItem,
-    isCurrentLoad: () => boolean = () => true,
-    onError?: (error: unknown) => void
+    isCurrentLoad: () => boolean = () => true
   ): Promise<WorkbenchTreeElement[]> {
     try {
-      const environment = folder.environment;
-      const key = buildScopedEnvironmentKey(environment);
-      const pending = this.loads.get(key);
-      if (pending?.current()) return await pending.promise;
-      const changes = new Map<string, boolean>();
-      const promise = this.collectActivity(environment, isCurrentLoad, changes);
-      this.loads.set(key, { current: isCurrentLoad, changes, promise });
-      try {
-        return await promise;
-      } finally {
-        if (this.loads.get(key)?.promise === promise) this.loads.delete(key);
-      }
+      return await this.loadActivity(folder.environment, isCurrentLoad);
     } catch (error) {
-      onError?.(error);
-      return [this.placeholders.createErrorPlaceholder("Unable to load activity.", error)];
+      return this.activityErrorRows(error);
     }
   }
 
@@ -84,19 +71,13 @@ export class TreeActivityChildrenLoader {
       return cached;
     }
 
-    const failures: unknown[] = [];
-    await this.loadActivityGroups(
-      new ActivityFolderTreeItem(groupItem.environment),
-      isCurrentLoad,
-      (error) => {
-        failures.push(error);
-      }
-    );
+    try {
+      await this.loadActivity(groupItem.environment, isCurrentLoad);
+    } catch (error) {
+      return isCurrentLoad() ? this.activityErrorRows(error) : [];
+    }
     if (!isCurrentLoad()) {
       return [];
-    }
-    if (failures.length > 0) {
-      return [this.placeholders.createErrorPlaceholder("Unable to load activity.", failures[0])];
     }
     return (
       this.activityCache.getGroupChildren(groupItem.environment, groupItem.group) ?? [
@@ -150,6 +131,27 @@ export class TreeActivityChildrenLoader {
     const updated = this.present(environment, state.snapshot, next, state.jobUrls);
     this.activityCache.setRootChildren(environment, updated);
     this.notifyActivity(environment, next.summary);
+  }
+
+  private activityErrorRows(error: unknown): WorkbenchTreeElement[] {
+    return [this.placeholders.createErrorPlaceholder("Unable to load activity.", error)];
+  }
+
+  private async loadActivity(
+    environment: JenkinsEnvironmentRef,
+    isCurrentLoad: () => boolean
+  ): Promise<WorkbenchTreeElement[]> {
+    const key = buildScopedEnvironmentKey(environment);
+    const pending = this.loads.get(key);
+    if (pending?.current()) return pending.promise;
+    const changes = new Map<string, boolean>();
+    const promise = this.collectActivity(environment, isCurrentLoad, changes);
+    this.loads.set(key, { current: isCurrentLoad, changes, promise });
+    try {
+      return await promise;
+    } finally {
+      if (this.loads.get(key)?.promise === promise) this.loads.delete(key);
+    }
   }
 
   private async collectActivity(

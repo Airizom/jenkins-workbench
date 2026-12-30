@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { normalizeJenkinsUrl } from "../src/environments/EnvironmentUrlValidation";
 import {
   parseEnvironmentAuthHint,
   parseEnvironmentDeclarations,
@@ -27,6 +28,16 @@ describe("declared environment ids", () => {
 });
 
 describe("parseEnvironmentDeclarations", () => {
+  it.each([
+    ["https://CI.example", "https://ci.example/"],
+    ["https://ci.example/team/jenkins", "https://ci.example/team/jenkins/"],
+    ["https://ci.example/team/jenkins/", "https://ci.example/team/jenkins/"]
+  ])("normalizes %s consistently with string input", (url, expected) => {
+    const { valid } = parseEnvironmentDeclarations([{ id: "ci", url }]);
+    expect(valid[0]?.url).toBe(expected);
+    expect(normalizeJenkinsUrl(url)).toBe(expected);
+  });
+
   it("normalizes valid declarations", () => {
     const result = parseEnvironmentDeclarations([
       {

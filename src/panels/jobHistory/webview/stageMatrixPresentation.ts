@@ -3,6 +3,8 @@ import type { StageCell, StageColumn, StageOutcome } from "../../../history/Stag
 import type { StageMatrix } from "../shared/StageHistoryContracts";
 import { formatHistoryTimestamp } from "./historyPresentation";
 
+const MIN_EARLIER_TIMINGS = 3;
+
 export const stageLabels: Record<StageOutcome, string> = {
   success: "Success",
   failure: "Failed",
@@ -25,7 +27,7 @@ function describeTiming(cell: StageCell, details: string[]): void {
     if (cell.regression) details.push("Significant slowdown");
   } else if (cell.baselineCount !== undefined)
     details.push(
-      `Insufficient history for regression detection (${cell.baselineCount} of 3 earlier timings)`
+      `Insufficient history for regression detection (${cell.baselineCount} of ${MIN_EARLIER_TIMINGS} earlier timings)`
     );
   else if (
     ["success", "failure", "unstable"].includes(cell.status) &&
@@ -68,7 +70,8 @@ export function stageSummary(column: StageColumn): string {
   if (column.unstable) summary.push(`${column.unstable} unstable`);
   if (column.intermittent) summary.push("Intermittent failure");
   if (column.regressions) summary.push(`${column.regressions} significant slowdowns`);
-  if (column.durationCount < 4) summary.push("Regression detection needs three earlier timings");
+  if (column.durationCount < MIN_EARLIER_TIMINGS + 1)
+    summary.push(`Regression detection needs ${MIN_EARLIER_TIMINGS} earlier timings`);
   return summary.join(" · ");
 }
 

@@ -33,6 +33,24 @@ export function rejectOversizedResponse(
   return Promise.reject(new JenkinsMaxBytesError(maxBytes, statusCode));
 }
 
+export function createBoundedChunkHandler(
+  statusCode: number,
+  maxBytes: number | undefined,
+  onExceeded: (error: JenkinsMaxBytesError) => void,
+  onChunk?: (buffer: Buffer) => void
+): (chunk: Buffer | string) => void {
+  let receivedBytes = 0;
+  return (chunk) => {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    receivedBytes += buffer.length;
+    if (maxBytes !== undefined && receivedBytes > maxBytes) {
+      onExceeded(new JenkinsMaxBytesError(maxBytes, statusCode));
+      return;
+    }
+    onChunk?.(buffer);
+  };
+}
+
 interface BoundedResponseSink<T> {
   write(chunk: Buffer): void;
   /** Returns the collected body once the response ends. */
@@ -54,17 +72,11 @@ function collectBoundedResponse<T>(
   }
 
   return new Promise((resolve, reject) => {
-    let receivedBytes = 0;
-    response.on("data", (chunk) => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      receivedBytes += buffer.length;
-      if (maxBytes !== undefined && receivedBytes > maxBytes) {
-        reject(new JenkinsMaxBytesError(maxBytes, statusCode));
-        response.destroy();
-        return;
-      }
-      sink.write(buffer);
-    });
+    const onExceeded = (error: JenkinsMaxBytesError) => {
+      reject(error);
+      response.destroy();
+    };
+    response.on("data", createBoundedChunkHandler(statusCode, maxBytes, onExceeded, sink.write));
     response.on("end", () => {
       resolve(sink.finish());
     });

@@ -61,6 +61,41 @@ function resolver(resolutions: Record<string, vscodeStub.Uri | undefined>) {
 }
 
 describe("build diagnostic aggregation", () => {
+  it("formats only the first five mixed insights in log order", async () => {
+    const diagnostics = [6, 5, 4, 3, 2, 1].map((logLine) =>
+      raw({
+        logLine,
+        rawPath: logLine % 2 ? "src/a.ts" : "missing.ts",
+        message: String(logLine)
+      })
+    );
+    const readSource = vi.fn(() => "build");
+    Object.defineProperty(diagnostics[0], "source", { get: readSource });
+
+    const { viewModel, targets } = await aggregateAndPublishBuildDiagnostics({
+      collection: new DiagnosticCollection() as never,
+      pathResolver: resolver({ "src/a.ts": vscodeStub.Uri.file("/repo/src/a.ts") }) as never,
+      repositoryUri: vscodeStub.Uri.file("/repo") as never,
+      profile: AUTOMATIC_DIAGNOSTIC_PROFILE,
+      diagnostics,
+      maxProblems: 10,
+      generation: 1,
+      buildUrl: "https://jenkins.example/job/app/12/",
+      buildIdentity: "Jenkins app #12",
+      truncated: false
+    });
+
+    assert.equal(readSource.mock.calls.length, 0);
+    assert.deepEqual(
+      viewModel.items.map((item) => item.message),
+      ["1", "2", "3", "4", "5"]
+    );
+    assert.deepEqual(
+      viewModel.items.map(({ targetId }) => targetId && targets.get(targetId)?.logLine),
+      [1, undefined, 3, undefined, 5]
+    );
+  });
+
   it("publishes resolved diagnostics when another path resolution fails", async () => {
     const collection = new DiagnosticCollection();
     const validUri = vscodeStub.Uri.file("/repo/src/a.ts");
@@ -116,8 +151,8 @@ describe("build diagnostic aggregation", () => {
         logLine: 1,
         sequence: 1
       }),
-      raw({ message: "error second in log", logLine: 2, sequence: 2, code: "E1" }),
       raw({ message: "error second in log", logLine: 3, sequence: 3, code: "E1" }),
+      raw({ message: "error second in log", logLine: 2, sequence: 2, code: "E1" }),
       raw({
         rawPath: "src/c.ts",
         severity: "information",
@@ -141,6 +176,10 @@ describe("build diagnostic aggregation", () => {
     });
 
     assert.equal(snapshot.viewModel.resolvedCount, 3);
+    assert.deepEqual(
+      snapshot.resolvedReferences.map((ref) => ref.logLine),
+      [2, 3, 1, 4]
+    );
     assert.equal(snapshot.viewModel.omittedCount, 1);
     assert.deepEqual(
       [
@@ -154,10 +193,45 @@ describe("build diagnostic aggregation", () => {
       snapshot.viewModel.items.map((item) => item.message),
       ["warning first in log", "error second in log", "info third"]
     );
+    assert.equal(snapshot.viewModel.items[1].targetId, snapshot.resolvedReferences[0].targetId);
     assert.equal(collection.entries.size, 2);
     const published = [...collection.entries.values()].flat();
     assert.ok(published.some((diagnostic) => diagnostic.code === "E1"));
     assert.ok(published.every((diagnostic) => diagnostic.source?.includes("Jenkins app #12")));
+  });
+
+  it("formats only the first five mixed insights in log order", async () => {
+    const diagnostics = [6, 5, 4, 3, 2, 1].map((line) =>
+      raw({ line, logLine: line, rawPath: line % 2 ? "src/a.ts" : "src/missing.ts" })
+    );
+    const readSource = vi.fn(() => "build");
+    Object.defineProperty(diagnostics[0], "source", { get: readSource });
+
+    const snapshot = await aggregateAndPublishBuildDiagnostics({
+      collection: new DiagnosticCollection() as never,
+      pathResolver: resolver({ "src/a.ts": vscodeStub.Uri.file("/repo/src/a.ts") }) as never,
+      repositoryUri: vscodeStub.Uri.file("/repo") as never,
+      profile: AUTOMATIC_DIAGNOSTIC_PROFILE,
+      diagnostics,
+      maxProblems: 10,
+      generation: 1,
+      buildUrl: "https://jenkins.example/job/app/12/",
+      buildIdentity: "Jenkins app #12",
+      truncated: false
+    });
+
+    assert.equal(readSource.mock.calls.length, 0);
+    const [first, third, fifth] = snapshot.resolvedReferences;
+    assert.deepEqual(
+      snapshot.viewModel.items.map(({ locationLabel, targetId }) => [locationLabel, targetId]),
+      [
+        ["a.ts:1:1", first.targetId],
+        ["src/missing.ts:2:1", undefined],
+        ["a.ts:3:1", third.targetId],
+        ["src/missing.ts:4:1", undefined],
+        ["a.ts:5:1", fifth.targetId]
+      ]
+    );
   });
 
   it("enforces the configured maxProblems ceiling for publication", async () => {
@@ -503,6 +577,7 @@ describe("build diagnostic aggregation", () => {
     });
 
     assert.equal(snapshot.viewModel.unresolvedCount, 1);
+    assert.equal(snapshot.viewModel.items[0].locationLabel, "/agent/src/missing.ts:3");
     assert.equal(snapshot.viewModel.errorCount, 1);
   });
 });

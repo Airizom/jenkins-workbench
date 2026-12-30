@@ -123,6 +123,35 @@ describe("buildInitialState", () => {
       const appended = buildDetailsReducer(state, { type: "appendConsoleHtml", html: "hello" });
       assert.equal(appended.consoleHtmlModel?.text, "ohello");
       assert.equal(appended.consoleTruncated, true);
+      assert.equal(state.consoleTruncated, false);
+
+      const replace = { type: "setConsoleHtml", html: "hello", truncated: false } as const;
+      assert.equal(buildDetailsReducer(appended, replace).consoleTruncated, false);
+      const short = buildInitialState({ ...state, consoleHtml: "hello", consoleMaxChars: 3 });
+      for (const result of [short, buildDetailsReducer(short, replace)]) {
+        assert.equal(result.consoleHtmlModel?.text, "llo");
+        assert.equal(result.consoleTruncated, true);
+      }
+      const continued = buildDetailsReducer(
+        { ...short, consoleMaxChars: 10 },
+        { type: "appendConsoleHtml", html: "hello" }
+      );
+      assert.equal(continued.consoleHtmlModel?.text, "llohello");
+      assert.equal(continued.consoleTruncated, true);
+
+      const node = buildDetailsReducer(state, {
+        type: "setPipelineNodeLog",
+        log: { ...state.pipelineNodeLog, target: { key: "1", kind: "step", name: "Test" } }
+      });
+      const chunk = { type: "appendPipelineNodeLogHtml", targetKey: "1", html: "hello" } as const;
+      const first = buildDetailsReducer(node, chunk);
+      assert.equal(first.pipelineNodeLog.truncated, false);
+      const second = buildDetailsReducer(first, chunk);
+      assert.equal(second.pipelineNodeLogHtmlModel?.text, "ohello");
+      assert.equal(second.pipelineNodeLog.truncated, true);
+      const unlimited = buildDetailsReducer({ ...second, consoleMaxChars: 0 }, chunk);
+      assert.equal(unlimited.pipelineNodeLog.text, "ohellohello");
+      assert.equal(unlimited.pipelineNodeLog.truncated, true);
     } finally {
       globalThis.DOMParser = originalDOMParser;
       globalThis.Node = originalNode;

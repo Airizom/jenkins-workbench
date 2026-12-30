@@ -54,10 +54,14 @@ export class DefaultTestSourceFileMatchStrategy implements TestSourceFileMatchSt
     }
 
     const expectedPath = className.replace(/\./g, "/").toLowerCase();
+    const preferredPathScores = settings.preferredPathScores.map(({ fragment, score }) => ({
+      fragment: fragment.toLowerCase(),
+      score
+    }));
     return Array.from(matches.values(), (uri) => ({
       uri,
       score:
-        scoreCandidate(uri, expectedPath, settings.preferredPathScores) +
+        scoreCandidate(uri, expectedPath, preferredPathScores) +
         (sourcePath && uri.path.endsWith(`/${sourcePath}`) ? 200 : 0),
       fsPath: uri.fsPath
     }))
@@ -115,7 +119,7 @@ function scoreCandidate(
   const expectedSuffix = `${expectedPath}.${getExtension(uri)}`;
   let score = normalizedPath.endsWith(expectedSuffix) ? 100 : 0;
   for (const preference of preferredPathScores) {
-    if (normalizedPath.includes(preference.fragment.toLowerCase())) {
+    if (normalizedPath.includes(preference.fragment)) {
       score += preference.score;
     }
   }

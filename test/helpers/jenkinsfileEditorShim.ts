@@ -24,7 +24,7 @@ class TestSnippetString {
   constructor(public value = "") {}
 
   appendText(text: string): this {
-    this.value += text;
+    this.value += text.replaceAll("$", "\\$$");
     return this;
   }
 

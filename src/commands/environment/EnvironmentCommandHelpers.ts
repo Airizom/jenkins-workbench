@@ -3,6 +3,7 @@ import { formatError } from "../../formatters/ErrorFormatters";
 import { formatScopeLabel } from "../../formatters/ScopeFormatters";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import type { JenkinsAuthConfig } from "../../jenkins/types";
+import { rebaseEnvironmentUrl } from "../../jenkins/urls";
 import type {
   EnvironmentScope,
   JenkinsEnvironment,
@@ -21,6 +22,16 @@ type EnvironmentTarget = {
 
 export const INVALID_URL_MESSAGE =
   "Invalid Jenkins URL. Enter an HTTP or HTTPS base URL without embedded credentials, query parameters, or fragments. Configure credentials using the authentication prompts.";
+
+/**
+ * A sign-in URL saved under one of the environment's previous URLs would sign in to the old
+ * server, so move it onto the current URL. Sign-in URLs elsewhere (an identity provider) stay.
+ */
+export function resolveStoredLoginUrl(loginUrl: string, environment: JenkinsEnvironment): string {
+  return (
+    rebaseEnvironmentUrl(loginUrl, environment.previousUrls ?? [], environment.url) ?? loginUrl
+  );
+}
 
 export function redactJenkinsUrl(url: string): string | undefined {
   try {

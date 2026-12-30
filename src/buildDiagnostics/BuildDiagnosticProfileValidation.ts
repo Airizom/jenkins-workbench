@@ -41,11 +41,7 @@ export function readOptionalBoundedString(
   maxLength: number
 ): string | undefined {
   const normalized = readOptionalString(value, issuePath, issues);
-  if (normalized && normalized.length > maxLength) {
-    addIssue(issues, issuePath, `Value must contain at most ${maxLength} characters.`);
-    return undefined;
-  }
-  return normalized;
+  return validateStringLength(normalized, issuePath, issues, maxLength);
 }
 
 export function readRequiredBoundedString(
@@ -55,6 +51,15 @@ export function readRequiredBoundedString(
   maxLength: number
 ): string | undefined {
   const normalized = readRequiredString(value, issuePath, issues);
+  return validateStringLength(normalized, issuePath, issues, maxLength);
+}
+
+function validateStringLength(
+  normalized: string | undefined,
+  issuePath: string,
+  issues: DiagnosticProfileValidationIssue[],
+  maxLength: number
+): string | undefined {
   if (normalized && normalized.length > maxLength) {
     addIssue(issues, issuePath, `Value must contain at most ${maxLength} characters.`);
     return undefined;

@@ -73,8 +73,7 @@ export function useConsoleSearch(consoleText: string, shortcutsEnabled = true): 
   );
   const isSearchActive = searchQuery.length > 0 && !consoleSearchState.error;
   const matchCount = consoleSearchState.matches.length;
-  const showSearchToolbar =
-    searchVisible || searchQuery.length > 0 || Boolean(consoleSearchState.error);
+  const showSearchToolbar = searchVisible || Boolean(consoleSearchState.error);
 
   useEffect(() => {
     setActiveMatchIndex((prev) => {
@@ -94,7 +93,7 @@ export function useConsoleSearch(consoleText: string, shortcutsEnabled = true): 
     }
     const handleKeyDown = createConsoleSearchKeyDownHandler({
       openSearchToolbar,
-      canCloseSearch: searchVisible || searchQuery.length > 0,
+      canCloseSearch: searchVisible,
       onCloseSearch: () => {
         const toolbar = searchToolbarRef.current;
         const hadFocus = Boolean(toolbar?.contains(document.activeElement));
@@ -107,7 +106,7 @@ export function useConsoleSearch(consoleText: string, shortcutsEnabled = true): 
     });
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [focusSearchToggle, openSearchToolbar, searchQuery, searchVisible, shortcutsEnabled]);
+  }, [focusSearchToggle, openSearchToolbar, searchVisible, shortcutsEnabled]);
 
   // Streamed text deliberately does not re-scroll: only a new active match,
   // query, or mode moves the viewport.
@@ -148,12 +147,6 @@ export function useConsoleSearch(consoleText: string, shortcutsEnabled = true): 
   const handleClearSearch = () => {
     setSearchQuery("");
     setActiveMatchIndex(-1);
-    // An opened toolbar stays visible after Clear, so keep typing in it;
-    // otherwise the toolbar hides with the query.
-    if (!searchVisible) {
-      focusSearchToggle();
-      return;
-    }
     requestAnimationFrame(() => {
       searchInputRef.current?.focus();
     });

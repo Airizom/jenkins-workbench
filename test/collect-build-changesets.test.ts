@@ -16,6 +16,23 @@ function changesetItem(
 }
 
 describe("collectBuildChangesets", () => {
+  it("preserves order and ID-less repeats while deduping commits across both fields", () => {
+    const first = changesetItem("abc", "First", "Ada");
+    const anonymous = changesetItem(undefined, "No ID", "Ada");
+    const result = collectBuildChangesets({
+      changeSet: { items: [first, anonymous] },
+      changeSets: [
+        { items: [first, changesetItem("def", "Second", "Ada")] },
+        { items: [anonymous] }
+      ]
+    });
+
+    assert.deepEqual(
+      result.map((item) => item.message),
+      ["First", "No ID", "Second", "No ID"]
+    );
+  });
+
   it("dedupes exact duplicate items in a single change set", () => {
     const item = changesetItem("abc123", "Update pipeline", "Ada Lovelace");
 

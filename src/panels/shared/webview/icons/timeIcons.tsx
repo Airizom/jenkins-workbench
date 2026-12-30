@@ -1,4 +1,4 @@
-import { IconBase } from "./IconBase";
+import { IconBase, MUTED_ICON_CLASS_NAME } from "./IconBase";
 import type { IconProps } from "./types";
 export function ClockIcon(props: IconProps) {
   return (
@@ -20,7 +20,7 @@ export function CalendarIcon(props: IconProps) {
 }
 export function StatusIcon(props: IconProps) {
   return (
-    <IconBase defaultClassName="h-4 w-4 text-muted-foreground" {...props}>
+    <IconBase defaultClassName={MUTED_ICON_CLASS_NAME} {...props}>
       <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
     </IconBase>
   );

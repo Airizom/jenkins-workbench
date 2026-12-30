@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
 import type { JenkinsBuild } from "../src/jenkins/JenkinsClient";
-import { formatBuildDescription, formatJobDescription } from "../src/tree/formatters";
+import { buildIcon, formatBuildDescription, formatJobDescription } from "../src/tree/formatters";
 
 describe("formatJobDescription", () => {
   it("describes a disabled job when no status is available", () => {
@@ -24,6 +24,26 @@ describe("formatJobDescription status noise", () => {
 
   it("keeps statuses that need attention", () => {
     assert.equal(formatJobDescription({ status: "Failed", isPinned: true }), "Failed • Pinned");
+  });
+});
+
+describe("buildIcon", () => {
+  it.each([
+    ["FAILURE", false, "error"],
+    ["NOT_BUILT", false, "circle-outline"],
+    ["UNKNOWN", false, "symbol-misc"],
+    ["SUCCESS", true, "sync~spin"],
+    ["SUCCESS", false, "check"],
+    ["UNSTABLE", false, "warning"],
+    ["ABORTED", false, "circle-slash"]
+  ] as const)("maps %s (building=%s) to %s", (result, building, expected) => {
+    const icon = buildIcon({
+      number: 1,
+      url: "https://jenkins.example/job/a/1/",
+      result,
+      building
+    });
+    assert.equal(icon.id, expected);
   });
 });
 

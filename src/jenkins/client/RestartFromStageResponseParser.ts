@@ -118,19 +118,13 @@ export class RestartFromStageResponseParser {
     if (!Array.isArray(value)) {
       return [];
     }
-    const stages: string[] = [];
-    const seen = new Set<string>();
+    const stages = new Set<string>();
     for (const entry of value) {
-      if (typeof entry !== "string") {
-        continue;
+      if (typeof entry === "string" && entry.trim().length > 0) {
+        stages.add(entry);
       }
-      if (entry.trim().length === 0 || seen.has(entry)) {
-        continue;
-      }
-      seen.add(entry);
-      stages.push(entry);
     }
-    return stages;
+    return Array.from(stages);
   }
 
   private asRecord(value: unknown): Record<string, unknown> | undefined {

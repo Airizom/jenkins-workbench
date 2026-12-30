@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import type { EnvironmentDiagnosticsReport } from "../src/environmentDiagnostics/EnvironmentDiagnosticsContracts";
+import { classifyProbeOutcome } from "../src/environmentDiagnostics/EnvironmentDiagnosticsProbeClassification";
 import { formatEnvironmentDiagnosticsReport } from "../src/environmentDiagnostics/EnvironmentDiagnosticsReport";
 import { EnvironmentDiagnosticsService } from "../src/environmentDiagnostics/EnvironmentDiagnosticsService";
 import type {
@@ -76,6 +77,24 @@ async function run(options: Parameters<typeof setup>[0] = {}) {
 }
 
 describe("environment diagnostics", () => {
+  it.each([
+    [responses.authentication, "authenticated"],
+    ['{"authenticated":false,"anonymous":true,"name":"anonymous"}', "anonymous"],
+    ['{"authenticated":false,"anonymous":false,"name":"user"}', "identityUnverified"],
+    ['{"authenticated":true,"anonymous":false}', "unexpectedResponse"],
+    ["{", "unexpectedResponse"]
+  ])("parses identity payload %s once", (text, code) => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const auth = { sso: false, hasCredentials: false, secrets: [] };
+      const check = classifyProbeOutcome("authentication", { response: response(text) }, auth);
+      assert.equal(check.code, code);
+      assert.equal(parse.mock.calls.length, 1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("verifies an empty Jenkins instance and publishes independent immutable snapshots", async () => {
     const { report, probe, updates } = await run();
     assert.equal(report.runId, 7);
@@ -257,7 +276,8 @@ describe("environment diagnostics", () => {
       probe: async (id) => {
         active += 1;
         peak = Math.max(peak, active);
-        await new Promise((resolve) => setImmediate(resolve));
+        // Let nodes finish before queue to exercise out-of-order completion.
+        if (id !== "nodes") await new Promise((resolve) => setImmediate(resolve));
         active -= 1;
         return response(responses[id]);
       }
@@ -392,6 +412,26 @@ describe("environment diagnostics", () => {
       /Run state: running/
     );
     assert.match(formatEnvironmentDiagnosticsReport(partial, environment), /Run state: partial/);
+  });
+
+  it("redacts embedded secrets from identities and versions", async () => {
+    const { report } = await run({
+      auth: { type: "cookie", cookie: "session=velop; other=479" }
+    });
+    assert.equal(report.jenkinsVersion, undefined);
+    assert.equal(
+      report.checks.find((check) => check.id === "authentication")?.summary,
+      "Jenkins reports an authenticated identity."
+    );
+  });
+
+  it("keeps permitted identities and versions when a cookie value is empty", async () => {
+    const { report } = await run({ auth: { type: "cookie", cookie: "session=private; other=" } });
+    assert.equal(report.jenkinsVersion, "2.479.1");
+    assert.equal(
+      report.checks.find((check) => check.id === "authentication")?.summary,
+      "Authenticated as developer."
+    );
   });
 
   it("copies allowlisted evidence without tokens, crumb values, or echoed secret identities", async () => {

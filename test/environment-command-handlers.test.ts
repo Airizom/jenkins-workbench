@@ -225,6 +225,18 @@ describe("addEnvironment", () => {
     assert.doesNotMatch(errorMessages[0], /private-server-error/);
   });
 
+  it("silently skips diagnostics when the offered environment is gone", async () => {
+    const { offerEnvironmentDiagnostics } = await import(
+      "../src/commands/environment/EnvironmentDiagnosticsOffer"
+    );
+    const store = new EnvironmentStore(createExtensionContext());
+    infoMessageResponse = "Test Connection";
+    const show = vi.fn();
+    await offerEnvironmentDiagnostics(store, "workspace", "removed", { diagnostics: { show } });
+    assert.equal(show.mock.calls.length, 0);
+    assert.deepEqual(warningMessages, []);
+  });
+
   it("does not start diagnostics when its offer is dismissed", async () => {
     const store = new EnvironmentStore(createExtensionContext());
     const show = vi.fn(async () => undefined);
@@ -366,7 +378,10 @@ describe("addEnvironment display name", () => {
 });
 
 describe("signInWithBrowserSso", () => {
-  it("uses current storage and rebases a previous Jenkins sign-in URL", async () => {
+  it.each([
+    ["https://old.example/__sso/login", "https://current.example/__sso/login"],
+    ["https://login.example/custom", "https://login.example/custom"]
+  ])("uses current storage to resolve %s", async (loginUrl, expected) => {
     const store = new EnvironmentStore(createExtensionContext());
     await store.addEnvironment("workspace", {
       id: "env-1",
@@ -375,7 +390,7 @@ describe("signInWithBrowserSso", () => {
     });
     const config: JenkinsAuthConfig = {
       type: "sso",
-      loginUrl: "https://old.example/__sso/login",
+      loginUrl,
       headers: { Cookie: "session=old" }
     };
     await store.setAuthConfig("workspace", "env-1", config);
@@ -394,7 +409,7 @@ describe("signInWithBrowserSso", () => {
     );
     assert.equal(changed, true);
     assert.equal(authenticate.mock.calls[0][0].environmentUrl, "https://current.example/");
-    assert.equal(authenticate.mock.calls[0][0].loginUrl, "https://current.example/__sso/login");
+    assert.equal(authenticate.mock.calls[0][0].loginUrl, expected);
   });
 
   it("rejects a sign-in completed after the environment URL changed", async () => {
@@ -527,6 +542,11 @@ describe("signInWithBrowserSso", () => {
       fullEnvironmentRefresh.mockClear();
       finish(auth("pending"));
       await first;
+      if (change === "removed") {
+        assert.deepEqual(warningMessages, [
+          "The environment was removed or its URL changed while signing in. Try again."
+        ]);
+      }
       assert.deepEqual(
         await store.getAuthConfig(target.scope, target.environmentId),
         change === "removed" ? undefined : auth(change === "unchanged" ? "pending" : "newer")
@@ -851,16 +871,20 @@ describe("editEnvironment", () => {
 
     it("returns false and leaves settings intact when recovery is cancelled", async () => {
       const { dependencies, target, events } = await createFixture();
+      const getAuthConfig = vi.spyOn(dependencies.store, "getAuthConfig");
       authModeResponse = undefined;
       assert.equal(
         await recoverEnvironmentConnection(dependencies, "editCredentials", target),
         false
       );
+      assert.equal(getAuthConfig.mock.calls.length, 1);
+      getAuthConfig.mockClear();
       assert.deepEqual(events, []);
       jenkinsUrlInput = undefined;
       assert.equal(await recoverEnvironmentConnection(dependencies, "editUrl", target), false);
       tlsResponse = undefined;
       assert.equal(await recoverEnvironmentConnection(dependencies, "tlsSettings", target), false);
+      assert.equal(getAuthConfig.mock.calls.length, 0);
     });
 
     it("resolves the current URL before targeted URL recovery", async () => {
@@ -1183,7 +1207,10 @@ describe("editEnvironment", () => {
 
     it("passes the stored SSO login URL and current config to the authenticator", async () => {
       const current = sso("session=old");
-      const { dependencies, authenticate, store, target } = await createFixture({ auth: current });
+      const { dependencies, authenticate, store, target } = await createFixture({
+        environment: { previousUrls: ["https://old.example/"] },
+        auth: current
+      });
       authModeResponse = "sso";
       browserSsoLoginUrl = "https://login.example/custom";
       authenticate.mockImplementation(async () => sso("session=new"));

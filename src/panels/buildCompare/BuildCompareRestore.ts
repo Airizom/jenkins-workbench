@@ -99,6 +99,22 @@ function historyRoutes(
   return routes;
 }
 
+function verifiedHistoryOwnerUrl(
+  base: string,
+  allowed: { ownerUrl: string; baselineUrl: string } | undefined,
+  expectedOwner: string,
+  expectedBaseline: string
+) {
+  if (
+    allowed &&
+    historyOwnerIdentity(base, allowed.ownerUrl, "reported") === expectedOwner &&
+    historyOwnerIdentity(base, allowed.baselineUrl, "reported") === expectedBaseline
+  ) {
+    return allowed.ownerUrl;
+  }
+  return undefined;
+}
+
 async function resolveSavedHistoryJob(
   environment: JenkinsEnvironmentRef,
   historyJobUrl: string | undefined,
@@ -111,13 +127,8 @@ async function resolveSavedHistoryJob(
   for (const [route, { identity, expected }] of routes) {
     const allowed = await resolveHistoryJob(environment, route, expected);
     if (!current()) return;
-    if (
-      allowed &&
-      historyOwnerIdentity(environment.url, allowed.ownerUrl, "reported") === identity &&
-      historyOwnerIdentity(environment.url, allowed.baselineUrl, "reported") === expected
-    ) {
-      return allowed.ownerUrl;
-    }
+    const ownerUrl = verifiedHistoryOwnerUrl(environment.url, allowed, identity, expected);
+    if (ownerUrl !== undefined) return ownerUrl;
   }
   return undefined;
 }
@@ -189,13 +200,9 @@ export async function authorizeHistoryOwner(
   const expected = historyOwnerIdentity(pair.environment.url, pair.historyJobUrl, "reported");
   if (!expected) return false;
   const allowed = await resolver(pair.environment, owner, expected);
-  if (
-    !current() ||
-    !allowed ||
-    historyOwnerIdentity(pair.environment.url, allowed.ownerUrl, "reported") !== owner ||
-    historyOwnerIdentity(pair.environment.url, allowed.baselineUrl, "reported") !== expected
-  )
-    return false;
-  pair.historyJobUrl = allowed.ownerUrl;
+  if (!current()) return false;
+  const ownerUrl = verifiedHistoryOwnerUrl(pair.environment.url, allowed, owner, expected);
+  if (ownerUrl === undefined) return false;
+  pair.historyJobUrl = ownerUrl;
   return true;
 }

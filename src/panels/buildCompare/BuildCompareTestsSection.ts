@@ -105,7 +105,7 @@ function buildAvailableTestsSection(
         return;
       }
       const [target] = targetCases;
-      const item = buildSingleSideTestDiffItem(target, "added");
+      const item = buildTestDiffItem(undefined, target);
       // A test that first appears already failing is a regression in the target build.
       if (target.status === "failed") {
         newFailures.push({ ...item, addedInTarget: true });
@@ -118,7 +118,7 @@ function buildAvailableTestsSection(
         return;
       }
       const [baseline] = baselineCases;
-      removedTests.push(buildSingleSideTestDiffItem(baseline, "removed"));
+      removedTests.push(buildTestDiffItem(baseline, undefined));
     },
     onBoth: (key, baselineCases, targetCases) => {
       if (collectAmbiguous(key, baselineCases, targetCases)) {
@@ -126,6 +126,10 @@ function buildAvailableTestsSection(
       }
       const [baseline] = baselineCases;
       const [target] = targetCases;
+      if (baseline.status === target.status && target.status !== "failed") {
+        unchangedCount += 1;
+        return;
+      }
       const item = buildTestDiffItem(baseline, target);
       if (target.status === "failed" && baseline.status !== "failed") {
         newFailures.push(item);
@@ -133,8 +137,6 @@ function buildAvailableTestsSection(
         stillFailing.push(item);
       } else if (baseline.status === "failed" && target.status === "passed") {
         newPasses.push(item);
-      } else if (baseline.status === target.status) {
-        unchangedCount += 1;
       } else {
         otherChanges.push(item);
       }
@@ -239,37 +241,21 @@ function buildAmbiguousTestItem(
 }
 
 function buildTestDiffItem(
-  baseline: NormalizedTestCaseBase,
-  target: NormalizedTestCaseBase
+  ...[baseline, target]:
+    | [NormalizedTestCaseBase, undefined]
+    | [NormalizedTestCaseBase | undefined, NormalizedTestCaseBase]
 ): BuildCompareTestDiffItem {
+  const representative = target === undefined ? baseline : target;
   return {
-    key: baseline.key,
-    name: target.name,
-    className: target.className,
-    suiteName: target.suiteName,
-    baselineStatusLabel: baseline.statusLabel,
-    targetStatusLabel: target.statusLabel,
-    baselineStatusTone: testStatusToVisualTone(baseline.status),
-    targetStatusTone: testStatusToVisualTone(target.status),
-    baselineDurationLabel: baseline.durationLabel,
-    targetDurationLabel: target.durationLabel
-  };
-}
-
-function buildSingleSideTestDiffItem(
-  testCase: NormalizedTestCaseBase,
-  side: "added" | "removed"
-): BuildCompareTestDiffItem {
-  return {
-    key: testCase.key,
-    name: testCase.name,
-    className: testCase.className,
-    suiteName: testCase.suiteName,
-    baselineStatusLabel: side === "removed" ? testCase.statusLabel : undefined,
-    targetStatusLabel: side === "added" ? testCase.statusLabel : undefined,
-    baselineStatusTone: side === "removed" ? testStatusToVisualTone(testCase.status) : undefined,
-    targetStatusTone: side === "added" ? testStatusToVisualTone(testCase.status) : undefined,
-    baselineDurationLabel: side === "removed" ? testCase.durationLabel : undefined,
-    targetDurationLabel: side === "added" ? testCase.durationLabel : undefined
+    key: representative.key,
+    name: representative.name,
+    className: representative.className,
+    suiteName: representative.suiteName,
+    baselineStatusLabel: baseline?.statusLabel,
+    targetStatusLabel: target?.statusLabel,
+    baselineStatusTone: baseline && testStatusToVisualTone(baseline.status),
+    targetStatusTone: target && testStatusToVisualTone(target.status),
+    baselineDurationLabel: baseline?.durationLabel,
+    targetDurationLabel: target?.durationLabel
   };
 }

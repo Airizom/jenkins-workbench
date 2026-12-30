@@ -127,13 +127,11 @@ export class EnvironmentSettingsWriter {
         SCOPES.map(async (scope) =>
           (
             await this.dependencies.store.getEnvironments(scope)
+          ).filter(
+            (environment) =>
+              environment.source !== "settings" &&
+              !ignored.some((entry) => entry.scope === scope && entry.id === environment.id)
           )
-            .filter(
-              (environment) =>
-                environment.source !== "settings" &&
-                !ignored.some((entry) => entry.scope === scope && entry.id === environment.id)
-            )
-            .map((environment) => ({ ...environment, scope }))
         )
       )
     ).flat();

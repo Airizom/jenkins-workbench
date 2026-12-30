@@ -96,38 +96,6 @@ function PipelineFallbackNotice({ notice }: { notice: string }): React.JSX.Eleme
   );
 }
 
-function PipelineSectionLogPane({
-  paneRef,
-  headingRef,
-  ...props
-}: PipelineSectionProps & {
-  paneRef: React.Ref<HTMLElement>;
-  headingRef: React.Ref<HTMLHeadingElement>;
-}) {
-  const { stages, pipelineNodeLog, onSelectPipelineLog } = props;
-  const handleRetryPipelineLog = () => {
-    const target = pipelineNodeLog.target;
-    if (target) {
-      onSelectPipelineLog(target);
-    }
-  };
-
-  return (
-    <PipelineNodeLogPane
-      log={pipelineNodeLog}
-      htmlModel={props.pipelineNodeLogHtmlModel}
-      canFollow={canFollowPipelineNodeLog(stages, pipelineNodeLog, props.isRunning)}
-      paneRef={paneRef}
-      headingRef={headingRef}
-      onClear={props.onClearPipelineLog}
-      onRetry={handleRetryPipelineLog}
-      onExport={props.onExportPipelineLog}
-      onOpenExternal={props.onOpenExternal}
-      isActive={props.isActive}
-    />
-  );
-}
-
 export function PipelineSection(props: PipelineSectionProps) {
   const { stages, pipelineNodeLog, loading, onSelectPipelineLog, isRunning, isActive } = props;
   const { paneRef, headingRef, requestReveal } = usePipelineLogPaneReveal(
@@ -163,6 +131,13 @@ export function PipelineSection(props: PipelineSectionProps) {
     requestReveal(target.key);
   };
 
+  const handleRetryPipelineLog = () => {
+    const target = pipelineNodeLog.target;
+    if (target) {
+      onSelectPipelineLog(target);
+    }
+  };
+
   const notice = state.linkedLogUnavailable ? (
     <PipelineFallbackNotice notice="The requested pipeline node could not be verified in this build. Its log is unavailable." />
   ) : null;
@@ -194,14 +169,20 @@ export function PipelineSection(props: PipelineSectionProps) {
             onGraphError={state.fallBackToList}
           />
         </div>
-        <PipelineSectionLogPane
-          {...props}
+        <PipelineNodeLogPane
+          log={pipelineNodeLog}
+          htmlModel={props.pipelineNodeLogHtmlModel}
+          canFollow={canFollowPipelineNodeLog(stages, pipelineNodeLog, isRunning)}
           paneRef={paneRef}
           headingRef={headingRef}
-          onClearPipelineLog={() => {
+          onClear={() => {
             state.closeLink();
             props.onClearPipelineLog();
           }}
+          onRetry={handleRetryPipelineLog}
+          onExport={props.onExportPipelineLog}
+          onOpenExternal={props.onOpenExternal}
+          isActive={isActive}
         />
       </div>
     </section>

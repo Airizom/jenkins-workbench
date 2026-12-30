@@ -1,15 +1,15 @@
 import * as React from "react";
-import { Button } from "../../../../../shared/webview/components/ui/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle
 } from "../../../../../shared/webview/components/ui/card";
-import { PlayIcon, TerminalIcon, WorkflowIcon } from "../../../../../shared/webview/icons";
+import { PlayIcon } from "../../../../../shared/webview/icons";
 import type { PipelineStageViewModel } from "../../../../shared/BuildDetailsContracts";
 import type { BuildDetailsTab } from "../../../hooks/useBuildDetailsTabs";
 import { hasMetaValue } from "../buildDetailsMetaValues";
+import { OverviewNavigation } from "./OverviewNavigation";
 import { extractConsoleTail, findRunningStages } from "./runningProgressModel";
 
 const CONSOLE_TAIL_LINES = 6;
@@ -67,18 +67,7 @@ export function RunningProgressCard({
         ) : (
           <p className="text-xs text-muted-foreground">Waiting for console output.</p>
         )}
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" onClick={() => onNavigateTab("console")}>
-            <TerminalIcon className="h-3.5 w-3.5" />
-            View console
-          </Button>
-          {hasPipelineStages ? (
-            <Button variant="secondary" size="sm" onClick={() => onNavigateTab("pipeline")}>
-              <WorkflowIcon className="h-3.5 w-3.5" />
-              View pipeline
-            </Button>
-          ) : null}
-        </div>
+        <OverviewNavigation hasPipelineStages={hasPipelineStages} onNavigateTab={onNavigateTab} />
       </CardContent>
     </Card>
   );

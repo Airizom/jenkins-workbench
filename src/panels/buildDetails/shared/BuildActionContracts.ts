@@ -1,3 +1,5 @@
+import { isPositiveSafeInteger } from "../../../shared/runtimeGuards";
+
 const BUILD_ACTIONS = [
   "stop",
   "terminate",
@@ -37,17 +39,13 @@ export interface BuildActionRequest {
   requestId: string;
 }
 
-function positiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
 export function isBuildActionMenu(value: unknown): value is BuildActionMenu {
   return (
     !!value &&
     typeof value === "object" &&
     "targetToken" in value &&
-    positiveInteger(value.targetToken) &&
-    (!("inputRevision" in value) || positiveInteger(value.inputRevision)) &&
+    isPositiveSafeInteger(value.targetToken) &&
+    (!("inputRevision" in value) || isPositiveSafeInteger(value.inputRevision)) &&
     "actions" in value &&
     Array.isArray(value.actions) &&
     value.actions.every(isBuildAction)
@@ -58,8 +56,8 @@ export function isBuildActionRequest(
   value: Record<string, unknown>
 ): value is Record<string, unknown> & BuildActionRequest {
   return (
-    positiveInteger(value.loadToken) &&
-    positiveInteger(value.targetToken) &&
+    isPositiveSafeInteger(value.loadToken) &&
+    isPositiveSafeInteger(value.targetToken) &&
     typeof value.requestId === "string" &&
     value.requestId.length > 0 &&
     value.requestId.length <= 64

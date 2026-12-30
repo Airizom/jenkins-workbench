@@ -5,7 +5,7 @@ import {
   type JenkinsEnvironmentRef,
   toJenkinsEnvironmentRef
 } from "../../jenkins/JenkinsEnvironmentRef";
-import { getUrlOrigin, rebaseEnvironmentUrl } from "../../jenkins/urls";
+import { getUrlOrigin } from "../../jenkins/urls";
 import type { BrowserSsoAuthenticator } from "../../services/BrowserSsoAuthenticationService";
 import type { EnvironmentUrlRebaseService } from "../../services/EnvironmentUrlRebaseService";
 import { isDeclaredEnvironmentId } from "../../storage/DeclaredEnvironmentView";
@@ -29,6 +29,7 @@ import {
   promptEnvironmentTarget,
   redactJenkinsUrl,
   resolveSavedEnvironment,
+  resolveStoredLoginUrl,
   saveEnvironmentAuthConfig,
   toEnvironmentTarget
 } from "./EnvironmentCommandHelpers";
@@ -46,16 +47,6 @@ import {
   promptTlsCertificateValidation
 } from "./EnvironmentPrompts";
 import { type EnvironmentSignInRegistry, signInToEnvironment } from "./EnvironmentSignInCommand";
-
-/**
- * A sign-in URL saved under one of the environment's previous URLs would sign in to the old
- * server, so move it onto the current URL. Sign-in URLs elsewhere (an identity provider) stay.
- */
-function resolveStoredLoginUrl(loginUrl: string, environment: JenkinsEnvironment): string {
-  return (
-    rebaseEnvironmentUrl(loginUrl, environment.previousUrls ?? [], environment.url) ?? loginUrl
-  );
-}
 
 export interface EditEnvironmentDependencies extends EnvironmentDiagnosticsOfferOptions {
   store: JenkinsEnvironmentStore;
@@ -93,7 +84,6 @@ export async function editEnvironment(
     return editDeclaredEnvironment(dependencies, target.scope, environment, selectedField);
   }
 
-  const authConfig = await store.getAuthConfig(target.scope, environment.id);
   const field =
     selectedField ??
     (await promptEditField(
@@ -102,7 +92,9 @@ export async function editEnvironment(
         displayUrl: formatJenkinsUrlForDisplay(environment.url),
         allowInsecureTls: environment.allowInsecureTls
       },
-      authConfig?.type
+      (
+        await store.getAuthConfig(target.scope, environment.id)
+      )?.type
     ));
   switch (field) {
     case "name":
@@ -355,8 +347,10 @@ async function updateEnvironmentCredentials(
     return false;
   }
 
-  const currentEnvironment = (await store.getEnvironments(scope)).find(
-    (entry) => entry.id === environment.id
+  const currentEnvironment = await resolveSavedEnvironment(
+    store,
+    { scope, id: environment.id },
+    false
   );
   if (currentEnvironment?.url !== environment.url) {
     void vscode.window.showWarningMessage(

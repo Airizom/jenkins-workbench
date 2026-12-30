@@ -59,7 +59,10 @@ export class JenkinsfileStepCatalogService implements JenkinsfileStepCatalogInva
   ): Promise<JenkinsfileStepCatalogResult> {
     const environment = await this.environmentResolver.resolveForDocumentSilently(document);
     if (!environment) {
-      return createFallbackNoEnvironmentResult();
+      return {
+        catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
+        kind: "fallback-no-environment"
+      };
     }
 
     const authSignature = await this.clientProvider.getAuthSignature(environment);
@@ -69,15 +72,24 @@ export class JenkinsfileStepCatalogService implements JenkinsfileStepCatalogInva
       if (cached.expiresAt <= Date.now()) {
         this.ensureCatalogLoaded(environment, key);
       }
-      return createLiveResult(cached.catalog, environment);
+      return { catalog: cached.catalog, environment, kind: "live" };
     }
 
     const loadError = this.loadErrors.get(key);
     if (loadError && !shouldRetryAfterLoadError(loadError)) {
-      return createFallbackLoadFailedResult(environment, loadError.error);
+      return {
+        catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
+        kind: "fallback-load-failed",
+        environment,
+        error: loadError.error
+      };
     }
     this.ensureCatalogLoaded(environment, key);
-    return createFallbackLoadingResult(environment);
+    return {
+      catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
+      kind: "fallback-loading",
+      environment
+    };
   }
 
   private async loadCatalog(
@@ -194,46 +206,6 @@ function deleteMatchingKeys<T>(map: Map<string, T>, environmentKey: string): voi
       map.delete(key);
     }
   }
-}
-
-function createFallbackNoEnvironmentResult(): JenkinsfileStepCatalogResult {
-  return {
-    catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
-    kind: "fallback-no-environment"
-  };
-}
-
-function createFallbackLoadingResult(
-  environment: JenkinsEnvironmentRef
-): JenkinsfileStepCatalogResult {
-  return {
-    catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
-    kind: "fallback-loading",
-    environment
-  };
-}
-
-function createFallbackLoadFailedResult(
-  environment: JenkinsEnvironmentRef,
-  error: Error
-): JenkinsfileStepCatalogResult {
-  return {
-    catalog: FALLBACK_JENKINSFILE_STEP_CATALOG,
-    kind: "fallback-load-failed",
-    environment,
-    error
-  };
-}
-
-function createLiveResult(
-  catalog: JenkinsfileStepCatalog,
-  environment: JenkinsEnvironmentRef
-): JenkinsfileStepCatalogResult {
-  return {
-    catalog,
-    environment,
-    kind: "live"
-  };
 }
 
 function normalizeCatalogError(error: unknown): Error {

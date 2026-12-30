@@ -157,7 +157,6 @@ function useDefaultPipelineStageSelection(
       done: doneRef.current,
       isActive,
       canValidateLogTarget,
-      stageCount: stages.length,
       hasRestoredTarget: Boolean(restoredLogTarget),
       restoreConsumed: consumedRef.current
     });

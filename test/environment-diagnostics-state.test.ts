@@ -23,6 +23,14 @@ const model: EnvironmentDiagnosticsViewModel = {
 };
 
 describe("diagnostics messages and state", () => {
+  it("keeps only the type for payload-free messages", () => {
+    for (const type of ["environmentDiagnosticsReady", "run", "cancel", "copyReport"]) {
+      expect(parseEnvironmentDiagnosticsIncomingMessage({ type, action: "editUrl" })).toEqual({
+        type
+      });
+    }
+  });
+
   it("accepts allowlisted actions without client-controlled environment targets", () => {
     expect(
       parseEnvironmentDiagnosticsIncomingMessage({

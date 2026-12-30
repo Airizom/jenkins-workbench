@@ -3,19 +3,47 @@ import { ScopedCache } from "../src/services/ScopedCache";
 import { TreeChildrenCacheManager } from "../src/tree/loader/TreeChildrenCacheManager";
 import { LOADED_CHILDREN_KEYS_MAX_ENTRIES } from "../src/tree/loader/TreeChildrenConfig";
 import { PlaceholderTreeItem } from "../src/tree/items/TreePlaceholderItem";
+import { buildWorkspaceDirectoryChildrenKey } from "../src/tree/loader/TreeChildrenMapping";
+import { ROOT_TREE_JOB_SCOPE } from "../src/tree/TreeJobScope";
 
 function setup(childrenCacheEntries = 100) {
   const placeholder = vi.fn(() => new PlaceholderTreeItem("Loading"));
+  const childrenCache = new ScopedCache(60000, childrenCacheEntries);
   const manager = new TreeChildrenCacheManager(
-    new ScopedCache(60000, childrenCacheEntries),
+    childrenCache,
     new ScopedCache(60000, 100),
     () => {},
     0,
     placeholder,
     () => new PlaceholderTreeItem("Error")
   );
-  return { manager, placeholder };
+  return { manager, placeholder, childrenCache };
 }
+it("clears cached and pending workspace descendants while preserving siblings", async () => {
+  const { manager, childrenCache } = setup();
+  const environment = { environmentId: "env", scope: "workspace", url: "https://ci/" } as const;
+  const job = [environment, "https://ci/job/demo/", ROOT_TREE_JOB_SCOPE] as const;
+  const key = (path: string) =>
+    buildWorkspaceDirectoryChildrenKey(
+      (kind, env, extra) => childrenCache.buildKey(env, kind, extra),
+      ...job,
+      path
+    );
+  manager.setChildren(key("src/lib"), []);
+  manager.setChildren(key("src-old/lib"), []);
+  const pending = key("src/test");
+  manager.setChildren(pending, []);
+  manager.clearChildrenCache(pending);
+  const refresh = manager.getOrLoadChildren(pending, undefined, async () => [], "Loading");
+
+  manager.clearWorkspaceDirectorySubtree(...job, "src");
+
+  expect(manager.isLoading(pending)).toBe(false);
+  expect(manager.getCachedChildren(key("src/lib"))).toBeUndefined();
+  expect(manager.getCachedChildren(key("src-old/lib"))).toEqual([]);
+  await refresh;
+  expect(manager.getCachedChildren(pending)).toBeUndefined();
+});
 it("awaits refreshed children instead of temporarily removing rendered tree IDs", async () => {
   const { manager, placeholder } = setup();
   const old = new PlaceholderTreeItem("old");

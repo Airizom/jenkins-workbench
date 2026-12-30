@@ -29,10 +29,19 @@ export class JenkinsReplayClient {
       isCurrent
     );
     const resolvedLocation = resolveActionLocation(this.context.baseUrl, url, response.location);
-    const queueLocation = isQueueLocation(resolvedLocation) ? resolvedLocation : undefined;
-    const buildLocation = queueLocation
-      ? undefined
-      : classifyReplayBuildLocation(buildUrl, resolvedLocation);
+    let queueLocation: string | undefined;
+    let buildLocation: string | undefined;
+    if (resolvedLocation) {
+      const pathname = new URL(resolvedLocation).pathname;
+      if (/\/queue\/item\/\d+\/?$/.test(pathname)) {
+        queueLocation = resolvedLocation;
+      } else if (
+        /\/job\/.+\/\d+\/?$/.test(pathname) &&
+        !areEquivalentLocations(buildUrl, resolvedLocation)
+      ) {
+        buildLocation = resolvedLocation;
+      }
+    }
     const location = queueLocation ?? buildLocation;
     return {
       location,
@@ -67,32 +76,6 @@ function resolveActionLocation(
     return undefined;
   }
   return resolveTrustedJenkinsUrl(trustedBaseUrl, location, requestUrl);
-}
-
-function isQueueLocation(location: string | undefined): boolean {
-  return Boolean(location && locationPathMatches(location, /\/queue\/item\/\d+\/?$/));
-}
-
-function classifyReplayBuildLocation(
-  buildUrl: string,
-  location: string | undefined
-): string | undefined {
-  if (!location || !isBuildLocation(location)) {
-    return undefined;
-  }
-  return areEquivalentLocations(buildUrl, location) ? undefined : location;
-}
-
-function isBuildLocation(location: string): boolean {
-  return locationPathMatches(location, /\/job\/.+\/\d+\/?$/);
-}
-
-function locationPathMatches(location: string, pattern: RegExp): boolean {
-  try {
-    return pattern.test(new URL(location).pathname);
-  } catch {
-    return false;
-  }
 }
 
 function areEquivalentLocations(left: string, right: string): boolean {

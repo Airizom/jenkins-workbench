@@ -6,13 +6,18 @@ import type { CompareSectionStatus } from "../src/panels/buildCompare/shared/Bui
 import { CompareItemsSection } from "../src/panels/buildCompare/webview/components/buildCompare/shared/CompareItemsSection";
 import type { SectionCardDisclosureProps } from "../src/panels/buildCompare/webview/components/buildCompare/shared/SectionCard";
 
-function renderSection(status: CompareSectionStatus, items: string[] = []): string {
+function renderSection(
+  status: CompareSectionStatus,
+  items: string[] = [],
+  emptyLabel?: string
+): string {
   return renderToStaticMarkup(
     createElement(CompareItemsSection<string>, {
       title: "Parameter Diff",
       summary: "Comparison summary",
       detail: "Why it looks this way",
       status,
+      emptyLabel,
       items,
       renderItems: (visible) => visible.join(", ")
     })
@@ -29,6 +34,10 @@ describe("CompareItemsSection", () => {
       assert.doesNotMatch(html, /<button/);
       assert.doesNotMatch(html, /Comparison (is loading|failed|data is unavailable)\./);
     }
+  });
+
+  it("forwards the custom empty badge label to SectionCard", () => {
+    assert.match(renderSection("empty", [], "No parameter changes"), /No parameter changes/);
   });
 
   it("renders the items behind a disclosure when there are any", () => {

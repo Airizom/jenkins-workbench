@@ -2,6 +2,8 @@ import { type ReactNode } from "react";
 import { resolveIconClassName } from "./iconClassName";
 import type { IconProps } from "./types";
 
+export const MUTED_ICON_CLASS_NAME = "h-4 w-4 text-muted-foreground";
+
 type IconBaseProps = IconProps & {
   children: ReactNode;
   defaultClassName?: string;

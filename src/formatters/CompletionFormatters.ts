@@ -4,18 +4,9 @@ import {
 } from "./BuildStatusFormatters";
 import {
   formatJobColorStatusLabel,
-  type JobColorStatus,
+  JOB_COLOR_RESULT_TOKEN,
   resolveJobColorStatus
 } from "./JobColorFormatters";
-
-// Job colors that describe a finished build reuse the build-result label and severity.
-const JOB_COLOR_RESULT_TOKEN: Partial<Record<JobColorStatus, string>> = {
-  success: "SUCCESS",
-  failed: "FAILURE",
-  unstable: "UNSTABLE",
-  aborted: "ABORTED",
-  notBuilt: "NOT_BUILT"
-};
 
 export function completionResultFromColor(color?: string) {
   const status = resolveJobColorStatus(color);

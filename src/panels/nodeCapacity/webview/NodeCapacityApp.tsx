@@ -105,9 +105,7 @@ function NodeCapacityContent({
     () => state.pools.filter(poolNeedsAttention).length,
     [state.pools]
   );
-  const openVisiblePoolIds = visiblePools
-    .filter((pool) => isPoolOpen(pool, poolOpenStates))
-    .map((pool) => pool.id);
+  const isOpen = (pool: NodeCapacityPoolViewModel) => isPoolOpen(pool, poolOpenStates);
   const pinnedQueue =
     pinnedItems.length > 0 ? (
       <PinnedNodeQueue
@@ -133,9 +131,9 @@ function NodeCapacityContent({
           totalCount={state.pools.length}
           shownCount={visiblePools.length}
           attentionCount={attentionCount}
-          canCollapse={openVisiblePoolIds.length > 0}
+          canCollapse={visiblePools.some(isOpen)}
           onFilterChange={onFilterChange}
-          onCollapseAll={() => onCollapsePools(openVisiblePoolIds)}
+          onCollapseAll={() => onCollapsePools(visiblePools.filter(isOpen).map((pool) => pool.id))}
         />
       ) : null}
       {pinnedFirst ? pinnedQueue : null}

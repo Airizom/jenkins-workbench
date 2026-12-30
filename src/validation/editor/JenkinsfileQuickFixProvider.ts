@@ -35,7 +35,7 @@ export class JenkinsfileQuickFixProvider implements vscode.CodeActionProvider {
     }
 
     const actions: vscode.CodeAction[] = [];
-    let pipelineContext: PipelineBlockContext | undefined;
+    let pipelineContext: PipelineBlockContext | null | undefined;
 
     for (const diagnostic of context.diagnostics) {
       const code = resolveDiagnosticCode(diagnostic);
@@ -50,7 +50,9 @@ export class JenkinsfileQuickFixProvider implements vscode.CodeActionProvider {
 
       const missingSection = resolveMissingSection(code);
       if (missingSection) {
-        pipelineContext ??= findPipelineBlock(document);
+        if (pipelineContext === undefined) {
+          pipelineContext = findPipelineBlock(document) ?? null;
+        }
         if (!pipelineContext) {
           continue;
         }

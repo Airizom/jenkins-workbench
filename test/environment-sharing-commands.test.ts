@@ -601,6 +601,22 @@ describe("importEnvironments", () => {
     ]);
   });
 
+  it.each(["User settings", "Local only"])(
+    "skips TLS prompts for HTTP and for HTTPS without opt-in in %s",
+    async (destination) => {
+      seedFile([
+        { id: "plain", url: "http://plain.example/", allowInsecureTls: true },
+        { id: "secure", url: "https://secure.example/" }
+      ]);
+      ui.pick.push(pickLabel(destination));
+
+      const result = await importEnvironments(createDependencies());
+
+      expect(tls.calls).toEqual([]);
+      expect(result?.added.map((entry) => entry.allowInsecureTls)).toEqual([undefined, undefined]);
+    }
+  );
+
   it("keeps verification on in user settings unless the TLS prompt is confirmed", async () => {
     seedFile([IMPORTED[2]]);
     ui.pick.push(pickLabel("User settings"));

@@ -63,10 +63,7 @@ function nodeOrderRank(node: NodeCapacityNodeViewModel): number {
 export function orderPoolNodes(
   nodes: readonly NodeCapacityNodeViewModel[]
 ): NodeCapacityNodeViewModel[] {
-  return nodes
-    .map((node, index) => ({ node, index, rank: nodeOrderRank(node) }))
-    .sort((left, right) => left.rank - right.rank || left.index - right.index)
-    .map((entry) => entry.node);
+  return [...nodes].sort((left, right) => nodeOrderRank(left) - nodeOrderRank(right));
 }
 
 export function isNodeListCapped(nodeCount: number, showAll: boolean): boolean {

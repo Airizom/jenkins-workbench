@@ -59,7 +59,10 @@ function processRequest(value: unknown): {
 } {
   const request = parseCustomMatcherWorkerRequest(value, maxBatchChars);
   const activeParser = getActiveParser();
-  const diagnostics = readDiagnostics(activeParser, request);
+  const diagnostics =
+    request.type === "acceptChunk"
+      ? activeParser.acceptChunk(request.chunk)
+      : activeParser.finish();
   if (request.type === "finish") {
     finished = true;
   }
@@ -77,17 +80,6 @@ function getActiveParser(): BuildDiagnosticLogParser {
     throw new Error("Custom matcher worker has already finished.");
   }
   return parser;
-}
-
-function readDiagnostics(
-  activeParser: BuildDiagnosticLogParser,
-  request: ReturnType<typeof parseCustomMatcherWorkerRequest>
-): RawBuildDiagnostic[] {
-  const diagnostics =
-    request.type === "acceptChunk"
-      ? activeParser.acceptChunk(request.chunk)
-      : activeParser.finish();
-  return diagnostics.filter((diagnostic) => diagnostic.parserId.startsWith("custom:"));
 }
 
 function postError(id: number, error: unknown): void {

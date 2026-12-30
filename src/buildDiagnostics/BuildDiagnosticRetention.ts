@@ -11,7 +11,6 @@ export class BuildDiagnosticRetention {
   // Resolve each raw path once per session, with a bounded number of attempts.
   private readonly retentionPathByRawPath = new Map<string, Promise<string | undefined>>();
   private pathResolutionAttempts = 0;
-  private retainedDiagnosticCount = 0;
   private omittedDiagnosticCount = 0;
 
   constructor(
@@ -38,7 +37,6 @@ export class BuildDiagnosticRetention {
     this.diagnosticsBySeverity = createDiagnosticBuckets();
     this.retainedSignatures.clear();
     this.signatureByDiagnostic = new WeakMap();
-    this.retainedDiagnosticCount = 0;
     this.omittedDiagnosticCount = 0;
   }
 
@@ -59,24 +57,12 @@ export class BuildDiagnosticRetention {
       if (this.retainedSignatures.has(signature)) {
         continue;
       }
-      if (this.retainedDiagnosticCount < this.maxDiagnostics) {
-        this.diagnosticsBySeverity[diagnostic.severity].push(diagnostic);
-        this.retainedSignatures.add(signature);
-        this.signatureByDiagnostic.set(diagnostic, signature);
-        this.retainedDiagnosticCount += 1;
+      if (!this.makeRoom(diagnostic.severity)) {
         continue;
       }
-      const displaced = this.displaceDiagnostic(diagnostic.severity);
-      if (displaced) {
-        const displacedSignature = this.signatureByDiagnostic.get(displaced);
-        if (displacedSignature) {
-          this.retainedSignatures.delete(displacedSignature);
-        }
-        this.diagnosticsBySeverity[diagnostic.severity].push(diagnostic);
-        this.retainedSignatures.add(signature);
-        this.signatureByDiagnostic.set(diagnostic, signature);
-      }
-      this.omittedDiagnosticCount += 1;
+      this.diagnosticsBySeverity[diagnostic.severity].push(diagnostic);
+      this.retainedSignatures.add(signature);
+      this.signatureByDiagnostic.set(diagnostic, signature);
     }
   }
 
@@ -106,6 +92,22 @@ export class BuildDiagnosticRetention {
     });
     this.retentionPathByRawPath.set(rawPath, pending);
     return pending;
+  }
+
+  private makeRoom(severity: RawBuildDiagnostic["severity"]): boolean {
+    if (this.retainedSignatures.size < this.maxDiagnostics) {
+      return true;
+    }
+    this.omittedDiagnosticCount += 1;
+    const displaced = this.displaceDiagnostic(severity);
+    if (!displaced) {
+      return false;
+    }
+    const signature = this.signatureByDiagnostic.get(displaced);
+    if (signature) {
+      this.retainedSignatures.delete(signature);
+    }
+    return true;
   }
 
   private displaceDiagnostic(

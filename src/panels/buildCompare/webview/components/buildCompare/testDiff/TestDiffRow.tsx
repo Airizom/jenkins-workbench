@@ -8,17 +8,12 @@ import type {
 } from "../../../../shared/BuildCompareContracts";
 import { CompareChangeBadge } from "../shared/CompareChangeBadge";
 import { CompareTableEmptyValue } from "../shared/CompareTable";
+import type { TestIdentity } from "./testDiffModel";
 
 const META_SEPARATOR = " · ";
 
 function formatTestSubtitle(className?: string, suiteName?: string): string {
   return [className, suiteName].filter(Boolean).join(META_SEPARATOR) || "Unnamed suite";
-}
-
-interface TestIdentity {
-  name: string;
-  className?: string;
-  suiteName?: string;
 }
 
 function TestNameCell({ item, addedInTarget }: { item: TestIdentity; addedInTarget?: boolean }) {

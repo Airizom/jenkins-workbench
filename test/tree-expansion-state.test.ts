@@ -335,6 +335,29 @@ describe("TreeExpansionState", () => {
     state.dispose();
   });
 
+  it("keeps a newer expansion when an older restore cannot resolve the same path", async () => {
+    const treeView = new TestTreeView();
+    const resolver = new ControlledExpansionResolver();
+    const state = new TreeExpansionState(
+      treeView as unknown as ConstructorParameters<typeof TreeExpansionState>[0],
+      resolver
+    );
+    const path = ["env", "jobs"];
+    const restore = state.restore([path]);
+    treeView.fireExpand(createElement("jobs"));
+    resolver.pendingBuilds[0].resolve([...path]);
+    await flushPromises();
+
+    resolver.pendingResolves[0].resolve({ pending: false });
+    await restore;
+
+    const snapshot = state.snapshot();
+    assert.deepEqual(snapshot, [path]);
+    snapshot[0].pop();
+    assert.deepEqual(state.snapshot(), [path]);
+    state.dispose();
+  });
+
   it("tracks user expansion and collapse events while a restore is resolving", async () => {
     const treeView = new TestTreeView();
     const resolver = new ControlledExpansionResolver();

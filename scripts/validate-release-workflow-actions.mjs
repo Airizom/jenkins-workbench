@@ -24,7 +24,7 @@ const isVsixUpload = (step) =>
   step.with.name === "vsix" &&
   typeof step.with.path === "string" &&
   step.with.path.trim().endsWith(".vsix");
-const isPublishCommand = (run) =>
+const isPublishCommand = (run, vsixFile) =>
   typeof run === "string" &&
   run.split(/\r?\n/).some((line) => {
     const tokens = line.trim().split(/\s+/);
@@ -33,7 +33,10 @@ const isPublishCommand = (run) =>
       tokens[0] === "node" &&
       normalizeScriptPath(tokens[1]) === "scripts/release.mjs" &&
       stripQuotes(tokens[2]) === "publish" &&
-      stripQuotes(tokens[3]).endsWith(".vsix")
+      (stripQuotes(tokens[3]).endsWith(".vsix") ||
+        (tokens[3] === '"$VSIX_FILE"' &&
+          typeof vsixFile === "string" &&
+          vsixFile.endsWith(".vsix")))
     );
   });
 
@@ -99,7 +102,7 @@ for (const [jobName, job] of Object.entries(jobs)) {
       );
     }
 
-    if (!isPublishCommand(job.steps[publicationIndex].run)) {
+    if (!isPublishCommand(job.steps[publicationIndex].run, job.env?.VSIX_FILE)) {
       errors.push(
         `${workflowPath} job ${jobName} publish-marketplaces step must run node scripts/release.mjs publish <artifact.vsix>`
       );

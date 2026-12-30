@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import {
+  displayEnvironment,
   formatEnvironmentDisplayName,
   formatEnvironmentLabel
 } from "../src/jenkins/EnvironmentLabels";
+
+describe("displayEnvironment", () => {
+  it.each([undefined, "   "])("parses the URL once for name %j", (name) => {
+    const environment = { name, url: "https://jenkins.example/ci/", scope: "global" };
+    const parse = vi.spyOn(globalThis, "URL");
+    try {
+      assert.equal(displayEnvironment(environment), "jenkins.example/ci · global");
+      assert.equal(parse.mock.calls.length, 1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+});
 
 describe("formatEnvironmentLabel", () => {
   it.each([

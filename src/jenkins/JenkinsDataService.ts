@@ -173,7 +173,7 @@ export class JenkinsDataService
 
   // DiagnosticsDataSource calls this member through its structural service interface.
   // fallow-ignore-next-line unused-class-member
-  async createEnvironmentDiagnosticsClient(environment: JenkinsEnvironmentRef) {
+  createEnvironmentDiagnosticsClient(environment: JenkinsEnvironmentRef) {
     return this.runtimeContext.createEnvironmentDiagnosticsClient(environment);
   }
 
@@ -200,7 +200,7 @@ export class JenkinsDataService
     this.runtimeContext.setCacheTtlMs(cacheTtlMs);
   }
 
-  async getJob(
+  getJob(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     signal?: AbortSignal
@@ -209,11 +209,11 @@ export class JenkinsDataService
   }
 
   // fallow-ignore-next-line unused-class-member -- invoked through BuildFollowUpDependencies.dataService
-  async getNextBuildNumber(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<number> {
+  getNextBuildNumber(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<number> {
     return this.jobOperations.getNextBuildNumber(environment, jobUrl);
   }
 
-  async getJobInfo(
+  getJobInfo(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     signal?: AbortSignal
@@ -221,7 +221,7 @@ export class JenkinsDataService
     return this.jobOperations.getJobInfo(environment, jobUrl, signal);
   }
 
-  async getJobsForFolder(
+  getJobsForFolder(
     environment: JenkinsEnvironmentRef,
     folderUrl: string,
     options?: JenkinsJobFetchOptions
@@ -229,25 +229,25 @@ export class JenkinsDataService
     return this.jobOperations.getJobsForFolder(environment, folderUrl, options);
   }
 
-  async getJobCollection(
+  getJobCollection(
     environment: JenkinsEnvironmentRef,
     request: JenkinsJobCollectionRequest
   ): Promise<JenkinsJobInfo[]> {
     return this.jobOperations.getJobCollection(environment, request);
   }
 
-  async getViewsForEnvironment(environment: JenkinsEnvironmentRef): Promise<JenkinsViewInfo[]> {
+  getViewsForEnvironment(environment: JenkinsEnvironmentRef): Promise<JenkinsViewInfo[]> {
     return this.jobOperations.getViewsForEnvironment(environment);
   }
 
-  async getAllJobsForEnvironment(
+  getAllJobsForEnvironment(
     environment: JenkinsEnvironmentRef,
     options?: JobSearchOptions
   ): Promise<JobSearchEntry[]> {
     return this.jobIndex.getAllJobsForEnvironment(environment, options);
   }
 
-  async getMultibranchJobsForEnvironment(
+  getMultibranchJobsForEnvironment(
     environment: JenkinsEnvironmentRef,
     options?: JobSearchOptions
   ): Promise<JobSearchEntry[]> {
@@ -268,7 +268,7 @@ export class JenkinsDataService
     return this.jobIndex.iterateJobsForEnvironment(environment, options);
   }
 
-  async getBuildsForJob(
+  getBuildsForJob(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     limit: number,
@@ -285,7 +285,7 @@ export class JenkinsDataService
     return this.buildOperations.getComparisonPredecessor(environment, buildUrl, signal);
   }
 
-  async getBuildDetails(
+  getBuildDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: JenkinsBuildDetailsOptions & { bypassCache?: boolean }
@@ -293,7 +293,7 @@ export class JenkinsDataService
     return this.buildOperations.getBuildDetails(environment, buildUrl, options);
   }
 
-  async getDownstreamBuilds(
+  getDownstreamBuilds(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: DownstreamBuildSearchOptions
@@ -301,14 +301,14 @@ export class JenkinsDataService
     return this.buildRelationships.getDownstreamBuilds(environment, buildUrl, options);
   }
 
-  async getBuildArtifacts(
+  getBuildArtifacts(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<JenkinsArtifact[]> {
     return this.buildOperations.getBuildArtifacts(environment, buildUrl);
   }
 
-  async getWorkflowRun(
+  getWorkflowRun(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     run?: Pick<JenkinsBuildDetails, "queueId" | "result">,
@@ -317,7 +317,7 @@ export class JenkinsDataService
     return this.buildOperations.getWorkflowRun(environment, buildUrl, run, options);
   }
 
-  async discoverCoverageActionPath(
+  discoverCoverageActionPath(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: JenkinsCoverageRequestOptions
@@ -325,7 +325,7 @@ export class JenkinsDataService
     return this.coverageOperations.discoverCoverageActionPath(environment, buildUrl, options);
   }
 
-  async getCoverageOverview(
+  getCoverageOverview(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: JenkinsCoverageRequestOptions
@@ -333,7 +333,7 @@ export class JenkinsDataService
     return this.coverageOperations.getCoverageOverview(environment, buildUrl, options);
   }
 
-  async getModifiedCoverageFiles(
+  getModifiedCoverageFiles(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: JenkinsCoverageRequestOptions
@@ -341,7 +341,7 @@ export class JenkinsDataService
     return this.coverageOperations.getModifiedCoverageFiles(environment, buildUrl, options);
   }
 
-  async getPendingInputActions(
+  getPendingInputActions(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: { mode?: "cached" | "refresh" }
@@ -349,7 +349,7 @@ export class JenkinsDataService
     return this.pendingInputOperations.getPendingInputActions(environment, buildUrl, options);
   }
 
-  async getPendingInputSummary(
+  getPendingInputSummary(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: { mode?: "cached" | "refresh"; maxAgeMs?: number }
@@ -357,14 +357,14 @@ export class JenkinsDataService
     return this.pendingInputOperations.getPendingInputSummary(environment, buildUrl, options);
   }
 
-  async refreshPendingInputSummary(
+  refreshPendingInputSummary(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<PendingInputSummary> {
     return this.pendingInputOperations.refreshPendingInputSummary(environment, buildUrl);
   }
 
-  async approveInput(
+  approveInput(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     inputId: string,
@@ -373,7 +373,7 @@ export class JenkinsDataService
     return this.pendingInputOperations.approveInput(environment, buildUrl, inputId, options);
   }
 
-  async rejectInput(
+  rejectInput(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     inputId: string,
@@ -389,7 +389,7 @@ export class JenkinsDataService
     );
   }
 
-  async getArtifact(
+  getArtifact(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     relativePath: string,
@@ -398,7 +398,7 @@ export class JenkinsDataService
     return this.buildOperations.getArtifact(environment, buildUrl, relativePath, options);
   }
 
-  async getArtifactStream(
+  getArtifactStream(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     relativePath: string,
@@ -407,7 +407,7 @@ export class JenkinsDataService
     return this.buildOperations.getArtifactStream(environment, buildUrl, relativePath, options);
   }
 
-  async getArtifactArchiveStream(
+  getArtifactArchiveStream(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: { maxBytes?: number; signal?: AbortSignal }
@@ -434,7 +434,7 @@ export class JenkinsDataService
     return client.getWorkspaceFile(jobUrl, relativePath, options);
   }
 
-  async getConsoleText(
+  getConsoleText(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     maxChars?: number
@@ -442,7 +442,7 @@ export class JenkinsDataService
     return this.buildOperations.getConsoleText(environment, buildUrl, maxChars);
   }
 
-  async getConsoleTextHead(
+  getConsoleTextHead(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     maxBytes: number,
@@ -451,7 +451,7 @@ export class JenkinsDataService
     return this.buildOperations.getConsoleTextHead(environment, buildUrl, maxBytes, signal);
   }
 
-  async getConsoleTextTail(
+  getConsoleTextTail(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     maxChars: number
@@ -459,7 +459,7 @@ export class JenkinsDataService
     return this.buildOperations.getConsoleTextTail(environment, buildUrl, maxChars);
   }
 
-  async getConsoleTextProgressive(
+  getConsoleTextProgressive(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     start: number,
@@ -475,7 +475,7 @@ export class JenkinsDataService
     );
   }
 
-  async getConsoleHtmlProgressive(
+  getConsoleHtmlProgressive(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     start: number,
@@ -484,7 +484,7 @@ export class JenkinsDataService
     return this.buildOperations.getConsoleHtmlProgressive(environment, buildUrl, start, annotator);
   }
 
-  async getFlowNodeLog(
+  getFlowNodeLog(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     nodeId: string
@@ -492,7 +492,7 @@ export class JenkinsDataService
     return this.buildOperations.getFlowNodeLog(environment, buildUrl, nodeId);
   }
 
-  async getFlowNodeDetails(
+  getFlowNodeDetails(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     nodeId: string
@@ -500,7 +500,7 @@ export class JenkinsDataService
     return this.buildOperations.getFlowNodeDetails(environment, buildUrl, nodeId);
   }
 
-  async getFlowNodeLogHtmlProgressive(
+  getFlowNodeLogHtmlProgressive(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     nodeId: string,
@@ -516,14 +516,14 @@ export class JenkinsDataService
     );
   }
 
-  async getLastFailedBuild(
+  getLastFailedBuild(
     environment: JenkinsEnvironmentRef,
     jobUrl: string
   ): Promise<JenkinsBuild | undefined> {
     return this.buildOperations.getLastFailedBuild(environment, jobUrl);
   }
 
-  async getBuildPermalink(
+  getBuildPermalink(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     permalink: JenkinsBuildPermalink
@@ -531,7 +531,7 @@ export class JenkinsDataService
     return this.buildOperations.getBuildPermalink(environment, jobUrl, permalink);
   }
 
-  async getTestReport(
+  getTestReport(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: JenkinsTestReportOptions
@@ -539,14 +539,14 @@ export class JenkinsDataService
     return this.buildOperations.getTestReport(environment, buildUrl, options);
   }
 
-  async getNodes(
+  getNodes(
     environment: JenkinsEnvironmentRef,
     options?: { mode?: "cached" | "refresh" }
   ): Promise<JenkinsNodeInfo[]> {
     return this.nodeOperations.getNodes(environment, options);
   }
 
-  async getNodeDetails(
+  getNodeDetails(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string,
     options?: { mode?: "refresh"; detailLevel?: "basic" | "advanced" }
@@ -554,7 +554,7 @@ export class JenkinsDataService
     return this.nodeOperations.getNodeDetails(environment, nodeUrl, options);
   }
 
-  async setNodeTemporarilyOffline(
+  setNodeTemporarilyOffline(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string,
     targetOffline: boolean,
@@ -568,21 +568,18 @@ export class JenkinsDataService
     );
   }
 
-  async launchNodeAgent(
-    environment: JenkinsEnvironmentRef,
-    nodeUrl: string
-  ): Promise<NodeLaunchResult> {
+  launchNodeAgent(environment: JenkinsEnvironmentRef, nodeUrl: string): Promise<NodeLaunchResult> {
     return this.nodeOperations.launchNodeAgent(environment, nodeUrl);
   }
 
-  async getNodeConfiguration(
+  getNodeConfiguration(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string
   ): Promise<NodeConfiguration> {
     return this.nodeOperations.getNodeConfiguration(environment, nodeUrl);
   }
 
-  async updateNodeLabels(
+  updateNodeLabels(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string,
     labels: string,
@@ -591,7 +588,7 @@ export class JenkinsDataService
     return this.nodeOperations.updateNodeLabels(environment, nodeUrl, labels, expectedLabels);
   }
 
-  async disconnectNodeAgent(
+  disconnectNodeAgent(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string,
     reason?: string
@@ -599,25 +596,25 @@ export class JenkinsDataService
     return this.nodeOperations.disconnectNodeAgent(environment, nodeUrl, reason);
   }
 
-  async checkNodeDeletion(
+  checkNodeDeletion(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string
   ): Promise<JenkinsNodeDetails> {
     return this.nodeOperations.checkNodeDeletion(environment, nodeUrl);
   }
 
-  async deleteNode(environment: JenkinsEnvironmentRef, nodeUrl: string): Promise<void> {
+  deleteNode(environment: JenkinsEnvironmentRef, nodeUrl: string): Promise<void> {
     return this.nodeOperations.deleteNode(environment, nodeUrl);
   }
 
-  async createNode(
+  createNode(
     environment: JenkinsEnvironmentRef,
     input: NodeCreateInput
   ): Promise<NodeCreationResult> {
     return this.nodeOperations.createNode(environment, input);
   }
 
-  async copyNode(
+  copyNode(
     environment: JenkinsEnvironmentRef,
     sourceUrl: string,
     name: string
@@ -625,7 +622,7 @@ export class JenkinsDataService
     return this.nodeOperations.copyNode(environment, sourceUrl, name);
   }
 
-  async getNodeAgentLog(
+  getNodeAgentLog(
     environment: JenkinsEnvironmentRef,
     nodeUrl: string,
     options?: NodeAgentLogOptions
@@ -633,22 +630,19 @@ export class JenkinsDataService
     return this.nodeOperations.getNodeAgentLog(environment, nodeUrl, options);
   }
 
-  async getQueueItems(environment: JenkinsEnvironmentRef): Promise<JenkinsQueueItemInfo[]> {
+  getQueueItems(environment: JenkinsEnvironmentRef): Promise<JenkinsQueueItemInfo[]> {
     return this.queueAndJobManagementOperations.getQueueItems(environment);
   }
 
-  async getQueueItem(
-    environment: JenkinsEnvironmentRef,
-    queueId: number
-  ): Promise<JenkinsQueueItem> {
+  getQueueItem(environment: JenkinsEnvironmentRef, queueId: number): Promise<JenkinsQueueItem> {
     return this.queueAndJobManagementOperations.getQueueItem(environment, queueId);
   }
 
-  async getJobConfigXml(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<string> {
+  getJobConfigXml(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<string> {
     return this.jobOperations.getJobConfigXml(environment, jobUrl);
   }
 
-  async updateJobConfigXml(
+  updateJobConfigXml(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     xml: string
@@ -656,7 +650,7 @@ export class JenkinsDataService
     return this.jobOperations.updateJobConfigXml(environment, jobUrl, xml);
   }
 
-  async getJobParameters(
+  getJobParameters(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     inspection?: { signal: AbortSignal; bypassCache?: boolean }
@@ -664,7 +658,7 @@ export class JenkinsDataService
     return this.jobOperations.getJobParameters(environment, jobUrl, inspection);
   }
 
-  async triggerBuild(
+  triggerBuild(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     isCurrent?: () => boolean
@@ -672,7 +666,7 @@ export class JenkinsDataService
     return this.buildOperations.triggerBuild(environment, jobUrl, isCurrent);
   }
 
-  async triggerBuildWithParameters(
+  triggerBuildWithParameters(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     params?: URLSearchParams | BuildParameterPayload,
@@ -681,7 +675,7 @@ export class JenkinsDataService
     return this.buildOperations.triggerBuildWithParameters(environment, jobUrl, params, options);
   }
 
-  async stopBuild(
+  stopBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     isCurrent?: () => boolean
@@ -689,7 +683,7 @@ export class JenkinsDataService
     return this.buildOperations.stopBuild(environment, buildUrl, isCurrent);
   }
 
-  async escalateBuildStop(
+  escalateBuildStop(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     step: "term" | "kill",
@@ -699,14 +693,14 @@ export class JenkinsDataService
     return this.buildOperations.escalateBuildStop(environment, buildUrl, step, isCurrent, expected);
   }
 
-  async getBuildStopState(
+  getBuildStopState(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<JenkinsBuildStopState> {
     return this.buildOperations.getBuildStopState(environment, buildUrl);
   }
 
-  async deleteBuild(
+  deleteBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     options?: { releaseKeep?: boolean; active?: BuildMutationGuard }
@@ -714,7 +708,7 @@ export class JenkinsDataService
     return this.buildOperations.deleteBuild(environment, buildUrl, options);
   }
 
-  async setBuildKeepForever(
+  setBuildKeepForever(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     keep: boolean,
@@ -723,7 +717,7 @@ export class JenkinsDataService
     return this.buildOperations.setBuildKeepForever(environment, buildUrl, keep, active);
   }
 
-  async setBuildDescription(
+  setBuildDescription(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     description: string,
@@ -732,7 +726,7 @@ export class JenkinsDataService
     return this.buildOperations.setBuildDescription(environment, buildUrl, description, active);
   }
 
-  async setBuildDisplayName(
+  setBuildDisplayName(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     displayName: string,
@@ -741,14 +735,14 @@ export class JenkinsDataService
     return this.buildOperations.setBuildDisplayName(environment, buildUrl, displayName, active);
   }
 
-  async getBuildManagementState(
+  getBuildManagementState(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<JenkinsBuildManagementState> {
     return this.buildOperations.getBuildManagementState(environment, buildUrl);
   }
 
-  async quickReplayBuild(
+  quickReplayBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     isCurrent?: () => boolean
@@ -756,14 +750,14 @@ export class JenkinsDataService
     return this.buildOperations.quickReplayBuild(environment, buildUrl, isCurrent);
   }
 
-  async getReplayDefinition(
+  getReplayDefinition(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<JenkinsReplayDefinition> {
     return this.buildOperations.getReplayDefinition(environment, buildUrl);
   }
 
-  async runReplay(
+  runReplay(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     payload: JenkinsReplaySubmissionPayload,
@@ -772,7 +766,7 @@ export class JenkinsDataService
     return this.buildOperations.runReplay(environment, buildUrl, payload, isCurrent);
   }
 
-  async rebuildBuild(
+  rebuildBuild(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     isCurrent?: () => boolean
@@ -780,14 +774,14 @@ export class JenkinsDataService
     return this.buildOperations.rebuildBuild(environment, buildUrl, isCurrent);
   }
 
-  async getRestartFromStageInfo(
+  getRestartFromStageInfo(
     environment: JenkinsEnvironmentRef,
     buildUrl: string
   ): Promise<JenkinsRestartFromStageInfo> {
     return this.buildOperations.getRestartFromStageInfo(environment, buildUrl);
   }
 
-  async restartPipelineFromStage(
+  restartPipelineFromStage(
     environment: JenkinsEnvironmentRef,
     buildUrl: string,
     stageName: string
@@ -795,7 +789,7 @@ export class JenkinsDataService
     return this.buildOperations.restartPipelineFromStage(environment, buildUrl, stageName);
   }
 
-  async cancelQueueItem(
+  cancelQueueItem(
     environment: JenkinsEnvironmentRef,
     queueId: number,
     isCurrent?: () => boolean
@@ -803,11 +797,11 @@ export class JenkinsDataService
     return this.queueAndJobManagementOperations.cancelQueueItem(environment, queueId, isCurrent);
   }
 
-  async enableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
+  enableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
     return this.queueAndJobManagementOperations.enableJob(environment, jobUrl);
   }
 
-  async disableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
+  disableJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
     return this.queueAndJobManagementOperations.disableJob(environment, jobUrl);
   }
 
@@ -821,14 +815,14 @@ export class JenkinsDataService
   }
 
   // fallow-ignore-next-line unused-class-member -- called through MultibranchScanDataService
-  async scanMultibranch(
+  scanMultibranch(
     environment: JenkinsEnvironmentRef,
     folderUrl: string
   ): Promise<ScanMultibranchResult> {
     return this.queueAndJobManagementOperations.scanMultibranch(environment, folderUrl);
   }
 
-  async renameJob(
+  renameJob(
     environment: JenkinsEnvironmentRef,
     jobUrl: string,
     newName: string
@@ -836,11 +830,11 @@ export class JenkinsDataService
     return this.queueAndJobManagementOperations.renameJob(environment, jobUrl, newName);
   }
 
-  async deleteJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
+  deleteJob(environment: JenkinsEnvironmentRef, jobUrl: string): Promise<void> {
     return this.queueAndJobManagementOperations.deleteJob(environment, jobUrl);
   }
 
-  async copyJob(
+  copyJob(
     environment: JenkinsEnvironmentRef,
     parentUrl: string,
     sourceName: string,
@@ -854,7 +848,7 @@ export class JenkinsDataService
     );
   }
 
-  async createItem(
+  createItem(
     kind: JenkinsModeCreateKind,
     environment: JenkinsEnvironmentRef,
     parentUrl: string,
@@ -863,7 +857,7 @@ export class JenkinsDataService
     return this.queueAndJobManagementOperations.createItem(kind, environment, parentUrl, newName);
   }
 
-  async createMultibranchPipeline(
+  createMultibranchPipeline(
     environment: JenkinsEnvironmentRef,
     parentUrl: string,
     newName: string,

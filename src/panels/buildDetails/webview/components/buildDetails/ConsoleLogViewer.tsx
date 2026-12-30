@@ -140,18 +140,20 @@ export function ConsoleLogViewer({
     [onFollowLogChange]
   );
 
+  const pauseFollow = useCallback(() => {
+    if (!canFollow) {
+      detachedLogKeyRef.current = logKey;
+      return;
+    }
+    if (requestedFollowRef.current) {
+      autoPausedRef.current = true;
+      requestFollow(false);
+    }
+  }, [canFollow, logKey, requestFollow]);
+
   const { showScrollToTop, isAtBottom, scrollConsoleToBottom, scrollConsoleToTop } =
     useConsoleOutputScroll(consoleOutputRef, scrollKey, {
-      onUserScrollAwayFromBottom: () => {
-        if (!canFollow) {
-          detachedLogKeyRef.current = logKey;
-          return;
-        }
-        if (requestedFollowRef.current) {
-          autoPausedRef.current = true;
-          requestFollow(false);
-        }
-      },
+      onUserScrollAwayFromBottom: pauseFollow,
       onUserReachBottom: () => {
         if (!canFollow) {
           detachedLogKeyRef.current = undefined;
@@ -204,14 +206,7 @@ export function ConsoleLogViewer({
     if (!output || !link) {
       return;
     }
-    if (canFollow) {
-      if (requestedFollowRef.current) {
-        autoPausedRef.current = true;
-        requestFollow(false);
-      }
-    } else {
-      detachedLogKeyRef.current = logKey;
-    }
+    pauseFollow();
     const outputRect = output.getBoundingClientRect();
     const linkRect = link.getBoundingClientRect();
     output.scrollTo({
@@ -220,7 +215,7 @@ export function ConsoleLogViewer({
       behavior: prefersReducedMotion() ? "auto" : "smooth"
     });
     link.focus({ preventScroll: true });
-  }, [consoleOutputRef, canFollow, logKey, requestFollow]);
+  }, [consoleOutputRef, pauseFollow]);
 
   const announcement = useConsoleAnnouncement({
     logKey,

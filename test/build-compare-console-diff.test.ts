@@ -63,6 +63,25 @@ function createFakeBackend(
 }
 
 describe("buildConsoleComparisonSection", () => {
+  it("counts trailing context across many chunks within a single line", async () => {
+    const chunks = Array<string>(64).fill("abc");
+    const backend = createFakeBackend({
+      [BASELINE_URL]: ["baseline\n"],
+      [TARGET_URL]: ["target\n", ...chunks, "\n", "tail\n".repeat(78), "extra\n"]
+    });
+    const result = await buildConsoleComparisonSection(
+      backend,
+      { maxBytes: 1024, maxLines: 100 },
+      ENVIRONMENT,
+      BASELINE_URL,
+      TARGET_URL
+    );
+
+    assert.equal(result.targetLines.length, 80);
+    assert.equal(result.targetLines[1].text, chunks.join(""));
+    assert.equal(result.targetLines[79].text, "tail");
+  });
+
   it.each([
     { scenario: "characters differ", baselineSuffix: "baseline\n" },
     { scenario: "one log ends after a shared prefix", baselineSuffix: "" }

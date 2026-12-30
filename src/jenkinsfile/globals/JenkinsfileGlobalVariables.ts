@@ -8,16 +8,10 @@ interface JenkinsfileEnvVariableInfo {
   multibranchOnly?: boolean;
 }
 
-interface JenkinsfileRunWrapperMember {
-  name: string;
-  /** Display label, such as `getBuildCauses(String)`. */
-  label: string;
-  kind: "property" | "method";
-  /** Return type name. */
+interface JenkinsfileRunWrapperMember extends JenkinsfileGlobalMember {
   type: string;
+  detail: string;
   documentation: string;
-  /** Snippet text for methods. */
-  snippet?: string;
 }
 
 export interface JenkinsfileGlobalMember {
@@ -126,6 +120,7 @@ const property = (
   name,
   label: name,
   kind: "property",
+  detail: type,
   type,
   documentation
 });
@@ -136,7 +131,15 @@ const method = (
   type: string,
   documentation: string,
   snippet: string
-): JenkinsfileRunWrapperMember => ({ name, label, kind: "method", type, documentation, snippet });
+): JenkinsfileRunWrapperMember => ({
+  name,
+  label,
+  kind: "method",
+  detail: type,
+  type,
+  documentation,
+  snippet
+});
 
 const RUN_WRAPPER = "RunWrapper";
 
@@ -256,15 +259,7 @@ export function resolveMemberCompletions(
     case "params":
       return resolveParamMembers(model);
     case RUN_WRAPPER:
-      return JENKINSFILE_RUN_WRAPPER_MEMBERS.map((member) => ({
-        name: member.name,
-        label: member.label,
-        kind: member.kind,
-        detail: member.type,
-        documentation: member.documentation,
-        snippet: member.snippet,
-        type: member.type
-      }));
+      return JENKINSFILE_RUN_WRAPPER_MEMBERS.slice();
     default:
       return [];
   }

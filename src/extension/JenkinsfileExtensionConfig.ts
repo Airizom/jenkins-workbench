@@ -3,7 +3,7 @@ import type { JenkinsfileIntelligenceConfig } from "../jenkinsfile/JenkinsfileIn
 import type { JenkinsSharedLibraryConfigEntry } from "../jenkinsfile/sharedLibraries/JenkinsSharedLibraryTypes";
 import type { JenkinsfileValidationConfig } from "../validation/JenkinsfileValidationTypes";
 import * as definitions from "./ExtensionConfigDefinitions";
-import { getBoundedIntegerConfigValue, normalizeStringList } from "./ExtensionConfigValueReaders";
+import { getClampedIntegerConfigValue, normalizeStringList } from "./ExtensionConfigValueReaders";
 
 function getJenkinsfileValidationEnabled(config: vscode.WorkspaceConfiguration): boolean {
   return Boolean(
@@ -33,7 +33,7 @@ function getJenkinsfileValidationRunOnSave(config: vscode.WorkspaceConfiguration
 }
 
 function getJenkinsfileValidationChangeDebounceMs(config: vscode.WorkspaceConfiguration): number {
-  return getBoundedIntegerConfigValue(
+  return getClampedIntegerConfigValue(
     config,
     definitions.CONFIG_KEYS.jenkinsfileValidationChangeDebounce,
     definitions.DEFAULT_JENKINSFILE_VALIDATION_DEBOUNCE_MS,

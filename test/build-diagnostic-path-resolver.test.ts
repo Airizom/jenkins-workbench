@@ -88,6 +88,29 @@ describe("BuildDiagnosticPathResolver", () => {
     statError = undefined;
   });
 
+  it("serializes mappings once per frozen profile and respects changed mappings", async () => {
+    const types = await import("../src/buildDiagnostics/BuildDiagnosticTypes");
+    const resolver = new BuildDiagnosticPathResolver();
+    const repository = vscodeStub.Uri.file("/workspace/repo");
+    const mapped = (local: string) =>
+      profile({ pathMappings: [{ type: "prefix", remote: "/build", local }] });
+    const configured = mapped("src");
+    const diagnostic = { rawPath: "/build/a.ts" };
+    const target = vscodeStub.Uri.joinPath(repository, "lib/a.ts");
+    existingFiles.add(target.toString());
+    const serialize = vi.spyOn(types, "serializePathMappings");
+    try {
+      await resolver.resolve(repository as never, configured, diagnostic);
+      await resolver.resolve(repository as never, configured, { rawPath: "/build/b.ts" });
+      assert.equal(serialize.mock.calls.length, 1);
+      const changed = await resolver.resolve(repository as never, mapped("lib"), diagnostic);
+      assert.equal(changed.status, "resolved");
+      assert.equal(changed.uri.toString(), target.toString());
+    } finally {
+      serialize.mockRestore();
+    }
+  });
+
   describe.each(["file", "vscode-remote"])("%s repository confinement", (scheme) => {
     it.skipIf(process.platform === "win32").each([
       ["direct", "file"],

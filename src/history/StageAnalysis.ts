@@ -7,6 +7,7 @@ import {
 } from "../jenkins/pipeline/PipelineStageComparison";
 import type { PipelineStage } from "../jenkins/pipeline/PipelineTypes";
 import type { JenkinsWorkflowRun } from "../jenkins/types";
+import { analyzeTransitions } from "./HistoryAnalysis";
 
 export const STAGE_OUTCOMES = [
   "success",
@@ -224,20 +225,10 @@ function recordTiming(cell: StageCell, durations: number[]): void {
 }
 
 function hasIntermittentFailure(cells: StageCell[]): boolean {
-  let previous: StageOutcome | undefined;
-  let transitions = 0;
-  for (const cell of cells) {
+  return analyzeTransitions(cells, (cell) => {
     const status = eligibleStatus(cell);
-    if (status !== "success" && status !== "failure") {
-      previous = undefined;
-      transitions = 0;
-      continue;
-    }
-    if (previous && previous !== status) transitions++;
-    if (transitions >= 2) return true;
-    previous = status;
-  }
-  return false;
+    return status === "success" ? "passed" : status === "failure" ? "failed" : undefined;
+  }).intermittent;
 }
 
 function eligibleStatus(cell: StageCell) {

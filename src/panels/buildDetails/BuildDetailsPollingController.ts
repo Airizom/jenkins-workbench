@@ -16,6 +16,7 @@ import type {
   BuildDetailsStatusBackend,
   BuildDetailsTestsBackend
 } from "./BuildDetailsBackend";
+import { resolvePanelTitle } from "./BuildDetailsInitialState";
 import { BuildDetailsRunConsole } from "./BuildDetailsRunConsole";
 import {
   BuildRunConflictError,
@@ -160,12 +161,7 @@ export class BuildDetailsPollingController {
       environment: this.environment,
       buildUrl: this.buildUrl,
       maxConsoleChars: this.maxConsoleChars,
-      callbacks: {
-        onConsoleAppend: this.callbacks.onConsoleAppend,
-        onConsoleSet: this.callbacks.onConsoleSet,
-        onConsoleHtmlAppend: this.callbacks.onConsoleHtmlAppend,
-        onConsoleHtmlSet: this.callbacks.onConsoleHtmlSet
-      }
+      callbacks: this.callbacks
     });
   }
 
@@ -659,7 +655,7 @@ export class BuildDetailsPollingController {
         stream.applyResult(consoleResult);
       }
       if (details) {
-        const title = details.fullDisplayName ?? details.displayName;
+        const title = resolvePanelTitle(details);
         if (title) {
           this.callbacks.onTitle(title);
         }

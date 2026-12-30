@@ -7,7 +7,10 @@ import type {
 import { trimToUndefined } from "../shared/stringValues";
 import type { NodeLabelClassification, NodeLabelInput } from "./NodeLabelClassification";
 import { classifyNodeLabels, normalizeLabelKey } from "./NodeLabelClassification";
-import { evaluateLabelExpression, parseCompoundLabelExpression } from "./NodeLabelExpression";
+import {
+  createLabelExpressionEvaluator,
+  parseCompoundLabelExpression
+} from "./NodeLabelExpression";
 
 export interface QueueWorkBuildOptions {
   nodes?: NodeLabelInput[];
@@ -76,10 +79,19 @@ export function buildNodeQueuedWorkViewModel(
   const matchingQueueItems: QueueWorkItemViewModel[] = [];
   const anyQueueItems: QueueWorkItemViewModel[] = [];
   const selfLabelQueueItems: QueueWorkItemViewModel[] = [];
+  let evaluate: ReturnType<typeof createLabelExpressionEvaluator> | undefined;
+  const matchesExpression = (label: string): boolean => {
+    const expression = expressions.get(label);
+    if (!expression) {
+      return false;
+    }
+    evaluate ??= createLabelExpressionEvaluator(labels.allLabels);
+    return evaluate(expression);
+  };
   for (const item of queueItems) {
     if (
       hasMatchingLabel(item, labels.poolLabelSet) ||
-      hasMatchingLabelExpression(item, labels.allLabels, expressions)
+      item.queuedForLabels.some(matchesExpression)
     ) {
       matchingQueueItems.push(item);
     }
@@ -114,17 +126,6 @@ function resolveQueuedForLabels(
 
 function hasMatchingLabel(item: QueueWorkItemViewModel, labelKeys: Set<string>): boolean {
   return item.queuedForLabels.some((label) => labelKeys.has(normalizeLabelKey(label)));
-}
-
-function hasMatchingLabelExpression(
-  item: QueueWorkItemViewModel,
-  nodeLabels: string[],
-  expressions: QueueLabelExpressions
-): boolean {
-  return item.queuedForLabels.some((label) => {
-    const expression = expressions.get(label);
-    return expression !== undefined && evaluateLabelExpression(expression, nodeLabels);
-  });
 }
 
 function formatQueueStatus(item: JenkinsQueueItemInfo): string {

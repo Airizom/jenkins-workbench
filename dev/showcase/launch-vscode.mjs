@@ -87,7 +87,7 @@ function writeSettings() {
     "security.workspace.trust.enabled": false,
     "telemetry.telemetryLevel": "off",
     "update.mode": "none",
-    "jenkinsWorkbench.statusRefreshIntervalSeconds": 5,
+    "jenkinsWorkbench.pollIntervalSeconds": 5,
     "jenkinsWorkbench.queuePollIntervalSeconds": 5
   };
   writeFileSync(join(userData, "User", "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);

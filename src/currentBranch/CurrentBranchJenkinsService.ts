@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { formatError } from "../formatters/ErrorFormatters";
 import type { JenkinsStatusRefreshService } from "../services/JenkinsStatusRefreshService";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
-import { captureCheckout, isCheckoutCurrent } from "./CurrentBranchCheckout";
+import { isCheckoutCurrent } from "./CurrentBranchCheckout";
 import type { CurrentBranchLinkResolver } from "./CurrentBranchLinkResolver";
 import type { CurrentBranchRefreshCoordinator } from "./CurrentBranchRefreshCoordinator";
 import type { CurrentBranchRepositoryResolver } from "./CurrentBranchRepositoryResolver";
@@ -107,7 +107,7 @@ export class CurrentBranchJenkinsService implements vscode.Disposable {
     const sameBranch =
       !!active &&
       active.repositoryUriString === state.repository.repositoryUriString &&
-      captureCheckout(active.repository).branch === state.branchName;
+      active.repository.state.HEAD?.name === state.branchName;
     if (!sameBranch) {
       this.updateState({ kind: "resolving" });
     } else if (state.kind === "matched") {

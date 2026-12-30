@@ -314,10 +314,7 @@ export const EMPTY_BUILD_NAVIGATION: BuildNavigationViewModel = {
 };
 
 export { isBuildQueueId } from "../../../shared/build/BuildCompletionEvidence";
-
-export function isFollowTargetToken(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
+export { isPositiveSafeInteger as isFollowTargetToken } from "../../../shared/runtimeGuards";
 
 export interface BuildDetailsViewModel {
   actionMenu?: BuildActionMenu;

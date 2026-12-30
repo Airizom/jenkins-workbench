@@ -1,12 +1,8 @@
 import type { TextDocument } from "vscode";
-import {
-  type CodeMaskState,
-  codeBeforeLineComment,
-  maskNonCode,
-  scanLineCode
-} from "./JenkinsfilePipelineScanner";
+import { type CodeMaskState, maskNonCode, scanLineCode } from "./JenkinsfilePipelineScanner";
 
 export interface PipelineBlockContext {
+  readonly source: PipelineTextSource;
   openLine: number;
   openChar: number;
   closeLine: number;
@@ -113,6 +109,7 @@ function parsePipelineBlockAtLine(
   }
   const indentInfo = resolveIndentation(source, header.pipelineIndent, open.line, close.line);
   return {
+    source,
     openLine: open.line,
     openChar: open.character,
     closeLine: close.line,
@@ -125,13 +122,12 @@ function parsePipelineBlockAtLine(
 }
 
 function matchPipelineHeader(lineText: string): PipelineHeaderMatch | undefined {
-  const signature = codeBeforeLineComment(lineText);
-  const pipelineMatch = signature.match(/^\s*pipeline\b/);
+  const pipelineMatch = lineText.match(/^\s*pipeline\b/);
   if (!pipelineMatch) {
     return undefined;
   }
-  const hasInlineBrace = /\bpipeline\b[^{]*\{/.test(signature);
-  const isBarePipeline = !hasInlineBrace && /^\s*pipeline\s*$/.test(signature);
+  const hasInlineBrace = /\bpipeline\b[^{]*\{/.test(lineText);
+  const isBarePipeline = !hasInlineBrace && /^\s*pipeline\s*$/.test(lineText);
   if (!hasInlineBrace && !isBarePipeline) {
     return undefined;
   }
@@ -167,7 +163,7 @@ function findOpeningBraceOnFollowingLine(
     return undefined;
   }
   const nextText = source.lineAt(nextLine);
-  if (codeBeforeLineComment(nextText).trim() !== "{") {
+  if (nextText.trim() !== "{") {
     return undefined;
   }
   return { line: nextLine, character: nextText.indexOf("{") };
@@ -198,7 +194,7 @@ export function hasTopLevelSection(
     const lineText = document.lineAt(context.openLine).text;
     return hasInlineTopLevelSection(lineText, context.openChar + 1, context.closeChar, token);
   }
-  return findTopLevelSectionLine(createCodeSource(document), context, token) !== undefined;
+  return findTopLevelSectionLine(context.source, context, token) !== undefined;
 }
 
 function hasInlineTopLevelSection(
@@ -225,7 +221,7 @@ export function resolveInsertLocation(
   if (context.inline) {
     return { line: context.closeLine, character: context.closeChar };
   }
-  const source = createCodeSource(document);
+  const { source } = context;
 
   if (section === "stages") {
     const agentLine = findTopLevelSectionLine(source, context, "agent");
@@ -365,8 +361,7 @@ function findSectionEndLine(
       return sectionLine;
     }
     const nextText = source.lineAt(nextLine);
-    const nextSignature = codeBeforeLineComment(nextText).trim();
-    if (nextSignature !== "{") {
+    if (nextText.trim() !== "{") {
       return sectionLine;
     }
     openChar = nextText.indexOf("{");

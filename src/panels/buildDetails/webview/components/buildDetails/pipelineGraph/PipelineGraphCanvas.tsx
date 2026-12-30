@@ -294,17 +294,18 @@ function usePipelineGraphViewport(
     }));
   };
 
+  const pan = (deltaX: number, deltaY: number) => {
+    adjustViewport((current) => ({
+      ...current,
+      x: current.x + deltaX,
+      y: current.y + deltaY
+    }));
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) {
       return;
     }
-    const pan = (deltaX: number, deltaY: number) => {
-      adjustViewport((current) => ({
-        ...current,
-        x: current.x + deltaX,
-        y: current.y + deltaY
-      }));
-    };
     switch (event.key) {
       case "ArrowLeft":
         pan(KEYBOARD_PAN_STEP, 0);
@@ -363,11 +364,7 @@ function usePipelineGraphViewport(
       x: event.clientX,
       y: event.clientY
     };
-    adjustViewport((current) => ({
-      ...current,
-      x: current.x + deltaX,
-      y: current.y + deltaY
-    }));
+    pan(deltaX, deltaY);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {

@@ -1,4 +1,8 @@
-import type { EnvironmentScope, EnvironmentWithScope } from "../storage/JenkinsEnvironmentStore";
+import type {
+  EnvironmentScope,
+  EnvironmentWithScope,
+  JenkinsEnvironmentStore
+} from "../storage/JenkinsEnvironmentStore";
 
 export interface JenkinsEnvironmentRef {
   environmentId: string;
@@ -18,4 +22,11 @@ export function toJenkinsEnvironmentRef(environment: EnvironmentWithScope): Jenk
     username: environment.username,
     ...(environment.allowInsecureTls === true ? { allowInsecureTls: true } : {})
   };
+}
+
+export function isCurrentController(
+  store: Pick<JenkinsEnvironmentStore, "isCurrentController">,
+  ref: JenkinsEnvironmentRef
+): boolean {
+  return store.isCurrentController(ref.scope, ref.environmentId, ref.url);
 }

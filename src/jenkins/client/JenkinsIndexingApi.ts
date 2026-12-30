@@ -4,7 +4,11 @@ import { JenkinsRequestError } from "../errors";
 import type { JenkinsIndexingLog, JenkinsIndexingLogOptions } from "../JenkinsIndexingTypes";
 import { buildActionUrl } from "../urls";
 import type { JenkinsClientContext } from "./JenkinsClientContext";
-import { type JenkinsTextPrefixResult, readTextPrefixFromStream } from "./JenkinsConsoleStream";
+import {
+  findTailStart,
+  type JenkinsTextPrefixResult,
+  readTextPrefixFromStream
+} from "./JenkinsConsoleStream";
 
 const MAX_CHARS = 200_000;
 const PREFIX_BYTES = 4096;
@@ -123,8 +127,8 @@ function buildObservation(
   source: JenkinsIndexingLog["source"],
   start = 0
 ): JenkinsIndexingLog {
-  const characters = Array.from(response.text);
-  const text = characters.slice(-maxChars).join("");
+  const index = findTailStart(response.text, maxChars);
+  const text = response.text.slice(index);
   const moreData =
     source === "progressive" && !response.truncated ? parseMoreData(response.headers) : undefined;
   return {
@@ -132,7 +136,7 @@ function buildObservation(
     textSize,
     moreData,
     prefix,
-    truncated: start > 0 || response.truncated || characters.length > maxChars,
+    truncated: start > 0 || response.truncated || index > 0,
     fingerprint: createHash("sha256")
       .update(JSON.stringify([textSize, prefix, text]))
       .digest("hex"),

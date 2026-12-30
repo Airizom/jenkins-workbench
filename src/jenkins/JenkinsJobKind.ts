@@ -1,11 +1,9 @@
 import type { JenkinsJob, JenkinsJobKind } from "./types";
 
 const JOB_CLASSIFIER_TOKENS: Array<{ readonly token: string; readonly kind: JenkinsJobKind }> = [
-  { token: "organizationfolder", kind: "folder" },
   { token: "folder", kind: "folder" },
   { token: "workflowmultibranchproject", kind: "multibranch" },
-  { token: "workflowjob", kind: "pipeline" },
-  { token: "job", kind: "job" }
+  { token: "workflowjob", kind: "pipeline" }
 ];
 
 export function classifyJenkinsJob(job: JenkinsJob): JenkinsJobKind {

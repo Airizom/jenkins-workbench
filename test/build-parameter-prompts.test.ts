@@ -57,6 +57,7 @@ vi.doMock("vscode", () => vscodeMock);
 const { promptParameterValues } = await import(
   "../src/ui/buildParameterPrompts/ParameterValuePrompts"
 );
+const { handlePresetSave } = await import("../src/ui/buildParameterPrompts/PresetSavePrompts");
 const { choosePreset } = await import("../src/ui/buildParameterPrompts/PresetSelectionPrompts");
 
 function createOptions(
@@ -83,6 +84,23 @@ beforeEach(() => {
   multiChoicePicks = undefined;
   inputBoxValue = "typed-secret";
   openedTextDocuments = 0;
+});
+
+it("lists presets only when suggesting a new preset name", async () => {
+  const options = createOptions([]);
+  const selectedPreset = { id: "p1", name: "Preset 1", updatedAt: 1 };
+  const listPresets = vi.fn().mockResolvedValue([selectedPreset]);
+  const savePreset = vi.fn();
+  Object.assign(options.presetStore, { listPresets, savePreset });
+  const prompted = { payload: { fields: [], files: [] }, values: {} };
+
+  await handlePresetSave(options, { mode: "saveUpdate", selectedPreset, prompted });
+  assert.equal(listPresets.mock.calls.length, 0);
+  assert.equal(savePreset.mock.calls[0][3].id, selectedPreset.id);
+
+  await handlePresetSave(options, { mode: "saveNew", prompted });
+  assert.equal(listPresets.mock.calls.length, 1);
+  assert.equal(inputBoxCalls[0].value, "Preset 2");
 });
 
 describe("promptParameterValues multi-choice parameters", () => {

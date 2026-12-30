@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type { JobSearchEntry } from "../src/jenkins/JenkinsDataService";
 import { ACTIVITY_GROUP_ORDER } from "../src/tree/ActivityTypes";
 import type { ActivityGroups } from "../src/tree/activity/ActivityCollectionModel";
@@ -119,19 +119,26 @@ describe("promoteAwaitingInputJobs", () => {
     assert.deepEqual(groups.get("running"), [running]);
   });
 
-  it("preserves candidate order while excluding and limiting running jobs", () => {
+  it("checks interleaved candidates once in order until both groups are full", () => {
     const groups = createActivityGroups();
     const awaiting = createEntry("awaiting", "red_anime");
     const first = createEntry("first", "blue_anime");
     const second = createEntry("second", "blue_anime");
     const third = createEntry("third", "blue_anime");
-    const candidates = [awaiting, first, second, third];
+    const later = createEntry("later", "blue_anime");
+    const candidates = [first, awaiting, second, third, later, createEntry("unused")];
+    const urls = new Set([awaiting.url, later.url]);
+    const has = vi.spyOn(urls, "has");
     groups.set("running", candidates);
 
-    promoteAwaitingInputJobs(groups, candidates, new Set([awaiting.url]), 2);
+    promoteAwaitingInputJobs(groups, candidates, urls, 2);
 
-    assert.deepEqual(groups.get("awaitingInput"), [awaiting]);
+    assert.deepEqual(groups.get("awaitingInput"), [awaiting, later]);
     assert.deepEqual(groups.get("running"), [first, second]);
+    assert.deepEqual(
+      has.mock.calls,
+      candidates.slice(0, 5).map((entry) => [entry.url])
+    );
   });
 
   it("removes confirmed awaiting-input jobs when the awaiting group is already full", () => {

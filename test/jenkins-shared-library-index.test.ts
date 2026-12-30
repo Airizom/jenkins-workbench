@@ -193,6 +193,8 @@ describe("JenkinsSharedLibraryIndex", () => {
         varNames: ["deploy"]
       }
     ]);
+    assert.equal(index.isVarsFile(fileUri("/ws/acme/vars/deploy.groovy")), true);
+    assert.equal(index.isVarsFile(fileUri("/ws/acme/vars/bad-name.groovy")), false);
     const deploy = await index.getVar("acme", "deploy");
     assert.equal(deploy?.documentation, "Deploys");
     assert.equal(deploy?.source?.uri, "file:///ws/acme/vars/deploy.groovy");
@@ -460,6 +462,11 @@ describe("JenkinsSharedLibraryIndex", () => {
     assert.equal(calls.readFile, 5);
     assert.equal(calls.readDirectory, 5);
     assert.equal(calls.watchers, 3);
+
+    addFile("/ws/acme/vars/notify.txt", "Sends a message");
+    fire(watchers[0], "create", "/ws/acme/vars/notify.txt");
+    assert.equal((await index.getVar("acme", "notify"))?.documentation, "Sends a message");
+    assert.equal(calls.readFile, 7);
     index.dispose();
   });
 

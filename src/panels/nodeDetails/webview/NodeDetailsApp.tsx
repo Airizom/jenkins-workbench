@@ -17,13 +17,13 @@ import {
 } from "../../shared/webview/lib/vscodeApi";
 import type { NodeDetailsIncomingMessage } from "../shared/NodeDetailsPanelMessages";
 import { isNodeDetailsPanelState } from "../shared/NodeDetailsPanelWebviewState";
+import { NODE_DETAILS_TABS, type NodeDetailsTab } from "../shared/NodeDetailsTabs";
 import { NodeDetailsAlerts } from "./components/nodeDetails/NodeDetailsAlerts";
 import type { NodeAction } from "./components/nodeDetails/NodeDetailsHero";
 import { NodeDetailsHero } from "./components/nodeDetails/NodeDetailsHero";
 import { NodeDetailsTabs } from "./components/nodeDetails/NodeDetailsTabs";
 import { isStaleUpdatedAt, parseDate } from "./components/nodeDetails/nodeDetailsUtils";
 import { useNodeDetailsMessages } from "./hooks/useNodeDetailsMessages";
-import { loadAdvancedNodeDetailsForTab, type NodeDetailsTab } from "./nodeDetailsTabValues";
 import {
   getInitialState,
   type NodeDetailsState,
@@ -48,9 +48,15 @@ export function NodeDetailsApp(): React.JSX.Element {
         logFollowing: state.agentLog.following
       });
     }
-    postMessage({ type: "setNodeAgentLogFollowing", following: state.agentLog.following });
-    postMessage({ type: "setNodeDetailsTab", tab: state.activeTab });
   }, [state.activeTab, state.agentLog.following]);
+
+  useEffect(() => {
+    postMessage({ type: "setNodeAgentLogFollowing", following: state.agentLog.following });
+  }, [state.agentLog.following]);
+
+  useEffect(() => {
+    postMessage({ type: "setNodeDetailsTab", tab: state.activeTab });
+  }, [state.activeTab]);
 
   const updatedAtDate = useMemo(() => parseDate(state.updatedAt), [state.updatedAt]);
   const updatedAtLabel = useMemo(
@@ -121,11 +127,13 @@ export function NodeDetailsApp(): React.JSX.Element {
 
   const handleDiagnosticsToggle = (value: NodeDetailsTab) => {
     dispatch({ type: "selectTab", tab: value });
-    loadAdvancedNodeDetailsForTab(
-      value,
-      state.advancedLoaded || state.advancedRequested,
-      requestAdvancedDetails
-    );
+    if (
+      value === NODE_DETAILS_TABS.DIAGNOSTICS &&
+      !state.advancedLoaded &&
+      !state.advancedRequested
+    ) {
+      requestAdvancedDetails();
+    }
   };
 
   // Nothing loaded yet and the load failed: show one failure view instead of

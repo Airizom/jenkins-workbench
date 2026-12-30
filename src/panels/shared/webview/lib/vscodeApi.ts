@@ -5,14 +5,8 @@ type VsCodeApi = {
 };
 
 let vscodeApiInstance: VsCodeApi | undefined;
-let injectedStateApplied = false;
 
 function applyInjectedPanelState(api: VsCodeApi): void {
-  if (injectedStateApplied) {
-    return;
-  }
-  injectedStateApplied = true;
-
   const windowWithState = window as {
     __JENKINS_WORKBENCH_PANEL_STATE__?: unknown;
   };

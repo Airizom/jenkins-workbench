@@ -84,6 +84,7 @@ describe("HtmlConsoleStream", () => {
     const state = stream as unknown as {
       consoleHtmlBuffer?: string;
       consoleHtmlBufferLength: number;
+      snapshotLength: number;
     };
 
     assert.deepEqual(await stream.tryInitialize(undefined), {
@@ -113,6 +114,10 @@ describe("HtmlConsoleStream", () => {
     assert.equal(state.consoleHtmlBufferLength, 0);
     assert.equal(stream.shouldContinuePolling(), true);
 
+    stream.applyResult({ html: "", textSize: 5, textSizeKnown: true, moreData: true });
+    assert.equal(stream.shouldContinuePolling(), true);
+    assert.equal(sets.length, 0);
+
     const resetHtml = "<i>tail</i>";
     stream.applyResult({
       html: resetHtml,
@@ -124,6 +129,7 @@ describe("HtmlConsoleStream", () => {
       { html: resetHtml, truncated: true, textRange: { start: 5, end: 15 } }
     ]);
     assert.equal(state.consoleHtmlBufferLength, resetHtml.length);
+    assert.equal(stream.shouldContinuePolling(), false);
 
     stream.applyResult({ html: "", textSize: 26, textSizeKnown: true, moreData: true });
     stream.applyResult({ html: "", textSize: 26, textSizeKnown: true, moreData: false });
@@ -133,6 +139,8 @@ describe("HtmlConsoleStream", () => {
       textRange: { start: 16, end: 26 }
     });
     assert.equal(state.consoleHtmlBufferLength, 0);
+    assert.equal(state.snapshotLength, 0);
+    assert.equal(stream.shouldContinuePolling(), false);
   });
 
   it("uses UTF-8 bytes to align the initial HTML window with the text tail", async () => {

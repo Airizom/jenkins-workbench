@@ -139,6 +139,7 @@ describe("NodeDetailsPanelMessages", () => {
       createNodeDetailsViewModel({ labels: "linux" }),
       createNodeDetailsViewModel({ labels: [1] }),
       createNodeDetailsViewModel({ errors: undefined }),
+      createNodeDetailsViewModel({ errors: ["error", false] }),
       createNodeDetailsViewModel({ executors: undefined }),
       createNodeDetailsViewModel({ executors: [{ id: 0, statusLabel: "Idle", isIdle: true }] }),
       createNodeDetailsViewModel({ oneOffExecutors: [null] }),
@@ -150,6 +151,9 @@ describe("NodeDetailsPanelMessages", () => {
       createNodeDetailsViewModel({ loadStatistics: {} }),
       createNodeDetailsViewModel({ loadStatistics: [null] }),
       createNodeDetailsViewModel({ queuedWork: undefined }),
+      createNodeDetailsViewModel({
+        queuedWork: { matchingQueueItems: [], anyQueueItems: [null], selfLabelQueueItems: [] }
+      }),
       createNodeDetailsViewModel({ queuedWork: { matchingQueueItems: [] } }),
       createNodeDetailsViewModel({
         queuedWork: { matchingQueueItems: [], anyQueueItems: "none", selfLabelQueueItems: [] }

@@ -24,7 +24,6 @@ export function TestPassDonutCard({
   summary,
   onShowTests
 }: TestPassDonutCardProps): React.JSX.Element {
-  const distribution = getTestDistribution(summary);
   const outcome = describeTestOutcome(summary);
   const hasFailures = summary.failedCount > 0;
 
@@ -39,9 +38,7 @@ export function TestPassDonutCard({
           <div className="flex flex-wrap items-center gap-4">
             {/* A handful of failures is a sliver on a green ring, so failed runs
              * lead with the count instead; clean runs show the pass-rate ring. */}
-            {hasFailures ? null : (
-              <TestPassDonut summary={summary} outcome={outcome} distribution={distribution} />
-            )}
+            {hasFailures ? null : <TestPassDonut summary={summary} outcome={outcome} />}
             <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-3">
               {hasFailures ? (
                 <p className="m-0 flex flex-wrap items-baseline gap-x-2">
@@ -106,14 +103,12 @@ function describeDonutCenter(
 
 function TestPassDonut({
   summary,
-  outcome,
-  distribution
+  outcome
 }: {
   summary: BuildTestsSummaryViewModel;
   outcome: TestOutcomeSummary;
-  distribution: ReturnType<typeof getTestDistribution>;
 }): React.JSX.Element {
-  const { skippedPct, passedPct } = distribution;
+  const { skippedPct, passedPct } = getTestDistribution(summary);
   const segments = [
     { pct: passedPct, start: 0, className: "text-success" },
     { pct: skippedPct, start: passedPct, className: "text-warning" }

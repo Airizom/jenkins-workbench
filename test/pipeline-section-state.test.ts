@@ -151,7 +151,6 @@ describe("isDefaultStageSelectionDue", () => {
     done: false,
     isActive: true,
     canValidateLogTarget: true,
-    stageCount: 2,
     hasRestoredTarget: false,
     restoreConsumed: false
   };
@@ -164,7 +163,6 @@ describe("isDefaultStageSelectionDue", () => {
     assert.equal(isDefaultStageSelectionDue({ ...ready, done: true }), false);
     assert.equal(isDefaultStageSelectionDue({ ...ready, isActive: false }), false);
     assert.equal(isDefaultStageSelectionDue({ ...ready, canValidateLogTarget: false }), false);
-    assert.equal(isDefaultStageSelectionDue({ ...ready, stageCount: 0 }), false);
     assert.equal(isDefaultStageSelectionDue({ ...ready, hasRestoredTarget: true }), false);
     assert.equal(
       isDefaultStageSelectionDue({ ...ready, hasRestoredTarget: true, restoreConsumed: true }),
@@ -245,6 +243,17 @@ describe("planStageRequest", () => {
 describe("canFollowPipelineNodeLog", () => {
   const target = makeTarget({ key: "run" });
   const stages = [makeStage({ key: "run", statusClass: "running", logTarget: target })];
+
+  it("skips stage lookup for finished builds and polling logs", () => {
+    const stage = {
+      ...makeStage(),
+      get logTarget(): never {
+        throw new Error("Unexpected stage lookup");
+      }
+    };
+    assert.equal(canFollowPipelineNodeLog([stage], makeLog({ target }), false), false);
+    assert.equal(canFollowPipelineNodeLog([stage], makeLog({ target, polling: true }), true), true);
+  });
 
   it("never follows a finished build", () => {
     assert.equal(

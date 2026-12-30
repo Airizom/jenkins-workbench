@@ -19,7 +19,7 @@ import {
   isNodeDetailsTab,
   NODE_DETAILS_TABS,
   type NodeDetailsTab
-} from "../../nodeDetailsTabValues";
+} from "../../../shared/NodeDetailsTabs";
 import type { NodeDetailsState } from "../../state/nodeDetailsState";
 import { NodeAgentLogSection } from "./NodeAgentLogSection";
 import { NodeDetailsAdvancedSection } from "./NodeDetailsAdvancedSection";

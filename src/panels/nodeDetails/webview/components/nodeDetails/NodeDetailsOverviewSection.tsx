@@ -2,7 +2,7 @@ import type * as React from "react";
 import { Button } from "../../../../shared/webview/components/ui/button";
 import { CpuIcon, GaugeIcon, TagIcon, TerminalIcon } from "../../../../shared/webview/icons";
 import { NODE_DETAIL_NOT_AVAILABLE_LABEL } from "../../../shared/NodeDetailsContracts";
-import { NODE_DETAILS_TABS, type NodeDetailsTab } from "../../nodeDetailsTabValues";
+import { NODE_DETAILS_TABS, type NodeDetailsTab } from "../../../shared/NodeDetailsTabs";
 import type { NodeDetailsState } from "../../state/nodeDetailsState";
 import { ExecutorSlotGrid } from "./ExecutorSlotGrid";
 import { formatExecutorName } from "./executorUtilization";

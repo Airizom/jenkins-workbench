@@ -37,15 +37,8 @@ export class TreeDataProviderRefreshCoordinator {
   createRefreshWaiter(): TreeRefreshWaiter {
     this.refreshWaiterToken += 1;
     const token = this.refreshWaiterToken;
-    let resolve: (() => void) | undefined;
-
-    const promise = new Promise<void>((resolveFn) => {
-      resolve = resolveFn;
-    });
-
-    this.refreshWaiters.set(token, () => {
-      resolve?.();
-      resolve = undefined;
+    const promise = new Promise<void>((resolve) => {
+      this.refreshWaiters.set(token, resolve);
     });
 
     return {

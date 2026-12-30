@@ -153,6 +153,13 @@ describe("historical baseline", () => {
       getJob: async () => ({ name: "main" }),
       getBuildsForJob: async () => [
         {
+          number: 4,
+          url: "https://jenkins.test/job/p/job/main/4/",
+          result: "SUCCESS",
+          timestamp: 750,
+          duration: 50
+        },
+        {
           number: 3,
           url: "https://jenkins.test/job/p/job/main/3/",
           result: "FAILURE",
@@ -177,15 +184,20 @@ describe("historical baseline", () => {
       getTestReport
     } as unknown as JenkinsDataService;
     const resolver = new HistoryBaselineResolver(data, new HistoryService(data), store);
-    const result = await resolver.resolve(
-      {
-        environment,
-        jobUrl: "https://jenkins.test/job/p/job/feature/",
-        count: 20,
-        active: () => true
-      },
-      { number: 5, url: "https://jenkins.test/job/p/job/feature/5/", timestamp: 1000 }
-    );
+    const resolveAt = (timestamp: number) =>
+      resolver.resolve(
+        {
+          environment,
+          jobUrl: "https://jenkins.test/job/p/job/feature/",
+          count: 20,
+          active: () => true
+        },
+        { number: 5, url: "https://jenkins.test/job/p/job/feature/5/", timestamp }
+      );
+    expect((await resolveAt(799)).build).toBeUndefined();
+    expect((await resolveAt(800)).build?.number).toBe(4);
+    getTestReport.mockClear();
+    const result = await resolveAt(1000);
     expect(result.build?.number).toBe(1);
     expect(result.status).toBe("unavailable");
     expect(result.automatic).toBe(true);

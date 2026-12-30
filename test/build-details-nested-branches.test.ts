@@ -96,8 +96,17 @@ describe("nested pipeline branches", () => {
     };
     const stage = branch(
       "Stage",
-      [],
-      [branch("Outer branch", [], [branch("Nested branch", [failedStep, passedStep])])]
+      [{ ...passedStep, name: "Direct step" }],
+      [
+        branch(
+          "Outer branch",
+          [],
+          [
+            branch("Nested branch", [failedStep, passedStep]),
+            branch("Passing branch", [{ ...passedStep, name: "Nested success" }])
+          ]
+        )
+      ]
     );
     const onSelectPipelineLog = vi.fn();
     const html = renderToStaticMarkup(
@@ -126,7 +135,10 @@ describe("nested pipeline branches", () => {
     assert.equal(html.includes(">Passed leaf step<"), showAll);
     assert.equal(html.match(/>Failed steps only</g)?.length, 1);
     assert.match(html, new RegExp(`aria-pressed="${!showAll}"`));
-    assert.doesNotMatch(html, /No (failed )?steps/);
+    assert.equal(html.includes(">Direct step<"), showAll);
+    assert.equal(html.includes(">Nested success<"), showAll);
+    assert.equal(html.match(/No failed steps\./g)?.length ?? 0, showAll ? 0 : 2);
+    assert.doesNotMatch(html, /No steps available/);
     const openLog = logActions.get("Open log for Failed leaf step");
     assert.ok(openLog, "the nested leaf exposes its log action");
     openLog();

@@ -1,29 +1,32 @@
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import type { JenkinsTestReport } from "../src/jenkins/types";
 import { buildTestsSection } from "../src/panels/buildCompare/BuildCompareTestsSection";
+import type { BuildCompareTestDiffItem } from "../src/panels/buildCompare/shared/BuildCompareContracts";
 import { TestDiffSection } from "../src/panels/buildCompare/webview/components/buildCompare/TestDiffSection";
 import {
   filterTestDiffItems,
   showMoreTestsLabel,
   TEST_DIFF_PAGE_SIZE
 } from "../src/panels/buildCompare/webview/components/buildCompare/testDiff/testDiffModel";
+import * as testStatus from "../src/panels/shared/TestStatusFormatters";
 
 function availableReport(value: JenkinsTestReport) {
   return { status: "available" as const, value };
 }
 
-function report(cases: Array<{ name: string; status: string }>): JenkinsTestReport {
+function report(
+  cases: Array<{ name: string; status: string; duration?: number }>
+): JenkinsTestReport {
   return {
     suites: [
       {
         name: "Suite",
         cases: cases.map((testCase) => ({
-          name: testCase.name,
-          className: "com.example.Suite",
-          status: testCase.status
+          ...testCase,
+          className: "com.example.Suite"
         }))
       }
     ]
@@ -125,13 +128,40 @@ describe("buildTestsSection duplicate identities", () => {
 });
 
 describe("buildTestsSection", () => {
+  function assertIdentity(item: BuildCompareTestDiffItem | undefined, name: string) {
+    assert.equal(item?.name, name);
+    assert.equal(item?.className, "com.example.Suite");
+    assert.equal(item?.suiteName, "Suite");
+    assert.equal(item?.key, JSON.stringify(["com.example.Suite", "Suite", name]));
+  }
+
+  it("only formats persistent failures when comparing identical reports", () => {
+    const result = availableReport(
+      report([
+        { name: "passing", status: "PASSED" },
+        { name: "skipped", status: "SKIPPED" },
+        { name: "failing", status: "FAILED" }
+      ])
+    );
+    const tone = vi.spyOn(testStatus, "testStatusToVisualTone");
+    try {
+      const section = buildTestsSection(result, result);
+      assert.equal(section.unchangedCount, 2);
+      assert.equal(section.stillFailing.length, 1);
+      assertIdentity(section.stillFailing[0], "failing");
+      assert.deepEqual(tone.mock.calls, [["failed"], ["failed"]]);
+    } finally {
+      tone.mockRestore();
+    }
+  });
+
   it("carries status tones for both sides of compared tests", () => {
     const baseline = report([
-      { name: "regressed", status: "PASSED" },
+      { name: "regressed", status: "PASSED", duration: 0.1 },
       { name: "fixed", status: "FAILED" }
     ]);
     const target = report([
-      { name: "regressed", status: "FAILED" },
+      { name: "regressed", status: "FAILED", duration: 0.2 },
       { name: "fixed", status: "PASSED" }
     ]);
 
@@ -140,14 +170,17 @@ describe("buildTestsSection", () => {
     assert.equal(section.newFailures.length, 1);
     assert.equal(section.newFailures[0]?.baselineStatusTone, "passed");
     assert.equal(section.newFailures[0]?.targetStatusTone, "failed");
+    assertIdentity(section.newFailures[0], "regressed");
+    assert.equal(section.newFailures[0]?.baselineDurationLabel, "100 ms");
+    assert.equal(section.newFailures[0]?.targetDurationLabel, "200 ms");
     assert.equal(section.newPasses.length, 1);
     assert.equal(section.newPasses[0]?.baselineStatusTone, "failed");
     assert.equal(section.newPasses[0]?.targetStatusTone, "passed");
   });
 
   it("only assigns a tone to the present side of added and removed tests", () => {
-    const baseline = report([{ name: "removed", status: "PASSED" }]);
-    const target = report([{ name: "added", status: "SKIPPED" }]);
+    const baseline = report([{ name: "removed", status: "PASSED", duration: 0.1 }]);
+    const target = report([{ name: "added", status: "SKIPPED", duration: 0.2 }]);
 
     const section = buildTestsSection(availableReport(baseline), availableReport(target));
 
@@ -157,6 +190,12 @@ describe("buildTestsSection", () => {
     assert.equal(section.removedTests.length, 1);
     assert.equal(section.removedTests[0]?.baselineStatusTone, "passed");
     assert.equal(section.removedTests[0]?.targetStatusTone, undefined);
+    assertIdentity(section.addedTests[0], "added");
+    assertIdentity(section.removedTests[0], "removed");
+    assert.equal(section.addedTests[0]?.baselineDurationLabel, undefined);
+    assert.equal(section.addedTests[0]?.targetDurationLabel, "200 ms");
+    assert.equal(section.removedTests[0]?.baselineDurationLabel, "100 ms");
+    assert.equal(section.removedTests[0]?.targetDurationLabel, undefined);
   });
 
   it("counts an added test that fails as a new failure", () => {
