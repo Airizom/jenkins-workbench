@@ -371,7 +371,7 @@ export abstract class JenkinsScopedJobStore<TEntry extends ScopedJobStoreEntry>
     return removed;
   }
 
-  private readEntries(scope: EnvironmentScope): TEntry[] {
+  protected readEntries(scope: EnvironmentScope): TEntry[] {
     const memento = getScopedMemento(this.context, scope);
     const stored = memento.get<TEntry[]>(this.storageKey);
     // Copy so mutations never touch the memento's cached instance before update resolves.

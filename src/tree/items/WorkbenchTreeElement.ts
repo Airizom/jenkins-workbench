@@ -17,7 +17,8 @@ import type {
   NodesFolderTreeItem,
   PinnedJobsFolderTreeItem,
   PinnedSectionTreeItem,
-  ViewsFolderTreeItem
+  ViewsFolderTreeItem,
+  WatchedJobsFolderTreeItem
 } from "./TreeRootItems";
 import type {
   WorkspaceDirectoryTreeItem,
@@ -34,6 +35,7 @@ export type WorkbenchTreeElement =
   | BuildQueueFolderTreeItem
   | NodesFolderTreeItem
   | PinnedJobsFolderTreeItem
+  | WatchedJobsFolderTreeItem
   | JenkinsViewTreeItem
   | PinnedSectionTreeItem
   | JenkinsFolderTreeItem

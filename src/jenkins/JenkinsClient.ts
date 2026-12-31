@@ -143,8 +143,8 @@ export class JenkinsClient
   // Fallow cannot resolve calls made after clients cross provider and data-operation boundaries.
   // Keep exemptions local so every other facade method remains subject to dead-member analysis.
   // fallow-ignore-next-line unused-class-member
-  getRootJobs(): Promise<JenkinsJob[]> {
-    return this.jobsApi.getRootJobs();
+  getRootJobs(signal?: AbortSignal, beforeRequest?: () => void): Promise<JenkinsJob[]> {
+    return this.jobsApi.getRootJobs(signal, beforeRequest);
   }
 
   // fallow-ignore-next-line unused-class-member
@@ -153,8 +153,12 @@ export class JenkinsClient
   }
 
   // fallow-ignore-next-line unused-class-member
-  getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
-    return this.jobsApi.getFolderJobs(folderUrl, signal);
+  getFolderJobs(
+    folderUrl: string,
+    signal?: AbortSignal,
+    beforeRequest?: () => void
+  ): Promise<JenkinsJob[]> {
+    return this.jobsApi.getFolderJobs(folderUrl, signal, beforeRequest);
   }
 
   // fallow-ignore-next-line unused-class-member

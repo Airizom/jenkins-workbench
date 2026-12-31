@@ -78,6 +78,7 @@ import type { EnvironmentRecordParticipant } from "../../storage/EnvironmentReco
 import type { JenkinsCommitWatchStore } from "../../storage/JenkinsCommitWatchStore";
 import type { JenkinsDiagnosticProfileBindingStore } from "../../storage/JenkinsDiagnosticProfileBindingStore";
 import type { JenkinsEnvironmentStore } from "../../storage/JenkinsEnvironmentStore";
+import type { JenkinsFollowStore } from "../../storage/JenkinsFollowStore";
 import type { JenkinsParameterPresetStore } from "../../storage/JenkinsParameterPresetStore";
 import type { JenkinsPinStore } from "../../storage/JenkinsPinStore";
 import type { JenkinsRepositoryLinkStore } from "../../storage/JenkinsRepositoryLinkStore";
@@ -181,6 +182,7 @@ export interface ExtensionTokenMap {
   viewStateStore: JenkinsViewStateStore;
   currentBranchRepositoryResolver: CurrentBranchRepositoryResolver;
   commitHistory: CurrentBranchCommitHistory;
+  followStore: JenkinsFollowStore;
   commitWatchStore: JenkinsCommitWatchStore;
   commitWatchService: CurrentBranchCommitWatchService;
   currentBranchLinkResolver: CurrentBranchLinkResolver;

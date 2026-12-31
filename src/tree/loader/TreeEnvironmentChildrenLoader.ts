@@ -22,13 +22,15 @@ import {
   JobsFolderTreeItem,
   NodesFolderTreeItem,
   PinnedJobsFolderTreeItem,
-  ViewsFolderTreeItem
+  ViewsFolderTreeItem,
+  WatchedJobsFolderTreeItem
 } from "../items/TreeRootItems";
 import type { WorkbenchTreeElement } from "../items/WorkbenchTreeElement";
 import { buildTreeEnvironmentKey } from "../TreeEnvironmentKeys";
 import type { JenkinsTreeFilter } from "../TreeFilter";
 import { curateTreeViews, type TreeViewCurationOptions } from "../TreeViewCuration";
 import { mapQueueItemsToTreeItems } from "./TreeChildrenMapping";
+import type { TreeJobUrlStateLoader } from "./TreeJobUrlStateLoader";
 import type { TreePlaceholderFactory } from "./TreePlaceholderFactory";
 
 const SIGN_IN_ICON = new vscode.ThemeIcon("sign-in");
@@ -47,7 +49,8 @@ export class TreeEnvironmentChildrenLoader {
     private readonly getActivitySummary: (
       environment: JenkinsEnvironmentRef
     ) => ActivityDisplaySummary | undefined,
-    private readonly placeholders: TreePlaceholderFactory
+    private readonly placeholders: TreePlaceholderFactory,
+    private readonly jobUrlState: Pick<TreeJobUrlStateLoader, "getWatchedJobUrls">
   ) {}
 
   async getInstanceItems(
@@ -93,6 +96,10 @@ export class TreeEnvironmentChildrenLoader {
       items.push(new PinnedJobsFolderTreeItem(element, pinnedEntries.length));
     }
     items.push(
+      new WatchedJobsFolderTreeItem(
+        element,
+        (await this.jobUrlState.getWatchedJobUrls(element)).size
+      ),
       new ActivityFolderTreeItem(element, this.getActivitySummary(element)),
       new JobsFolderTreeItem(element, summary?.jobs, this.treeFilter.getJobFilterMode()),
       new ViewsFolderTreeItem(element),

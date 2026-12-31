@@ -60,6 +60,7 @@ import type { PartialExtensionProviderCatalog } from "../container/ExtensionCont
 import {
   getExtensionConfiguration,
   getFollowTriggeredBuilds,
+  getPersistFollowedBuilds,
   getWatchNotificationOptions
 } from "../ExtensionConfig";
 import { createExtensionRefreshHost } from "../ExtensionRefreshHost";
@@ -222,6 +223,7 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
           store: container.get("environmentStore"),
           dataService: container.get("dataService"),
           actions: container.lazy("followedBuildActions"),
+          watches: container.lazy("watchStore"),
           diagnostics: container.lazy("environmentDiagnosticsPanelLauncher")
         }
       );
@@ -340,12 +342,22 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
     },
     buildCompletionTracker: (container) => {
       const store = container.get("environmentStore");
-      const tracker = new BuildCompletionTracker(container.get("dataService"), {
-        ...container.get("followedBuildActions"),
-        isCurrentController: (ref) => isCurrentController(store, ref),
-        refreshEnvironment: (environmentId) =>
-          container.get("refreshHost").fullEnvironmentRefresh({ environmentId })
-      });
+      const tracker = new BuildCompletionTracker(
+        container.get("dataService"),
+        {
+          ...container.get("followedBuildActions"),
+          isCurrentController: (ref) => isCurrentController(store, ref),
+          refreshEnvironment: (environmentId) =>
+            container.get("refreshHost").fullEnvironmentRefresh({ environmentId })
+        },
+        {
+          persistence: {
+            store: container.get("followStore"),
+            enabled: () => getPersistFollowedBuilds(),
+            environments: store
+          }
+        }
+      );
       options.context.subscriptions.push(
         tracker,
         store.onDidChange(() => tracker.pruneChangedControllers())
@@ -421,6 +433,8 @@ export function createRuntimeProviderCatalog(options: RuntimeProviderOptions) {
         container.get("watchStore"),
         container.get("statusNotifier"),
         {
+          refreshWatchPresentation: () =>
+            container.get("treeDataProvider").refreshWatchPreferences(),
           refreshWatchedJobs: async (environment, changes) => {
             if (isCurrentController(container.get("environmentStore"), environment)) {
               const tree: JenkinsWorkbenchTreeDataProvider = container.get("treeDataProvider");

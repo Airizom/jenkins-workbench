@@ -21,6 +21,7 @@ export class QueueItemTreeItem extends vscode.TreeItem {
   }
 
   public readonly queueId: number;
+  public readonly inQueueSince?: number;
   public readonly taskUrl?: string;
 
   constructor(
@@ -29,6 +30,7 @@ export class QueueItemTreeItem extends vscode.TreeItem {
   ) {
     super(item.name, vscode.TreeItemCollapsibleState.None);
     this.queueId = item.id;
+    this.inQueueSince = item.inQueueSince;
     this.taskUrl = item.taskUrl;
     this.id = QueueItemTreeItem.buildId(environment, item.id);
     this.contextValue = "queueItem";

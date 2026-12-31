@@ -15,13 +15,22 @@ const BUILD_ACTION_PARAMETER_FIELD = "parameters[_class,name,value,type,sensitiv
 const BUILD_MANAGEMENT_FIELDS =
   "number,url,queueId,result,building,keepLog,displayName,description";
 
+// Request one extra entry per collection so a limited changelog is never mistaken for complete.
+export const COMMIT_SEARCH_CHANGESETS = 10;
+export const COMMIT_SEARCH_ITEMS = 100;
+
 export function buildBuildsTree(options?: {
+  commitSearch?: boolean;
   offset?: number;
   includeDetails?: boolean;
   includeParameters?: boolean;
   includeRevisions?: boolean;
   includeDescription?: boolean;
 }): string {
+  if (options?.commitSearch) {
+    const changes = `kind,repositoryUrl,remoteUrls,truncated,items[commitId,id,repositoryUrl,remoteUrls]{0,${COMMIT_SEARCH_ITEMS + 1}}`;
+    return `allBuilds[${PANEL_IDENTITY},actions[_class,${PANEL_CHECKOUT_FIELDS}],changeSet[${changes}],changeSets[${changes}]{0,${COMMIT_SEARCH_CHANGESETS + 1}}]{limit}`;
+  }
   const parts: string[] = [
     options?.offset === undefined ? "builds[" : "allBuilds[",
     "number,url,queueId,result,building,timestamp,duration,estimatedDuration,keepLog,displayName"

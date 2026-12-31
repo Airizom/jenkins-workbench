@@ -136,6 +136,7 @@ export interface JenkinsJobCollectionRequest {
 }
 
 export interface JenkinsJobFetchOptions {
+  beforeRequest?: () => void;
   signal?: AbortSignal;
   mode?: "cached" | "refresh";
 }
@@ -173,6 +174,11 @@ export interface CancellationSignal {
 export type CancellationInput = CancellationChecker | CancellationSignal;
 
 export interface JobSearchOptions {
+  signal?: AbortSignal;
+  /** Called before each uncached root or folder attempt, including retries. */
+  reserveRequest?: () => boolean;
+  /** Opt in to a partial result when a folder cannot be read. */
+  onFolderError?: (error: unknown) => void;
   mode?: "cached" | "refresh";
   cancellation?: CancellationInput;
   maxResults?: number;

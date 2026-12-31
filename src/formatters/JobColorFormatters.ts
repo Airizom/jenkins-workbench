@@ -84,8 +84,9 @@ export function resolveWatchStatusFromJobColor(color?: string): WatchStatusKind 
       return "failure";
     case "success":
       return "success";
-    case "running":
     case "unstable":
+      return "unstable";
+    case "running":
     case "aborted":
     case "disabled":
     case "notBuilt":

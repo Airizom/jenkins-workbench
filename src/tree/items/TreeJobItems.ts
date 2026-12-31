@@ -3,6 +3,8 @@ import { isJobColorDisabled } from "../../formatters/JobColorFormatters";
 import type { JenkinsJobKind } from "../../jenkins/JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
 import { trimToUndefined } from "../../shared/stringValues";
+import { isWatchMuted, type WatchPreferences } from "../../storage/WatchPreferences";
+import { WATCH_CATEGORY_LABELS } from "../../watch/WatchCategoryLabels";
 import { type ActivityGroupKind, formatActivityGroupLabel } from "../ActivityTypes";
 import { classifyActivityGroup } from "../activity/ActivityClassifier";
 import {
@@ -10,6 +12,7 @@ import {
   formatMultibranchFolderTooltip
 } from "../branchFilters";
 import {
+  AWAITING_INPUT_THEME_COLOR,
   formatJobColor,
   formatJobDescription,
   formatPinnedJobPathContext,
@@ -28,6 +31,7 @@ const EYE_ICON = new vscode.ThemeIcon("eye");
 const FOLDER_ICON = new vscode.ThemeIcon("folder");
 const GIT_BRANCH_ICON = new vscode.ThemeIcon("git-branch");
 const WARNING_ICON = new vscode.ThemeIcon("warning");
+const PENDING_INPUT_ICON = new vscode.ThemeIcon("debug-pause", AWAITING_INPUT_THEME_COLOR);
 
 export class JenkinsViewTreeItem extends vscode.TreeItem {
   static buildId(environment: JenkinsEnvironmentRef, viewUrl: string): string {
@@ -112,8 +116,49 @@ export type JobTreeItemOptions = JobTreeItemCommonOptions &
   (
     | { variant: "default" }
     | { variant: "quickAccess" }
+    | {
+        variant: "watched";
+        notifications?: WatchPreferences;
+        pendingInput?: boolean;
+        unavailable?: boolean;
+      }
     | { variant: "activity"; group: ActivityGroupKind; pathContext?: string }
   );
+
+type WatchedJobOptions = Extract<JobTreeItemOptions, { variant: "watched" }>;
+function watchedDescription(
+  watched: WatchedJobOptions,
+  status: string | undefined,
+  isPinned: boolean
+) {
+  return (
+    [
+      status,
+      !watched.unavailable && watched.pendingInput && "Awaiting input",
+      isWatchMuted(watched.notifications) && "Muted",
+      watched.notifications?.categories && "Custom notifications",
+      isPinned && "Pinned"
+    ]
+      .filter(Boolean)
+      .join(" • ") || undefined
+  );
+}
+
+function jobAppearance(
+  options: JobTreeItemOptions,
+  watched: WatchedJobOptions | undefined,
+  groupStatus?: string
+) {
+  const unavailable = watched?.unavailable;
+  const color = unavailable ? undefined : options.color;
+  const iconPath = unavailable
+    ? WARNING_ICON
+    : watched?.pendingInput
+      ? PENDING_INPUT_ICON
+      : jobIcon(options.presentation, color);
+  const status = unavailable ? "Unavailable" : groupStatus ? undefined : formatJobColor(color);
+  return { color, iconPath, status };
+}
 
 export class JobTreeItem extends vscode.TreeItem {
   public readonly presentation: JobTreePresentation;
@@ -127,34 +172,40 @@ export class JobTreeItem extends vscode.TreeItem {
   public readonly jobScope: TreeJobScope;
 
   constructor(options: JobTreeItemOptions) {
-    super(options.label, vscode.TreeItemCollapsibleState.Collapsed);
+    const watched = options.variant === "watched" ? options : undefined;
+    const unavailable = watched?.unavailable;
+    super(
+      options.label,
+      unavailable ? vscode.TreeItemCollapsibleState.None : vscode.TreeItemCollapsibleState.Collapsed
+    );
     const { scope, path, groupStatus } = resolveJobPresentation(options);
-    const color = options.color;
+    const { color, iconPath, status } = jobAppearance(options, watched, groupStatus);
     this.jobScope = scope;
     this.presentation = options.presentation;
     this.environment = options.environment;
     this.jobUrl = options.jobUrl;
-    this.isWatched = options.isWatched ?? false;
+    this.isWatched = !!watched || !!options.isWatched;
     this.isPinned = options.isPinned ?? options.variant === "quickAccess";
     this.isDisabled = isJobColorDisabled(color);
-    this.canTrigger = !this.isDisabled && options.buildable !== false;
+    this.canTrigger = !unavailable && !this.isDisabled && options.buildable !== false;
     this.id = buildEnvironmentTreeItemId(
       options.presentation,
       options.environment,
       this.jobScope,
       options.jobUrl
     );
-    this.contextValue = buildJobContextValue(this);
-    this.iconPath = jobIcon(options.presentation, color);
-    const status = groupStatus ? undefined : formatJobColor(color);
-    const parent = path?.split(" / ").at(-1);
+    this.contextValue = unavailable ? "unavailableWatch watched" : buildJobContextValue(this);
+    this.iconPath = iconPath;
+    const parent = watched ? path : path?.split(" / ").at(-1);
     if (parent) this.qualifiedLabel = `${parent} / ${options.label}`;
-    this.description = formatJobDescription({
-      status,
-      isWatched: this.isWatched,
-      isPinned: this.isPinned && options.variant !== "quickAccess",
-      isDisabled: this.isDisabled
-    });
+    this.description = watched
+      ? watchedDescription(watched, status, this.isPinned)
+      : formatJobDescription({
+          status,
+          isWatched: this.isWatched,
+          isPinned: this.isPinned && options.variant !== "quickAccess",
+          isDisabled: this.isDisabled
+        });
 
     const fullName = path ? `${path} / ${options.label}` : options.label;
     this.tooltip = buildJobTooltip(options, fullName, groupStatus, this.description);
@@ -202,6 +253,11 @@ function resolveJobPresentation(options: JobTreeItemOptions): {
 } {
   const scope = options.jobScope ?? ROOT_TREE_JOB_SCOPE;
   switch (options.variant) {
+    case "watched":
+      return {
+        scope: withTreeJobPresentation(scope, "watched"),
+        path: formatPinnedJobPathContext(options.jobUrl, options.environment.url)
+      };
     case "quickAccess":
       return {
         scope: withTreeJobPresentation(scope, "pinned"),
@@ -227,6 +283,29 @@ function buildJobTooltip(
   groupStatus: string | undefined,
   description: string | undefined
 ): string | undefined {
+  if (options.variant === "watched") {
+    const { notifications } = options;
+    const categories = notifications?.categories;
+    const expiry = notifications?.mutedUntil;
+    const preference = categories
+      ? categories.map((category) => WATCH_CATEGORY_LABELS[category]).join(", ") ||
+        "No categories selected"
+      : "Inherits global notification settings";
+    const muted = isWatchMuted(notifications)
+      ? typeof expiry === "number"
+        ? `Muted until ${new Date(expiry).toLocaleString()}`
+        : "Muted indefinitely"
+      : undefined;
+    return [
+      fullName,
+      description,
+      preference,
+      muted,
+      options.unavailable && "Keeping the watch and retrying."
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   if (options.variant === "quickAccess") {
     return formatPinnedJobTooltip(
       options.label,

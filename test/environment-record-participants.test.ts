@@ -33,6 +33,7 @@ const EXPECTED_LABELS = [
   "repository links",
   "history baselines",
   "commit watches",
+  "followed builds",
   "branch filters",
   "Jenkinsfile environment selections",
   "URL rebase records"
@@ -60,6 +61,7 @@ function resolveRegisteredParticipants(harness: Harness, built: string[]) {
   provide("diagnosticBindingStore", harness.diagnosticBindingStore);
   provide("repositoryLinkStore", harness.repositoryLinkStore);
   provide("historyBaselineStore", harness.historyBaselineStore);
+  provide("followStore", harness.followStore);
   provide("commitWatchStore", harness.commitWatchStore);
   provide("viewStateStore", harness.viewStateStore);
   provide("environmentUrlRebaseService", harness.urlRebaseService);
@@ -102,6 +104,12 @@ async function seedEveryRecord(
     multibranchLabel: "mb"
   });
   await harness.historyBaselineStore.set(environment, JOB, `${JOB}job/main/`);
+  await harness.followStore.replace([], {
+    id: `${scope}-${environmentId}`,
+    environment,
+    jobUrl: JOB,
+    queueId: 7
+  });
   await harness.commitWatchStore.add({
     id: `${scope}-${environmentId}`,
     repositoryUri: "file:///repo",
@@ -171,6 +179,7 @@ describe("environmentRecordParticipants", () => {
     await removeAllEnvironmentRecords(participants, { scope: "workspace", environmentId: "x" });
     expect([...built].sort()).toEqual(
       [
+        "followStore",
         "commitWatchStore",
         "diagnosticBindingStore",
         "environmentUrlRebaseService",

@@ -80,7 +80,12 @@ function suggestedBuilds(palette: PaletteTargets, environment: JenkinsEnvironmen
     if (!target.isBuilding || !sameEnvironment(target.environment, environment)) return [];
     const hit = candidate(
       environment,
-      { url: target.buildUrl, number: target.buildNumber, queueId: target.queueId },
+      {
+        url: target.buildUrl,
+        number: target.buildNumber,
+        queueId: target.queueId,
+        timestamp: target.timestamp
+      },
       target.sourceUrlKind
     );
     return hit ? [{ ...hit, suggested: true }] : [];

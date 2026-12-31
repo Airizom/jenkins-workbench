@@ -20,6 +20,7 @@ import { forwardAbort } from "../shared/forwardAbort";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
+import type { JenkinsStatusPoller } from "../watch/JenkinsStatusPoller";
 import type { TreeActivityOptions } from "./ActivityTypes";
 import type { BuildTooltipOptions } from "./BuildTooltips";
 import { BuildTreeItem } from "./items/TreeBuildItems";
@@ -99,6 +100,7 @@ export class JenkinsWorkbenchTreeDataProvider
       changes: Map<string, boolean>;
     }
   >();
+  private muteExpiry?: { at: number; timer: NodeJS.Timeout };
   private inputTimer?: NodeJS.Timeout;
   private scanSubscription: vscode.Disposable | undefined;
   private pendingInputUnsubscribe: (() => void) | undefined;
@@ -119,7 +121,9 @@ export class JenkinsWorkbenchTreeDataProvider
     activityOptions: TreeActivityOptions,
     pendingInputCoordinator: PendingInputRefreshCoordinator,
     private readonly scanState?: MultibranchScanStateStore,
-    buildFollowTracker?: TreeBuildFollowState
+    buildFollowTracker?: TreeBuildFollowState,
+    watchObservation?: JenkinsStatusPoller["getWatchObservation"],
+    private readonly invalidateWatchPresentation?: JenkinsStatusPoller["invalidatePresentation"]
   ) {
     this.buildFollowPresentation = new TreeBuildFollowPresentation(buildFollowTracker, (row) =>
       this.notifyElement(row)
@@ -165,7 +169,9 @@ export class JenkinsWorkbenchTreeDataProvider
           folder.updateSummary(summary);
           this.notifyElement(folder);
         }
-      }
+      },
+      watchObservation,
+      (expiry) => this.scheduleMuteExpiry(expiry)
     );
     this.pendingInputUnsubscribe = pendingInputCoordinator.onSummaryChange((change) => {
       const { environment, buildUrl, summary } = change;
@@ -198,6 +204,7 @@ export class JenkinsWorkbenchTreeDataProvider
   }
 
   dispose(): void {
+    clearTimeout(this.muteExpiry?.timer);
     clearTimeout(this.inputTimer);
     this.pendingInputs.clear();
     this.childrenLoader.clearViewCache();
@@ -353,6 +360,23 @@ export class JenkinsWorkbenchTreeDataProvider
     this.childrenLoader.clearViewCache();
   }
 
+  refreshWatchPreferences(): void {
+    clearTimeout(this.muteExpiry?.timer);
+    this.muteExpiry = undefined;
+    this.childrenLoader.clearWatchedRows();
+    for (const folder of this.hierarchyState.watchedFolders()) this.notifyElement(folder);
+  }
+
+  private scheduleMuteExpiry(at: number) {
+    const delay = at - Date.now();
+    if (delay <= 0 || (this.muteExpiry && this.muteExpiry.at <= at)) return;
+    clearTimeout(this.muteExpiry?.timer);
+    this.muteExpiry = {
+      at,
+      timer: setTimeout(() => this.refreshWatchPreferences(), Math.min(delay, 2_147_483_647))
+    };
+  }
+
   async refreshWatchedJobs(
     environment: JenkinsEnvironmentRef,
     updates: readonly WatchedJobChange[]
@@ -379,6 +403,7 @@ export class JenkinsWorkbenchTreeDataProvider
   }
 
   private clearEnvironmentCaches(environmentId?: string): void {
+    this.invalidateWatchPresentation?.(environmentId);
     if (environmentId) {
       this.dataService.clearCacheForEnvironment(environmentId);
     } else {

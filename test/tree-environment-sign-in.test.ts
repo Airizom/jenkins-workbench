@@ -88,7 +88,8 @@ function createLoader(
     {
       createEmptyPlaceholder: (label: string) => new PlaceholderTreeItem(label),
       createErrorPlaceholder: (label: string) => new PlaceholderTreeItem(label, undefined, "error")
-    }
+    },
+    { getWatchedJobUrls: async () => new Set() }
   );
   return { loader, pinLookups };
 }
@@ -124,6 +125,7 @@ describe("TreeEnvironmentChildrenLoader sign-in rows", () => {
 
     const storedChildren = await loader.getInstanceChildren(storedItem);
     expect(storedChildren.map((item) => item.label)).toEqual([
+      "Watched",
       "Activity",
       "Jobs",
       "Views",

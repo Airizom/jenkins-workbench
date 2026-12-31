@@ -56,7 +56,13 @@ export class WatchedJobChanges {
     const kind = key.slice(0, separator);
     const path = key.slice(separator + 1);
     // Jenkins views may include jobs from any folder, including newly matching jobs.
-    if (kind === "jobs" || kind === "view-jobs" || kind === "pinned-root") return true;
+    if (
+      kind === "jobs" ||
+      kind === "view-jobs" ||
+      kind === "pinned-root" ||
+      kind === "watched-root"
+    )
+      return true;
     if (kind === "folder" || kind === "folder-in-view") {
       return this.folders.has(this.canonical(kind === "folder" ? path : this.scopedUrl(path)));
     }

@@ -17,6 +17,34 @@ function resolve(overrides: Partial<JenkinsJob> = {}) {
 }
 
 describe("watch notification targets", () => {
+  it("excludes the older queue when a newer finished lastBuild is selected", () => {
+    const { target } = resolve({
+      lastCompletedBuild: { ...completed, queueId: 17 },
+      lastBuild: { number: 8, result: "SUCCESS", timestamp: 200, building: false }
+    });
+    expect(target).toMatchObject({ buildNumber: 8, excludedQueueId: 17, requireTimestamp: true });
+  });
+  it("pins an inferred yellow completion to the run", () => {
+    const target = watchBuildContext(
+      environment,
+      entry,
+      { ...job, color: "yellow", lastCompletedBuild: { number: 7, queueId: 108 } },
+      "unstable"
+    ).target;
+    expect(target).toMatchObject({ queueId: 108, completion: { result: "UNSTABLE" } });
+  });
+  it("requires the unstable result on the original run", () => {
+    const context = (result: string) =>
+      watchBuildContext(
+        environment,
+        entry,
+        { ...job, lastCompletedBuild: { ...completed, result } },
+        "unstable"
+      );
+    expect(context("UNSTABLE").target?.completion?.result).toBe("UNSTABLE");
+    expect(context("FAILURE").target).toBeUndefined();
+  });
+
   it("requires the queue ID from either corroborating summary", () => {
     expect(resolve({ lastBuild: { ...completed, queueId: 17 } }).target).toEqual({
       buildNumber: 7,

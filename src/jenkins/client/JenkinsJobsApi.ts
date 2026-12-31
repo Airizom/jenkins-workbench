@@ -41,9 +41,9 @@ const CREATE_ITEM_MODES: Record<JenkinsModeCreateKind, string> = {
 export class JenkinsJobsApi {
   constructor(private readonly context: JenkinsClientContext) {}
 
-  async getRootJobs(): Promise<JenkinsJob[]> {
+  async getRootJobs(signal?: AbortSignal, beforeRequest?: () => void): Promise<JenkinsJob[]> {
     const url = buildApiUrlFromBase(this.context.baseUrl, "api/json", JOB_LIST_TREE);
-    return this.fetchJobs(url);
+    return this.fetchJobs(url, signal, beforeRequest);
   }
 
   async getViews(): Promise<JenkinsView[]> {
@@ -51,9 +51,13 @@ export class JenkinsJobsApi {
     return this.fetchViews(url);
   }
 
-  async getFolderJobs(folderUrl: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
+  async getFolderJobs(
+    folderUrl: string,
+    signal?: AbortSignal,
+    beforeRequest?: () => void
+  ): Promise<JenkinsJob[]> {
     const url = buildApiUrlFromItem(folderUrl, JOB_LIST_TREE);
-    return this.fetchJobs(url, signal);
+    return this.fetchJobs(url, signal, beforeRequest);
   }
 
   async getFolderJobsInView(folderUrl: string, viewUrl: string): Promise<JenkinsJob[]> {
@@ -190,8 +194,17 @@ export class JenkinsJobsApi {
     return { newUrl: resolveCreatedItemUrl(parentUrl, newName, response.location) };
   }
 
-  private async fetchJobs(url: string, signal?: AbortSignal): Promise<JenkinsJob[]> {
-    const response = await this.context.requestJson<{ jobs?: JenkinsJob[] }>(url, { signal });
+  private async fetchJobs(
+    url: string,
+    signal?: AbortSignal,
+    beforeRequest?: () => void
+  ): Promise<JenkinsJob[]> {
+    const response = await this.context.requestJson<{ jobs?: JenkinsJob[] }>(url, {
+      signal,
+      beforeRequest
+    });
+    if (beforeRequest && !Array.isArray(response?.jobs))
+      throw new Error("Jenkins returned an incomplete job list.");
     return Array.isArray(response.jobs) ? response.jobs : [];
   }
 

@@ -5,12 +5,17 @@ import {
   mergeScopedJobEntryMetadata,
   type ScopedJobStoreEntry
 } from "./ScopedJobStore";
+import { readWatchPreferences, type WatchPreferences } from "./WatchPreferences";
 
-export type WatchStatusKind = "success" | "failure" | "other" | "unknown";
+export type WatchStatusKind = "success" | "failure" | "unstable" | "other" | "unknown";
 
 export interface StoredWatchedJobEntry extends ScopedJobStoreEntry {
+  notifications?: WatchPreferences;
   lastStatus?: WatchStatusKind;
   lastCompletedBuildNumber?: number;
+  lastCompletedQueueId?: number;
+  lastCompletedTimestamp?: number;
+  completedResultRecorded?: boolean;
   lastIsBuilding?: boolean;
 }
 
@@ -26,7 +31,31 @@ export class JenkinsWatchStore extends JenkinsScopedJobStore<StoredWatchedJobEnt
   }
 
   async listWatchedJobs(): Promise<WatchedJobEntry[]> {
-    return this.listWithScope((scope, entry) => ({ ...entry, scope }));
+    return this.listWithScope((scope, entry) => ({
+      ...entry,
+      scope,
+      ...(entry.notifications && { notifications: readWatchPreferences(entry.notifications) })
+    }));
+  }
+
+  currentWatch(scope: EnvironmentScope, environmentId: string, jobUrl: string) {
+    return this.readEntries(scope).find(
+      (entry) => entry.environmentId === environmentId && entry.jobUrl === jobUrl
+    );
+  }
+
+  updatePreferences(
+    { scope, environmentId, jobUrl }: WatchedJobEntry,
+    change: (current: WatchPreferences) => WatchPreferences
+  ) {
+    return this.updateJob(scope, environmentId, jobUrl, (entry) => {
+      const notifications = readWatchPreferences(change(readWatchPreferences(entry.notifications)));
+      if (!Object.keys(notifications).length) {
+        const { notifications: removed, ...rest } = entry;
+        return removed ? rest : undefined;
+      }
+      return { ...entry, notifications };
+    });
   }
 
   async getWatchedJobUrls(scope: EnvironmentScope, environmentId: string): Promise<Set<string>> {
@@ -69,11 +98,23 @@ export class JenkinsWatchStore extends JenkinsScopedJobStore<StoredWatchedJobEnt
     update: {
       lastStatus?: WatchStatusKind;
       lastCompletedBuildNumber?: number;
+      lastCompletedQueueId?: number;
+      lastCompletedTimestamp?: number;
       lastIsBuilding?: boolean;
       jobName?: string;
-    }
-  ): Promise<void> {
-    await this.updateJob(scope, environmentId, jobUrl, (entry) => {
+    },
+    expected?: WatchedJobEntry
+  ): Promise<boolean> {
+    return this.updateJob(scope, environmentId, jobUrl, (entry) => {
+      // A sync or another window may have advanced the watch during the request.
+      if (
+        expected &&
+        (expected.lastCompletedBuildNumber !== entry.lastCompletedBuildNumber ||
+          expected.lastCompletedQueueId !== entry.lastCompletedQueueId ||
+          expected.lastCompletedTimestamp !== entry.lastCompletedTimestamp ||
+          expected.lastStatus !== entry.lastStatus)
+      )
+        return undefined;
       const shouldUpdateCompleted = typeof update.lastCompletedBuildNumber === "number";
       const shouldUpdateBuilding = typeof update.lastIsBuilding === "boolean";
 
@@ -87,6 +128,9 @@ export class JenkinsWatchStore extends JenkinsScopedJobStore<StoredWatchedJobEnt
       const changed =
         nextStatus !== entry.lastStatus ||
         nextCompleted !== entry.lastCompletedBuildNumber ||
+        (shouldUpdateCompleted &&
+          (update.lastCompletedQueueId !== entry.lastCompletedQueueId ||
+            update.lastCompletedTimestamp !== entry.lastCompletedTimestamp)) ||
         nextBuilding !== entry.lastIsBuilding ||
         nextJobName !== entry.jobName;
 
@@ -98,6 +142,13 @@ export class JenkinsWatchStore extends JenkinsScopedJobStore<StoredWatchedJobEnt
         ...entry,
         lastStatus: nextStatus,
         lastCompletedBuildNumber: nextCompleted,
+        completedResultRecorded: shouldUpdateCompleted || entry.completedResultRecorded,
+        lastCompletedTimestamp: shouldUpdateCompleted
+          ? update.lastCompletedTimestamp
+          : entry.lastCompletedTimestamp,
+        lastCompletedQueueId: shouldUpdateCompleted
+          ? update.lastCompletedQueueId
+          : entry.lastCompletedQueueId,
         lastIsBuilding: nextBuilding,
         jobName: nextJobName
       };
@@ -130,9 +181,22 @@ function mergeWatchEntry(
 ): StoredWatchedJobEntry {
   return {
     ...mergeScopedJobEntryMetadata(existing, incoming),
+    notifications: existing.notifications ?? incoming.notifications,
     lastStatus: existing.lastStatus ?? incoming.lastStatus,
     lastCompletedBuildNumber:
       existing.lastCompletedBuildNumber ?? incoming.lastCompletedBuildNumber,
+    lastCompletedTimestamp:
+      existing.lastCompletedBuildNumber !== undefined
+        ? existing.lastCompletedTimestamp
+        : incoming.lastCompletedTimestamp,
+    completedResultRecorded:
+      existing.lastCompletedBuildNumber !== undefined
+        ? existing.completedResultRecorded
+        : incoming.completedResultRecorded,
+    lastCompletedQueueId:
+      existing.lastCompletedBuildNumber !== undefined
+        ? existing.lastCompletedQueueId
+        : incoming.lastCompletedQueueId,
     lastIsBuilding: existing.lastIsBuilding ?? incoming.lastIsBuilding
   };
 }

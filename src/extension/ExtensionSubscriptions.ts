@@ -84,6 +84,10 @@ export function registerExtensionSubscriptions(
 
   const configReactions: ConfigReaction[] = [
     {
+      keys: [CONFIG_KEYS.persistFollowedBuilds],
+      run: () => container.get("buildCompletionTracker").updatePersistence()
+    },
+    {
       keys: [CONFIG_KEYS.requestTimeoutSeconds],
       run: (config) => {
         container.get("clientProvider").updateRequestTimeoutMs(getRequestTimeoutMs(config));

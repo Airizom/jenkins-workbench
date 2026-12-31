@@ -2786,6 +2786,73 @@ describe("BuildDetailsPanelRuntime", () => {
     }
   );
 
+  it.each([true, false])(
+    "retains both scoped panel receipts at a reused URL (replacement first=%s)",
+    (replacementFirst) => {
+      const environment = {
+        environmentId: "env",
+        scope: "global" as const,
+        url: "https://jenkins.example/"
+      };
+      const state = new BuildDetailsPanelState();
+      const url = `${environment.url}job/app/12/`;
+      const details = { number: 12, url, queueId: 11, timestamp: 200, building: true };
+      state.resetForLoad(environment, url, "nonce");
+      state.updateDetails(details);
+      for (const timestamp of replacementFirst ? [200, 100] : [100, 200]) {
+        state.recordFollowedBuildCompletion({
+          environment,
+          buildNumber: 12,
+          buildUrl: url,
+          queueId: 11,
+          timestamp,
+          scopedToRun: true,
+          result: "SUCCESS",
+          label: "app #12"
+        });
+      }
+      const finished = { ...details, building: false, result: "SUCCESS" };
+      state.updateDetails(finished);
+      for (const timestamp of [100, 200, 300])
+        assert.equal(
+          state.completionPresentation({ ...finished, timestamp }).previouslyDelivered,
+          timestamp !== 300
+        );
+      state.resetForLoad(environment, url, "second load");
+      assert.equal(state.hasCompletionNotice(finished), false);
+    }
+  );
+
+  it.each(["same", "alias", "job", "timestamp", "live"])(
+    "scopes restored panel receipts to verified runs (%s)",
+    (mode) => {
+      const environment = {
+        environmentId: "env",
+        scope: "global" as const,
+        url: "https://jenkins.example/"
+      };
+      const state = new BuildDetailsPanelState();
+      const url = `${environment.url}job/app/12/`;
+      const details = { number: 12, url, queueId: 11, timestamp: 200, building: true };
+      state.resetForLoad(environment, url, "nonce");
+      state.updateDetails(details);
+      state.recordFollowedBuildCompletion({
+        environment,
+        buildNumber: 12,
+        buildUrl: mode === "same" || mode === "timestamp" ? url : `${environment.url}job/other/12/`,
+        queueId: 11,
+        timestamp: mode === "timestamp" ? 100 : 200,
+        scopedToRun: mode !== "live",
+        aliases: mode === "alias" ? [url] : [],
+        result: "SUCCESS",
+        label: "app #12"
+      });
+      const finished = { ...details, building: false, result: "SUCCESS" };
+      state.updateDetails(finished);
+      assert.equal(state.hasCompletionNotice(finished), mode !== "job" && mode !== "timestamp");
+    }
+  );
+
   it("remembers a completion by queue ID until a lagging permalink displays the run", () => {
     const environment = {
       environmentId: "env",

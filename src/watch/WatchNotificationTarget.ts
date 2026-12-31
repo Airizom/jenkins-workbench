@@ -30,6 +30,7 @@ export function watchContext(
   const jobUrl = parseSavedComparisonUrl(entry.jobUrl, ensureTrailingSlash(base))?.href ?? "";
   return {
     environment: { scope, environmentId, url: base, name },
+    storedJobUrl: entry.jobUrl,
     jobLabel: formatWatchJobLabel(entry, jobName || entry.jobName || jobUrl || "(unknown)"),
     jobUrl
   };
@@ -41,13 +42,18 @@ function supportsEvent(kind: EventKind, job: JenkinsJob, build: JenkinsBuildSumm
   if (kind === "pendingInput") return build.building === true;
   if (build.building === true) return false;
   const result = resolveBuildResultClass(build.result);
+  if (kind === "unstable") return result === "unstable";
   if (kind === "failure") return result === "failure";
   if (kind === "recovery") return result === "success";
   const terminal = completionResultFromColor(job.color);
   return !terminal || !build.result || resolveBuildResultClass(terminal) === result;
 }
 
-function conflictsWithOtherBuild(kind: EventKind, job: JenkinsJob, build: JenkinsBuildSummary) {
+function conflictsWithOtherBuild(
+  kind: EventKind,
+  job: Pick<JenkinsJob, "lastBuild" | "lastCompletedBuild">,
+  build: JenkinsBuildSummary
+) {
   const other = kind === "pendingInput" ? job.lastCompletedBuild : job.lastBuild;
   if (!other) return false;
   if (other.number !== build.number) {
@@ -96,14 +102,57 @@ function numberedUrl(context: WatchContext, job: JenkinsJob, build: JenkinsBuild
     const run = { buildNumber, buildUrl, reportedJobUrl };
     return corroboratesBuildUrl(base, run, summary.url) ? run : undefined;
   }
-  const other = build === job.lastBuild ? job.lastCompletedBuild : job.lastBuild;
+  const other =
+    build === job.lastBuild || build.number !== job.lastCompletedBuild?.number
+      ? job.lastCompletedBuild
+      : job.lastBuild;
   if (other?.url && !pin(other)) return;
   return pin(build);
 }
 
+/** A finished lastBuild may precede lastCompletedBuild or fill gaps in that same run. */
+export function completedWatchBuild(
+  job: Pick<JenkinsJob, "color" | "lastBuild" | "lastCompletedBuild">
+) {
+  const observed = selectCompletedBuild(job);
+  if (
+    !observed ||
+    observed.result ||
+    observed.building ||
+    job.lastBuild?.building ||
+    (job.lastBuild && job.lastBuild.number !== observed.number)
+  )
+    return observed;
+  return { ...observed, result: completionResultFromColor(job.color) };
+}
+
+function selectCompletedBuild(job: Pick<JenkinsJob, "lastBuild" | "lastCompletedBuild">) {
+  const { lastBuild: latest, lastCompletedBuild: completed } = job;
+  if (
+    latest?.building === false &&
+    (!completed ||
+      (latest.number > completed.number &&
+        (!isBuildQueueId(latest.queueId) || latest.queueId !== completed.queueId)))
+  )
+    return latest;
+  if (!completed) return;
+  if (
+    !latest ||
+    latest.number !== completed.number ||
+    conflictsWithOtherBuild("completion", job, completed)
+  )
+    return completed;
+  return {
+    ...completed,
+    result: completed.result ?? latest.result,
+    queueId: [completed.queueId, latest.queueId].find(isBuildQueueId),
+    timestamp: [completed.timestamp, latest.timestamp].find(isBuildTimestamp)
+  };
+}
+
 function eventBuild(job: JenkinsJob, kind: EventKind) {
   const pending = kind === "pendingInput";
-  const observed = pending ? job.lastBuild : job.lastCompletedBuild;
+  const observed = pending ? job.lastBuild : completedWatchBuild(job);
   if (!observed || conflictsWithOtherBuild(kind, job, observed)) return;
   const same = !pending && job.lastBuild?.number === observed.number ? job.lastBuild : undefined;
   const build = { ...observed, result: observed.result ?? same?.result };
@@ -145,7 +194,10 @@ export function watchBuildContext(
   const numbered = { ...context, buildNumber };
   if (!queueId && !timestamp) return numbered;
   const pending = kind === "pendingInput";
-  const other = pending ? job.lastCompletedBuild : job.lastBuild;
+  const other =
+    pending || observed.number !== job.lastCompletedBuild?.number
+      ? job.lastCompletedBuild
+      : job.lastBuild;
   return {
     ...numbered,
     target: {
@@ -174,6 +226,6 @@ export function watchStatusNotification(
   if (!kind) return;
   const context = watchBuildContext(environment, entry, job, kind);
   return kind === "completion"
-    ? { ...context, kind, result: job.lastCompletedBuild?.result, color: job.color }
+    ? { ...context, kind, result: completedWatchBuild(job)?.result, color: job.color }
     : { ...context, kind };
 }

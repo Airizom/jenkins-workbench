@@ -12,6 +12,7 @@ import { DeclaredEnvironmentStateStore } from "../src/environments/sharing/Decla
 import { EnvironmentUrlRebaseService } from "../src/services/EnvironmentUrlRebaseService";
 import type { EnvironmentScope } from "../src/storage/JenkinsEnvironmentStore";
 import { JenkinsEnvironmentStore } from "../src/storage/JenkinsEnvironmentStore";
+import { JenkinsFollowStore } from "../src/storage/JenkinsFollowStore";
 import { JenkinsPinStore } from "../src/storage/JenkinsPinStore";
 import { EventEmitter } from "./helpers/vscodeStub";
 import { createExtensionContext } from "./helpers/storageMocks";
@@ -179,6 +180,7 @@ describe("DeclaredEnvironmentCoordinator", () => {
   it("rebases pinned jobs of a declared environment through the real rebase service", async () => {
     const harness = setup([declared("https://ci.example/")]);
     const pinStore = new JenkinsPinStore(harness.context);
+    const followStore = new JenkinsFollowStore(harness.context.workspaceState);
     await pinStore.addPin("workspace", {
       environmentId: "settings:ci",
       jobUrl: "https://ci.example/job/app/",
@@ -196,6 +198,7 @@ describe("DeclaredEnvironmentCoordinator", () => {
       historyBaselineStore: { rebaseBaselineUrls: noop },
       viewStateStore: { rebaseBranchFilterUrls: noop },
       commitWatchStore: { rebaseCommitWatchUrls: noop },
+      followStore,
       workspaceState: harness.context.workspaceState
     } as unknown as ConstructorParameters<typeof EnvironmentUrlRebaseService>[0]);
     harness.rebaseAll.mockImplementation(() => rebaseService.rebaseAll());
@@ -207,6 +210,24 @@ describe("DeclaredEnvironmentCoordinator", () => {
 
     const pins = await pinStore.listPinnedJobsForEnvironment("workspace", "settings:ci");
     expect(pins.map((pin) => pin.jobUrl)).toEqual(["https://ci2.example/job/app/"]);
+    await followStore.replace([], {
+      id: "follow",
+      environment: {
+        scope: "workspace",
+        environmentId: "settings:ci",
+        url: "https://ci2.example/"
+      },
+      buildUrl: "https://ci2.example/job/app/7/",
+      buildNumber: 7,
+      timestamp: 123
+    });
+    harness.coordinator.dispose();
+    harness.change([declared("https://ci3.example/")]);
+    await harness.coordinator.start();
+    await rebaseService.rebaseAll();
+    expect(followStore.list()).toMatchObject([
+      { buildUrl: "https://ci3.example/job/app/7/", timestamp: 123, controllerChanged: true }
+    ]);
   });
 
   it("offers adoption after the activation reconcile and after each settings change", async () => {

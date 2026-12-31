@@ -1,14 +1,16 @@
 import * as vscode from "vscode";
 import type { WatchedJobChange } from "../jenkins/data/WatchedJobChanges";
-import { EnvironmentSignInRequiredError, JenkinsRequestError } from "../jenkins/errors";
+import { EnvironmentSignInRequiredError } from "../jenkins/errors";
 import type { JenkinsDataService, PendingInputSummary } from "../jenkins/JenkinsDataService";
 import {
   type JenkinsEnvironmentRef,
   toJenkinsEnvironmentRef
 } from "../jenkins/JenkinsEnvironmentRef";
+import { classifyJenkinsJob } from "../jenkins/JenkinsJobKind";
 import type { JenkinsJob } from "../jenkins/types";
 import type { JenkinsStatusRefreshService } from "../services/JenkinsStatusRefreshService";
 import type { PendingInputRefreshCoordinator } from "../services/PendingInputRefreshCoordinator";
+import { createPollBackoff, isNotFoundError } from "../services/polling/Polling";
 import { isDeclaredEnvironmentId } from "../storage/DeclaredEnvironmentView";
 import type {
   EnvironmentRecordsCopy,
@@ -27,6 +29,7 @@ import { WatchRuntimeStateStore } from "./WatchRuntimeStateStore";
 
 export interface JenkinsStatusPollerHost {
   fullEnvironmentRefresh(): void;
+  refreshWatchPresentation?(): void;
   refreshWatchedJobs(
     environment: JenkinsEnvironmentRef,
     changes: WatchedJobChange[]
@@ -52,6 +55,12 @@ function watchStatusUpdate(
     lastStatus: evaluation.shouldUpdateStatus ? evaluation.nextStatus : undefined,
     lastCompletedBuildNumber: evaluation.shouldUpdateCompletion
       ? evaluation.currentCompletedBuildNumber
+      : undefined,
+    lastCompletedTimestamp: evaluation.shouldUpdateCompletion
+      ? evaluation.currentCompletedTimestamp
+      : undefined,
+    lastCompletedQueueId: evaluation.shouldUpdateCompletion
+      ? evaluation.currentCompletedQueueId
       : undefined,
     lastIsBuilding: evaluation.shouldUpdateBuilding ? evaluation.currentIsBuilding : undefined,
     jobName
@@ -93,6 +102,21 @@ export class JenkinsStatusPoller implements vscode.Disposable {
     this.evaluator = new JenkinsJobStatusEvaluator();
   }
 
+  /** Latest status for the Watched tree, without another job or input request. */
+  getWatchObservation(entry: WatchedJobEntry) {
+    const state = this.watchStates.get(entry);
+    if (!state) return;
+    if (state.missing || state.failureCount >= this.maxConsecutiveErrors)
+      return { unavailable: true };
+    return state.job
+      ? { ...state.job, pendingInput: !!state.pendingInput, unavailable: false }
+      : undefined;
+  }
+
+  invalidatePresentation(environmentId?: string) {
+    this.watchStates.invalidatePresentation(environmentId);
+  }
+
   updateMaxConsecutiveErrors(maxConsecutiveErrors: number): void {
     if (this.disposed) {
       return;
@@ -105,6 +129,7 @@ export class JenkinsStatusPoller implements vscode.Disposable {
 
     this.maxConsecutiveErrors = next;
     this.watchStates.resetFailureCounts();
+    this.host.refreshWatchPresentation?.();
     this.synchronizeWatchErrorCount();
   }
 
@@ -168,6 +193,7 @@ export class JenkinsStatusPoller implements vscode.Disposable {
     this.disposed = true;
     this.hasPendingPoll = false;
     this.pendingEnvironments.clear();
+    this.watchStates.clear();
     this.clearInitialPoll();
     if (this.tickSubscription) {
       this.tickSubscription.dispose();
@@ -259,24 +285,30 @@ export class JenkinsStatusPoller implements vscode.Disposable {
     // Environments are independent servers, so one slow Jenkins must not delay the others.
     // Jobs within an environment stay sequential to keep per-server load flat.
     for (const [environment, entries] of watchesByEnvironment) {
-      const key = `${environment.scope}:${environment.environmentId}`;
-      let poll = this.environmentPolls.get(key);
-      if (poll) {
-        this.pendingEnvironments.add(key);
-      } else {
-        poll = this.pollEnvironment(environment, entries, key).finally(() => {
-          this.environmentPolls.delete(key);
-          this.pendingEnvironments.delete(key);
-        });
-        this.environmentPolls.set(key, poll);
-      }
-      environmentPolls.push(poll);
+      environmentPolls.push(this.scheduleEnvironmentPoll(environment, entries));
     }
-    let didChange = false;
-
     this.watchStates.pruneInactive(watched);
     this.synchronizeWatchErrorCount();
+    return this.removeStaleWatches(staleByScope);
+  }
 
+  private scheduleEnvironmentPoll(environment: JenkinsEnvironmentRef, entries: WatchedJobEntry[]) {
+    const key = `${environment.scope}:${environment.environmentId}`;
+    let poll = this.environmentPolls.get(key);
+    if (poll) {
+      this.pendingEnvironments.add(key);
+    } else {
+      poll = this.pollEnvironment(environment, entries, key).finally(() => {
+        this.environmentPolls.delete(key);
+        this.pendingEnvironments.delete(key);
+      });
+      this.environmentPolls.set(key, poll);
+    }
+    return poll;
+  }
+
+  private async removeStaleWatches(staleByScope: Map<EnvironmentScope, Set<string>>) {
+    let didChange = false;
     for (const [scope, environmentIds] of staleByScope) {
       for (const environmentId of environmentIds) {
         if (this.disposed) {
@@ -306,28 +338,7 @@ export class JenkinsStatusPoller implements vscode.Disposable {
     try {
       while (!this.disposed) {
         this.pendingEnvironments.delete(key);
-        const changed: WatchedJobChange[] = [];
-        let signInRequired = false;
-        for (const entry of entries) {
-          if (this.disposed) {
-            return;
-          }
-          const result = await this.checkWatchedJob(environment, entry);
-          if (result === "sign-in-required") {
-            // Not an error: the user has not signed in yet. Skip the environment quietly
-            // until a later tick finds it signed in.
-            this.clearFailureCounts(entries);
-            signInRequired = true;
-            break;
-          }
-          if (result) {
-            changed.push(result);
-          }
-        }
-        // Watches checked before a sign-in stop may already have persisted a new status.
-        if (changed.length && !this.disposed) {
-          await this.host.refreshWatchedJobs(environment, changed);
-        }
+        const signInRequired = await this.pollEntries(environment, entries);
         if (signInRequired || this.disposed || !this.pendingEnvironments.delete(key)) {
           return;
         }
@@ -352,6 +363,42 @@ export class JenkinsStatusPoller implements vscode.Disposable {
         console.warn("Failed to poll watched Jenkins jobs.", error);
       }
     }
+  }
+
+  private async pollEntries(environment: JenkinsEnvironmentRef, entries: WatchedJobEntry[]) {
+    const changed: WatchedJobChange[] = [];
+    let signInRequired = false;
+    let firstObservation = false;
+    for (const entry of entries) {
+      if (this.disposed) {
+        return;
+      }
+      const cold = !this.watchStates.get(entry)?.job;
+      const result = await this.checkWatchedJob(environment, entry);
+      if (cold && this.watchStates.get(entry)?.job) firstObservation = true;
+      if (result === "sign-in-required") {
+        // Not an error: the user has not signed in yet. Skip the environment quietly
+        // until a later tick finds it signed in.
+        this.clearFailureCounts(entries);
+        signInRequired = true;
+        break;
+      }
+      if (result === "presentation") {
+        firstObservation = true;
+        continue;
+      }
+      if (result) {
+        changed.push(result);
+      }
+    }
+    // Watches checked before a sign-in stop may already have persisted a new status.
+    if (this.disposed) return;
+    if (changed.length) {
+      await this.host.refreshWatchedJobs(environment, changed);
+    } else if (firstObservation) {
+      this.host.refreshWatchPresentation?.();
+    }
+    return signInRequired;
   }
 
   /**
@@ -399,89 +446,120 @@ export class JenkinsStatusPoller implements vscode.Disposable {
   private async checkWatchedJob(
     environment: JenkinsEnvironmentRef,
     entry: WatchedJobEntry
-  ): Promise<WatchedJobChange | false | "sign-in-required"> {
+  ): Promise<WatchedJobChange | false | "presentation" | "sign-in-required"> {
+    const previous = this.watchStates.get(entry);
+    if (previous?.missing && previous.missing.skipTicks > 0) {
+      previous.missing.skipTicks--;
+      return false;
+    }
     try {
       const job = await this.dataService.getJob(environment, entry.jobUrl);
       if (this.disposed) {
         return false;
       }
-      if (this.watchStates.resetFailureCount(entry, this.maxConsecutiveErrors)) {
-        this.synchronizeWatchErrorCount();
-      }
-      const evaluation = this.evaluator.evaluate(entry, job);
-      const notification = watchStatusNotification(
-        environment,
-        entry,
-        job,
-        evaluation.notification
-      );
-      await this.checkPendingInputs(environment, entry, job);
-      if (this.disposed) {
-        return false;
-      }
-
-      const update = watchStatusUpdate(entry, job.name, evaluation);
-      if (update) {
-        await this.watchStore.updateWatchStatus(
-          entry.scope,
-          entry.environmentId,
-          entry.jobUrl,
-          update
-        );
-        if (this.disposed) {
-          return false;
-        }
-      }
-
-      if (notification) this.notifier.notify(notification);
-      return update ? { jobUrl: entry.jobUrl, name: job.name, color: job.color } : false;
+      return await this.processWatchedJob(environment, entry, job, previous);
     } catch (error) {
       if (error instanceof EnvironmentSignInRequiredError) {
         return "sign-in-required";
       }
-      return (await this.handlePollingError(entry, environment, error))
-        ? { jobUrl: entry.jobUrl }
-        : false;
+      if (!this.handlePollingError(entry, environment, error)) return false;
+      return isNotFoundError(error) ? { jobUrl: entry.jobUrl } : "presentation";
     }
   }
 
-  private async handlePollingError(
-    entry: WatchedJobEntry,
+  private async processWatchedJob(
     environment: JenkinsEnvironmentRef,
-    error: unknown
-  ): Promise<boolean> {
+    entry: WatchedJobEntry,
+    job: JenkinsJob,
+    previous: ReturnType<WatchRuntimeStateStore["get"]>
+  ): Promise<WatchedJobChange | false> {
+    const afterMissing = !!previous?.pendingBaseline;
+    const kind = classifyJenkinsJob(job);
+    const recovered = this.watchStates.resetFailureCount(entry, this.maxConsecutiveErrors);
+    if (recovered) {
+      this.synchronizeWatchErrorCount();
+    }
+    const evaluation = this.evaluator.evaluate(entry, job, afterMissing, previous?.resetCandidate);
+    const notification = watchStatusNotification(environment, entry, job, evaluation.notification);
+    const pendingBefore = previous?.pendingInput;
+    await this.checkPendingInputs(environment, entry, job);
     if (this.disposed) {
       return false;
     }
-    if (error instanceof JenkinsRequestError && error.statusCode === 404) {
-      await this.watchStore.removeWatch(entry.scope, entry.environmentId, entry.jobUrl);
-      if (this.disposed) {
-        return false;
+
+    const update = watchStatusUpdate(entry, job.name, evaluation);
+    if (update) {
+      const changed = await this.watchStore.updateWatchStatus(
+        entry.scope,
+        entry.environmentId,
+        entry.jobUrl,
+        update,
+        entry
+      );
+      if (this.disposed) return false;
+      if (changed === false) {
+        return this.discardStaleUpdate(entry, evaluation);
       }
-      this.watchStates.remove(entry);
-      this.synchronizeWatchErrorCount();
-      this.notifier.notify({
-        ...watchContext(environment, entry),
-        kind: "watchError",
-        reason: "missing"
-      });
-      return true;
     }
 
+    if (notification) this.notifier.notify(notification);
     const state = this.watchStates.getOrCreate(entry);
-    state.failureCount += 1;
+    state.resetCandidate = evaluation.resetCandidate;
+    if (evaluation.shouldUpdateCompletion) state.pendingBaseline = false;
+    const refresh =
+      update ||
+      recovered ||
+      pendingBefore !== state.pendingInput ||
+      (state.job &&
+        (state.job.kind !== kind ||
+          state.job.color !== job.color ||
+          state.job.buildable !== job.buildable));
+    state.job = { kind, color: job.color, buildable: job.buildable };
+    return refresh ? { jobUrl: entry.jobUrl, name: job.name, color: job.color } : false;
+  }
 
-    if (state.failureCount === this.maxConsecutiveErrors) {
-      this.notifier.notify({
-        ...watchContext(environment, entry),
-        kind: "watchError",
-        reason: "polling",
-        attempts: this.maxConsecutiveErrors
-      });
-      this.synchronizeWatchErrorCount();
+  private discardStaleUpdate(
+    entry: WatchedJobEntry,
+    evaluation: JobStatusEvaluation
+  ): WatchedJobChange | false {
+    // Another window may already have advanced a Global watch. Discard
+    // this event but invalidate the local row and expanded history.
+    if (!this.watchStore.currentWatch(entry.scope, entry.environmentId, entry.jobUrl)) return false;
+    const state = this.watchStates.getOrCreate(entry);
+    state.job = undefined;
+    state.resetCandidate = undefined;
+    if (evaluation.shouldUpdateCompletion) state.pendingBaseline = false;
+    return { jobUrl: entry.jobUrl };
+  }
+
+  private handlePollingError(
+    entry: WatchedJobEntry,
+    environment: JenkinsEnvironmentRef,
+    error: unknown
+  ): boolean {
+    if (this.disposed) return false;
+    const state = this.watchStates.getOrCreate(entry);
+    const newlyMissing = !state.missing && isNotFoundError(error);
+    const wasUnavailable = !!state.missing || state.failureCount >= this.maxConsecutiveErrors;
+    state.failureCount++;
+    // Jenkins may mask a permission failure as a 404. Retain the watch and its
+    // preferences and retry at most every eighth shared tick without another timer.
+    if (isNotFoundError(error)) {
+      state.pendingBaseline = true;
+      const backoff = state.missing?.backoff ?? createPollBackoff(2, 8);
+      state.missing = { backoff, skipTicks: backoff.next() - 1 };
     }
-
-    return false;
+    if (wasUnavailable) return newlyMissing;
+    if (!state.missing && state.failureCount < this.maxConsecutiveErrors) return false;
+    this.notifier.notify({
+      ...watchContext(environment, entry),
+      kind: "watchError",
+      ...(state.missing
+        ? { reason: "missing" as const }
+        : { reason: "polling" as const, attempts: this.maxConsecutiveErrors })
+    });
+    this.synchronizeWatchErrorCount();
+    return true;
   }
 
   private synchronizeWatchErrorCount(): void {

@@ -55,6 +55,23 @@ export class StartedBuildCompletionWatch implements vscode.Disposable {
   private match(notice: FollowedBuildCompletion): void {
     const build = this.target;
     if (this.notified || !build || notice.buildNumber !== build.buildNumber) return;
+    const sameUrl = () =>
+      !!this.targetUrl &&
+      [notice.buildUrl, ...(notice.aliases ?? [])].some(
+        (url) =>
+          resolveBuildIdentityForEnvironment(
+            build.environment.url,
+            url,
+            "comparison",
+            notice,
+            "configured"
+          )?.buildUrl === this.targetUrl
+      );
+    if (
+      notice.scopedToRun &&
+      (!sameUrl() || (build.timestamp && notice.timestamp && build.timestamp !== notice.timestamp))
+    )
+      return;
     if (isBuildQueueId(build.queueId) && isBuildQueueId(notice.queueId)) {
       if (build.queueId === notice.queueId) {
         this.notified = true;
@@ -71,16 +88,7 @@ export class StartedBuildCompletionWatch implements vscode.Disposable {
       (notice.noticeOrder === undefined ||
         this.possibleCompletion?.noticeOrder === undefined ||
         notice.noticeOrder >= this.possibleCompletion.noticeOrder) &&
-      [notice.buildUrl, ...(notice.aliases ?? [])].some(
-        (url) =>
-          resolveBuildIdentityForEnvironment(
-            build.environment.url,
-            url,
-            "comparison",
-            notice,
-            "configured"
-          )?.buildUrl === this.targetUrl
-      )
+      sameUrl()
     )
       this.possibleCompletion = notice;
   }

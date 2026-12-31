@@ -13,7 +13,7 @@ export interface ViewTreeJobScope {
 
 export type TreeJobScope = RootTreeJobScope | ViewTreeJobScope;
 
-export type TreeJobPresentation = "pinned" | `activity:${ActivityGroupKind}`;
+export type TreeJobPresentation = "pinned" | "watched" | `activity:${ActivityGroupKind}`;
 
 export interface TreeJobCollectionRequest {
   scope: TreeJobScope;

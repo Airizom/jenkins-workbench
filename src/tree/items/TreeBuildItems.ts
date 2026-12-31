@@ -72,6 +72,7 @@ export class BuildTreeItem extends vscode.TreeItem {
           buildUrl,
           buildNumber: this.buildNumber,
           queueId: this.queueId,
+          ...(this.timestamp && { timestamp: this.timestamp }),
           label: `${jobLabel} #${this.buildNumber}`
         };
       }

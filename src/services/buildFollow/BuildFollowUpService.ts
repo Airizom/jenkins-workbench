@@ -8,7 +8,7 @@ import {
   parseQueueItemId,
   resolveBuildIdentityForEnvironment
 } from "../../jenkins/urls";
-import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
+import { isBuildQueueId, isBuildTimestamp } from "../../shared/build/BuildCompletionEvidence";
 import { withActionErrorMessage } from "../../ui/ActionErrorMessage";
 import type { PollCancellationToken } from "../polling/Polling";
 import type { QueuedBuildWaiter } from "../QueuedBuildWaiter";
@@ -421,10 +421,12 @@ export class BuildFollowUpService implements vscode.Disposable {
     completionWatch: StartedBuildCompletionWatch,
     token: PollCancellationToken
   ): Promise<void> {
+    const timestamp = location.timestamp ?? location.queueStatus?.timestamp;
     const build = {
       environment: location.environment,
       buildUrl: location.buildUrl,
       buildNumber: location.buildNumber,
+      ...(isBuildTimestamp(timestamp) && { timestamp }),
       label: location.label
     };
     const source =

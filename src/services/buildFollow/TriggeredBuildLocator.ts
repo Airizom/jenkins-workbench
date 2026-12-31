@@ -5,7 +5,7 @@ import {
   parseQueueItemId,
   resolveBuildIdentityForEnvironment
 } from "../../jenkins/urls";
-import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
+import { isBuildQueueId, isBuildTimestamp } from "../../shared/build/BuildCompletionEvidence";
 import { exactBuildNumber, referencedBuildNumbers } from "../../shared/build/BuildNumberReferences";
 import {
   createPollBackoff,
@@ -288,6 +288,7 @@ function observedCauseBuild(
     environment: origin.environment,
     buildUrl,
     buildNumber: candidate,
+    ...(isBuildTimestamp(details.timestamp) ? { timestamp: details.timestamp } : {}),
     ...(isBuildQueueId(details.queueId) ? { queueId: details.queueId } : {}),
     ...(verifiedEndpoint
       ? {

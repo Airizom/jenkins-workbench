@@ -175,6 +175,17 @@ describe("EnvironmentSyncService", () => {
     harness.service.dispose();
   });
 
+  it("refreshes on a remote mute or resume without a membership change", async () => {
+    const watch = { environmentId: "a", jobUrl: "https://a.example/job/x/" };
+    const harness = setup({ [WATCHED_JOBS_KEY]: [watch] });
+    harness.service.start();
+    for (const notifications of [{ mutedUntil: "indefinite" }, undefined]) {
+      harness.values.set(WATCHED_JOBS_KEY, [{ ...watch, notifications }]);
+      await focusAndSettle();
+    }
+    expect(harness.refreshHost.fullEnvironmentRefresh).toHaveBeenCalledTimes(2);
+    harness.service.dispose();
+  });
   it("refreshes for synced pin or watch membership but ignores watch status updates", async () => {
     const watch = { environmentId: "a", jobUrl: "https://a.example/job/x/" };
     const harness = setup({ [WATCHED_JOBS_KEY]: [watch] });

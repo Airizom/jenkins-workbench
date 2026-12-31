@@ -1530,6 +1530,34 @@ describe("BuildFollowUpService.announceAndFollow outcomes", () => {
     expect(f.previewLog).toHaveBeenCalledExactlyOnceWith({ ...startedBuild, queueId: 42 });
   });
 
+  it("passes the verified fallback timestamp to Notify When Finished before polling", async () => {
+    const f = fixture();
+    f.locate.mockResolvedValue({
+      ...started,
+      queueStatus: {
+        number: 13,
+        url: buildLocation,
+        building: true,
+        queueId: 42,
+        requestOrder: 2,
+        timestamp: 888
+      }
+    });
+    chooseWhenStarted("Notify When Finished");
+    f.announce(preparedQueue, { location: queueLocation });
+    await flush();
+    expect(f.follow.mock.calls[0]?.[0]).toMatchObject({ queueId: 42, timestamp: 888 });
+  });
+
+  it("passes the timestamp to Notify When Finished before the first replay poll", async () => {
+    const f = fixture();
+    f.locate.mockResolvedValue({ ...started, timestamp: 123 });
+    chooseWhenStarted("Notify When Finished");
+    f.announce(preparedCause);
+    await flush();
+    expect(f.follow.mock.calls[0]?.[0]).toMatchObject({ timestamp: 123 });
+  });
+
   it("preserves a directly observed queue ID when previewing a cause-matched build", async () => {
     const f = fixture();
     f.locate.mockResolvedValue({
@@ -2004,6 +2032,28 @@ describe("BuildFollowUpService.announceAndFollow outcomes", () => {
         tracker.dispose();
         f.service.dispose();
       }
+    }
+  );
+
+  it.each(["same", "alias", "job", "timestamp", "live"])(
+    "uses only a matching restored receipt during discovery (%s)",
+    (mode) => {
+      const events = new vscodeStub.EventEmitter<FollowedBuildCompletion>();
+      const watch = new StartedBuildCompletionWatch(events.event, environment, 11);
+      events.fire({
+        ...startedBuild,
+        buildUrl:
+          mode === "same" || mode === "timestamp"
+            ? buildLocation
+            : `${environment.url}job/other/13/`,
+        timestamp: mode === "timestamp" ? 100 : 200,
+        scopedToRun: mode !== "live",
+        queueId: 11,
+        aliases: mode === "alias" ? [buildLocation] : []
+      });
+      watch.identify({ ...startedBuild, queueId: 11, timestamp: 200 }, "configured");
+      expect(watch.notified).toBe(mode !== "job" && mode !== "timestamp");
+      watch.dispose();
     }
   );
 

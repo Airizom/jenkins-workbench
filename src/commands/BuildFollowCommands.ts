@@ -45,7 +45,13 @@ export function registerBuildFollowCommands(
         if (item === undefined && palette) return pickFollow(palette, "queue");
         if (item instanceof QueueItemTreeItem) {
           const { environment, queueId, taskUrl } = item;
-          tracker.followQueueItem({ environment, queueId, taskUrl, label: getTreeItemLabel(item) });
+          tracker.followQueueItem({
+            environment,
+            queueId,
+            taskUrl,
+            ...(item.inQueueSince && { inQueueSince: item.inQueueSince }),
+            label: getTreeItemLabel(item)
+          });
         }
       }
     ),

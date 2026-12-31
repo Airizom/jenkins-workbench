@@ -91,6 +91,26 @@ async function fixture(
 }
 
 describe("Jenkins job picker", () => {
+  it("passes a shared manual discovery budget and HTTP cancellation into the index", async () => {
+    let signal: AbortSignal | undefined;
+    const reserveRequest = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const f = await fixture(async function* (_, raw) {
+      const options = raw as { reserveRequest: () => boolean; signal: AbortSignal };
+      signal = options.signal;
+      if (options.reserveRequest()) yield [entry("alpha")];
+      options.reserveRequest();
+    });
+    const selection = f.pickJenkinsJob(f.data, f.store, {
+      discoveryBudget: { reserveRequest, timeoutSeconds: 1 }
+    });
+    await vi.waitFor(() =>
+      expect(f.picker.items.at(-1)).toMatchObject({ label: expect.stringContaining("Incomplete") })
+    );
+    expect(signal).toBeDefined();
+    expect(reserveRequest).toHaveBeenCalledTimes(2);
+    f.picker.hide();
+    await selection;
+  });
   it("publishes the first batch immediately and flushes a burst once at completion", async () => {
     const f = await fixture(async function* () {
       for (let i = 0; i < 40; i++) yield [entry(String(i))];

@@ -10,7 +10,7 @@ const { contributes } = JSON.parse(readFileSync("package.json", "utf8")) as {
 
 // Independent commands may prompt for their own inputs, e.g. Add Environment.
 const independent = `
-openJobHistory openCurrentCommitBuild watchCurrentCommit manageCommitWatches
+openJobHistory findBuildByGitCommit openCurrentCommitBuild watchCurrentCommit manageCommitWatches
 addEnvironment editEnvironment testConnection removeEnvironment signInWithBrowserSso
 signInToEnvironment openEnvironmentDeclaration showHiddenEnvironments exportEnvironments
 importEnvironments shareEnvironmentInSettings goToJob filterJobsAll filterJobsFailing
@@ -32,7 +32,7 @@ launchNodeAgent editNodeLabels disconnectNodeAgent showNodeAgentLog copyNode del
 previewBuildLog followBuild followQueueItem stopFollowing openLastFailedBuild copyJenkinsLink
 copyWorkbenchLink viewJobConfig updateJobConfig previewArtifact downloadArtifact
 downloadAllArtifacts previewWorkspaceFile filterBranches viewMultibranchScanLog scanMultibranch
-clearBranchFilter watchJob unwatchJob pinJob unpinJob removeMissingPins linkRepositoryHere
+clearBranchFilter configureWatchNotifications watchJob unwatchJob pinJob unpinJob removeMissingPins linkRepositoryHere
 enableJob disableJob renameJob deleteJob copyJob
 `
   .trim()
@@ -63,7 +63,7 @@ describe("Jenkins command inventory", () => {
     contributes.menus.commandPalette.map((item) => [item.command, item.when])
   );
   it("classifies each contributed command exactly once", () => {
-    expect(targeted).toHaveLength(57);
+    expect(targeted).toHaveLength(58);
     const inventory = [...independent, ...targeted, ...hidden, ...Object.keys(contextual)].map(id);
     expect(inventory.sort()).toEqual(contributes.commands.map((item) => item.command).sort());
   });

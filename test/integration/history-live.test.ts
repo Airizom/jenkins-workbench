@@ -128,6 +128,58 @@ describe("local Jenkins history", () => {
             allowInsecureTls: true
           });
         }
+        const watches = container.get("watchStore");
+        const tree = container.get("treeDataProvider");
+        const watch = {
+          environmentId: environment.environmentId,
+          jobUrl,
+          jobKind: "pipeline",
+          jobName: "feature",
+          notifications: { mutedUntil: "indefinite" }
+        };
+        await watches.addWatch(environment.scope, watch);
+        try {
+          const instance = (await tree.getChildren()).find(
+            (row: { environmentId?: string }) => row.environmentId === environment.environmentId
+          );
+          assert.ok(instance);
+          const folder = (await tree.getChildren(instance)).find(
+            (row: vscode.TreeItem) => row.contextValue === "watchedRoot"
+          );
+          assert.ok(folder);
+          await until(
+            async () =>
+              (await tree.getChildren(folder)).some(
+                (row: vscode.TreeItem) =>
+                  row.contextValue?.includes("watched") && /muted/i.test(String(row.description))
+              ),
+            "Muted watched job did not load"
+          );
+          const [row] = await tree.getChildren(folder);
+          await until(
+            async () =>
+              (await tree.getChildren(row)).some(
+                (item: { buildNumber?: number }) => typeof item.buildNumber === "number"
+              ),
+            "Watched history did not expand"
+          );
+        } finally {
+          await watches.removeWatch(environment.scope, environment.environmentId, jobUrl);
+        }
+        const { searchCommits } = await load("commitSearch/CommitSearch.js");
+        const search = await searchCommits(
+          {
+            environment,
+            scope: { kind: "job", url: jobUrl },
+            sha: "0".repeat(40),
+            limits: { maxJobs: 1, maxBuildsPerJob: 3, maxRequests: 1, timeoutSeconds: 10 },
+            signal: new AbortController().signal
+          },
+          { data, history }
+        );
+        assert.equal(search.requests, 1);
+        assert.equal(search.builds, 3, search.issues.join(", "));
+        assert.equal(search.matches.length, 0);
         const anchorNumber = process.env.JENKINS_HISTORY_ANCHOR_BUILD;
         if (anchorNumber !== undefined) {
           assert.ok(
@@ -142,6 +194,35 @@ describe("local Jenkins history", () => {
         const result = await history.load({ ...request, anchor });
         assert.ok(result.builds.length >= 3, "Run dev/jenkins/history-validation.groovy first");
         const target = result.builds[0];
+        // Reconcile a previously running follow using a real terminal Run API response.
+        const follows = container.get("followStore");
+        const tracker = container.get("buildCompletionTracker");
+        if (config.getPersistFollowedBuilds()) {
+          const run = target.build;
+          const completions: number[] = [];
+          subscriptions.push(
+            tracker.onDidNotifyCompletion((notice: { buildNumber: number }) =>
+              completions.push(notice.buildNumber)
+            )
+          );
+          assert.ok(
+            await follows.replace([], {
+              id: "offline",
+              environment,
+              buildNumber: run.number,
+              buildUrl: `${jobUrl}${run.number}/`,
+              queueId: run.queueId,
+              timestamp: run.timestamp
+            })
+          );
+          await tracker.restore();
+          await until(
+            () => completions.length > 0 && follows.list().length === 0,
+            "Persisted completion was not reconciled"
+          );
+          await tracker.restore();
+          assert.deepEqual(completions, [run.number]);
+        }
         const tests = analysis.analyzeTests(result.builds);
         const intermittent = tests.find((test: { name: string }) => test.name === "intermittent");
         assert.equal(intermittent?.intermittent, true);

@@ -1,3 +1,5 @@
+import type { JenkinsJobKind } from "../jenkins/types";
+import type { PollBackoff } from "../services/polling/Polling";
 import {
   type EnvironmentRecordsCopy,
   type EnvironmentRecordsRef,
@@ -8,8 +10,14 @@ import type { EnvironmentRecordStore } from "../storage/EnvironmentRecordPartici
 import type { EnvironmentScope } from "../storage/JenkinsEnvironmentStore";
 import type { WatchedJobEntry } from "../storage/JenkinsWatchStore";
 
+import type { WatchResetCandidate } from "./JenkinsJobStatusEvaluator";
+
 interface WatchRuntimeState {
+  resetCandidate?: WatchResetCandidate;
   failureCount: number;
+  missing?: { skipTicks: number; backoff?: PollBackoff };
+  pendingBaseline?: boolean;
+  job?: { kind?: JenkinsJobKind; color?: string; buildable?: boolean };
   pendingInput: { buildUrl: string; signature: string } | undefined;
 }
 
@@ -32,6 +40,16 @@ export class WatchRuntimeStateStore implements EnvironmentRecordStore {
     return state;
   }
 
+  invalidatePresentation(environmentId?: string) {
+    for (const [key, state] of this.states) {
+      if (
+        !environmentId ||
+        key.startsWith(this.prefixFor("global", environmentId)) ||
+        key.startsWith(this.prefixFor("workspace", environmentId))
+      )
+        state.job = undefined;
+    }
+  }
   resetFailureCounts(): void {
     for (const state of this.states.values()) {
       state.failureCount = 0;
@@ -41,10 +59,11 @@ export class WatchRuntimeStateStore implements EnvironmentRecordStore {
   /** Returns whether recovery changed the derived error count. */
   resetFailureCount(entry: WatchedJobEntry, maxConsecutiveErrors: number): boolean {
     const state = this.get(entry);
-    if (!state || state.failureCount === 0) {
+    if (!state || (!state.missing && state.failureCount === 0)) {
       return false;
     }
-    const wasErrored = state.failureCount >= maxConsecutiveErrors;
+    const wasErrored = !!state.missing || state.failureCount >= maxConsecutiveErrors;
+    state.missing = undefined;
     state.failureCount = 0;
     return wasErrored;
   }
@@ -52,7 +71,7 @@ export class WatchRuntimeStateStore implements EnvironmentRecordStore {
   countErrors(maxConsecutiveErrors: number): number {
     let count = 0;
     for (const state of this.states.values()) {
-      if (state.failureCount >= maxConsecutiveErrors) {
+      if (state.missing || state.failureCount >= maxConsecutiveErrors) {
         count += 1;
       }
     }
@@ -105,7 +124,9 @@ export class WatchRuntimeStateStore implements EnvironmentRecordStore {
         : undefined;
       if (targetKey && !this.states.has(targetKey) && !added.has(targetKey)) {
         added.set(targetKey, {
-          failureCount: state.failureCount,
+          ...state,
+          // Do not share a mutable backoff counter with the original watch.
+          missing: state.missing ? { skipTicks: state.missing.skipTicks } : undefined,
           pendingInput: state.pendingInput ? { ...state.pendingInput } : undefined
         });
       }
@@ -131,10 +152,6 @@ export class WatchRuntimeStateStore implements EnvironmentRecordStore {
   /** Clears an environment's runtime state; see `clearEnvironment`. */
   async removeEnvironmentRecords(ref: EnvironmentRecordsRef): Promise<void> {
     this.clearEnvironment(ref.scope, ref.environmentId);
-  }
-
-  remove(entry: WatchedJobEntry): void {
-    this.states.delete(this.keyFor(entry));
   }
 
   /** Returns whether any runtime state was cleared. */

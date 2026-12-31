@@ -16,6 +16,7 @@ import type {
   JenkinsEnvironmentStore,
   JenkinsEnvironmentUpdate
 } from "../storage/JenkinsEnvironmentStore";
+import type { JenkinsFollowStore } from "../storage/JenkinsFollowStore";
 import type { JenkinsParameterPresetStore } from "../storage/JenkinsParameterPresetStore";
 import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsRepositoryLinkStore } from "../storage/JenkinsRepositoryLinkStore";
@@ -32,6 +33,7 @@ export interface EnvironmentUrlRebaseDependencies {
   historyBaselineStore: HistoryBaselineStore;
   viewStateStore: JenkinsViewStateStore;
   commitWatchStore: JenkinsCommitWatchStore;
+  followStore: JenkinsFollowStore;
   /** Records, per workspace, the URL each environment's stored data was last rebased onto. */
   workspaceState: vscode.Memento;
 }
@@ -45,7 +47,7 @@ const REBASED_URLS_KEY = "jenkinsWorkbench.environmentUrlRebases";
 
 /**
  * Rewrites stored absolute Jenkins URLs after an environment's URL was edited, so pins, watches,
- * presets, bindings, links, baselines, branch filters, commit watches and the Browser SSO
+ * presets, bindings, links, baselines, branch filters, commit watches, followed builds and the Browser SSO
  * sign-in URL follow the environment.
  * Every store rebase is idempotent, which lets activation replay it for workspaces that were
  * closed when the edit happened.
@@ -96,7 +98,8 @@ export class EnvironmentUrlRebaseService implements EnvironmentRecordStore {
       repositoryLinkStore,
       historyBaselineStore,
       viewStateStore,
-      commitWatchStore
+      commitWatchStore,
+      followStore
     } = this.dependencies;
     const steps: Array<[label: string, run: () => Promise<unknown>]> = [
       ["pinned jobs", () => pinStore.rebasePinUrls(scope, environmentId, oldBases, newBase)],
@@ -124,6 +127,10 @@ export class EnvironmentUrlRebaseService implements EnvironmentRecordStore {
       [
         "commit watches",
         () => commitWatchStore.rebaseCommitWatchUrls(scope, environmentId, oldBases, newBase)
+      ],
+      [
+        "followed builds",
+        () => followStore.rebaseFollowUrls(scope, environmentId, oldBases, newBase)
       ],
       ["Browser SSO sign-in URL", () => this.rebaseSsoLoginUrl(environment)]
     ];

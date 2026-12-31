@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { resolveBuildResultClass } from "../formatters/BuildStatusFormatters";
 import { formatCompletionStatus } from "../formatters/CompletionFormatters";
 import { resolveTrustedJenkinsUrl } from "../jenkins/client/JenkinsTrustedUrl";
 import { formatEnvironmentDisplayName } from "../jenkins/EnvironmentLabels";
@@ -16,6 +17,8 @@ import {
   matchesBuildActionRun
 } from "../shared/build/BuildCompletionEvidence";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
+import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
+import { isWatchMuted, readWatchPreferences } from "../storage/WatchPreferences";
 import { openExternalHttpUrlWithWarning } from "../ui/OpenExternalUrl";
 import type {
   StatusNotifier,
@@ -26,6 +29,7 @@ import type {
 import type { WatchNotificationOptions } from "./ExtensionConfig";
 
 interface WatchActionDependencies {
+  watches?: Pick<JenkinsWatchStore, "currentWatch">;
   store: Pick<JenkinsEnvironmentStore, "getEnvironments" | "isCurrentController">;
   dataService: Pick<JenkinsDataService, "getBuildDetails">;
   actions: FollowedBuildActions;
@@ -61,7 +65,7 @@ function present(notification: WatchNotification) {
     const jobLabel = displayText(notification.jobLabel);
     if (notification.reason === "missing") {
       return vscode.window.showWarningMessage(
-        `${jobLabel} was removed because Jenkins reported it missing in ${environment}.`
+        `${jobLabel} is unavailable in ${environment}. Keeping the watch and retrying.`
       );
     }
     return vscode.window.showWarningMessage(
@@ -73,6 +77,11 @@ function present(notification: WatchNotification) {
   const label = buildLabel(notification);
   const actions = notification.target ? [DETAILS, LOG, BROWSER] : [];
   switch (notification.kind) {
+    case "unstable":
+      return vscode.window.showWarningMessage(
+        `${label} became unstable in ${environment}.`,
+        ...actions
+      );
     case "failure":
       return vscode.window.showErrorMessage(`${label} failed in ${environment}.`, ...actions);
     case "recovery":
@@ -99,6 +108,12 @@ function present(notification: WatchNotification) {
   }
 }
 
+function notificationCategory(notification: WatchNotification) {
+  if (notification.kind !== "completion") return notification.kind;
+  const result = resolveBuildResultClass(notification.result);
+  return result === "success" || result === "failure" || result === "unstable" ? result : "other";
+}
+
 export class VscodeStatusNotifier implements StatusNotifier, vscode.Disposable {
   private disposed = false;
 
@@ -114,7 +129,19 @@ export class VscodeStatusNotifier implements StatusNotifier, vscode.Disposable {
   notify(notification: WatchNotification): void {
     if (this.disposed) return;
     const options = this.getOptions();
-    if (!options.enabled || !options[notification.kind]) return;
+    if (!options.enabled) return;
+    const { scope, environmentId } = notification.environment;
+    const watch = this.deps.watches?.currentWatch(
+      scope,
+      environmentId,
+      notification.storedJobUrl ?? notification.jobUrl
+    );
+    if (this.deps.watches && !watch) return;
+    const preferences = readWatchPreferences(watch?.notifications);
+    if (isWatchMuted(preferences)) return;
+    if (preferences.categories) {
+      if (!preferences.categories.includes(notificationCategory(notification))) return;
+    } else if (!options[notification.kind]) return;
     // Each toast owns its snapshot. Neither selection nor a UI failure can hold up polling.
     void this.handleNotification(notification).catch(() => {
       if (!this.disposed) console.warn("Unable to display a Jenkins watch notification.");

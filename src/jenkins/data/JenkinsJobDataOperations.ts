@@ -1,3 +1,4 @@
+import { withoutBrowserSignIn } from "../client/JenkinsAuthenticationScope";
 import { IncompleteParameterDefinitions } from "../client/JenkinsParameters";
 import type { JenkinsClient, JenkinsJob, JenkinsView } from "../JenkinsClient";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
@@ -64,6 +65,17 @@ export class JenkinsJobDataOperations {
     options?: JenkinsJobFetchOptions
   ): Promise<JenkinsJobInfo[]> {
     const cacheKey = await this.context.buildCacheKey(environment, "folder", folderUrl);
+    if (options?.beforeRequest) {
+      // Ordinary empty lists may represent an omitted jobs field. Revalidate those here.
+      options.signal?.throwIfAborted();
+      const cached = this.context.getCache().get<JenkinsJobInfo[]>(cacheKey);
+      if (cached?.length && options.mode !== "refresh") return cached;
+      const client = await this.context.getClient(environment);
+      const jobs = await withoutBrowserSignIn(() =>
+        client.getFolderJobs(folderUrl, options.signal, options.beforeRequest)
+      );
+      return mapJenkinsJobs(client, jobs);
+    }
     if (options?.mode === "refresh") {
       return this.context.getCache().withWriteGuard([cacheKey], async (cache) => {
         const mappedJobs = await this.loadFolderJobs(environment, folderUrl, options.signal);

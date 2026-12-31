@@ -3,6 +3,7 @@ import {
   type BuildRunExpectation,
   matchesStopRun
 } from "../../shared/build/BuildCompletionEvidence";
+import { withoutBrowserSignIn } from "../client/JenkinsAuthenticationScope";
 import { BuildActionError, CancellationError, JenkinsRequestError } from "../errors";
 import type {
   JenkinsArtifact,
@@ -91,6 +92,19 @@ export class JenkinsBuildDataOperations {
     const includeDescription = options.includeDescription ?? false;
     const bypassCache = options.bypassCache ?? false;
     const client = await this.context.getClient(environment);
+    if (detailLevel === "commitSearch") {
+      // Strict, abortable history reads own their request and never retain source metadata.
+      options.signal?.throwIfAborted();
+      return withoutBrowserSignIn(() =>
+        client.getBuilds(jobUrl, limit, {
+          beforeRequest: options.beforeRequest,
+          commitSearch: true,
+          offset: options.offset ?? 0,
+          requireHistoryPage: true,
+          signal: options.signal
+        })
+      );
+    }
     const load = async () => {
       try {
         return await client.getBuilds(jobUrl, limit, {

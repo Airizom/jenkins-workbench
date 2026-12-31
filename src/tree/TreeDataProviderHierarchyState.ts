@@ -2,7 +2,8 @@ import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import {
   ActivityFolderTreeItem,
   BuildQueueFolderTreeItem,
-  InstanceTreeItem
+  InstanceTreeItem,
+  WatchedJobsFolderTreeItem
 } from "./items/TreeRootItems";
 import type { WorkbenchTreeElement } from "./items/WorkbenchTreeElement";
 import { buildTreeEnvironmentKey, deleteTreeEnvironmentKeys } from "./TreeEnvironmentKeys";
@@ -14,6 +15,7 @@ export class TreeDataProviderHierarchyState {
   >();
   private readonly instanceItems = new Map<string, InstanceTreeItem>();
   private readonly queueFolderItems = new Map<string, BuildQueueFolderTreeItem>();
+  private readonly watchedFolderItems = new Map<string, WatchedJobsFolderTreeItem>();
   private readonly activityFolderItems = new Map<string, ActivityFolderTreeItem>();
 
   getParent(element: WorkbenchTreeElement): WorkbenchTreeElement | undefined {
@@ -53,6 +55,8 @@ export class TreeDataProviderHierarchyState {
     if (child instanceof BuildQueueFolderTreeItem) {
       this.queueFolderItems.set(this.buildEnvironmentKey(child.environment), child);
     }
+    if (child instanceof WatchedJobsFolderTreeItem)
+      this.watchedFolderItems.set(this.buildEnvironmentKey(child.environment), child);
     if (child instanceof ActivityFolderTreeItem) {
       this.activityFolderItems.set(this.buildEnvironmentKey(child.environment), child);
     }
@@ -75,9 +79,18 @@ export class TreeDataProviderHierarchyState {
     return this.activityFolderItems.get(this.buildEnvironmentKey(environment));
   }
 
+  watchedFolders() {
+    return this.watchedFolderItems.values();
+  }
+
   clearEnvironment(environmentId?: string): void {
     if (environmentId) {
-      for (const map of [this.instanceItems, this.queueFolderItems, this.activityFolderItems]) {
+      for (const map of [
+        this.instanceItems,
+        this.queueFolderItems,
+        this.activityFolderItems,
+        this.watchedFolderItems
+      ]) {
         deleteTreeEnvironmentKeys(map, environmentId);
       }
       return;
@@ -86,6 +99,7 @@ export class TreeDataProviderHierarchyState {
     this.instanceItems.clear();
     this.queueFolderItems.clear();
     this.activityFolderItems.clear();
+    this.watchedFolderItems.clear();
   }
 
   private buildEnvironmentKey(environment: JenkinsEnvironmentRef): string {

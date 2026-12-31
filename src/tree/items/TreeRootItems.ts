@@ -40,6 +40,7 @@ const ACTIVITY_GROUP_UNSTABLE_ICON = new vscode.ThemeIcon("warning", STATUS_WARN
 const FOLDER_ICON = new vscode.ThemeIcon("folder");
 const LIST_UNORDERED_ICON = new vscode.ThemeIcon("list-unordered");
 const PINNED_ICON = new vscode.ThemeIcon("pinned");
+const WATCHED_ICON = new vscode.ThemeIcon("bell");
 const PULSE_ICON = new vscode.ThemeIcon("pulse");
 const SIGN_IN_ICON = new vscode.ThemeIcon("sign-in");
 const SERVER_ENVIRONMENT_ICON = new vscode.ThemeIcon("server-environment");
@@ -290,6 +291,25 @@ export class PinnedJobsFolderTreeItem extends vscode.TreeItem {
     this.description = typeof count === "number" ? formatCountLabel(count, "job") : undefined;
     this.tooltip = "Quick access to pinned jobs and pipelines";
     this.accessibilityInformation = sectionAccessibility("Pinned", this.description);
+  }
+}
+
+export class WatchedJobsFolderTreeItem extends vscode.TreeItem {
+  static buildId(environment: JenkinsEnvironmentRef): string {
+    return buildEnvironmentTreeItemId("watched-root", environment);
+  }
+
+  constructor(
+    public readonly environment: JenkinsEnvironmentRef,
+    count: number
+  ) {
+    super("Watched", vscode.TreeItemCollapsibleState.Collapsed);
+    this.id = WatchedJobsFolderTreeItem.buildId(environment);
+    this.contextValue = "watchedRoot";
+    this.iconPath = WATCHED_ICON;
+    this.description = formatCountLabel(count, "job");
+    this.tooltip = "Monitor watched jobs and configure notifications";
+    this.accessibilityInformation = sectionAccessibility("Watched", this.description);
   }
 }
 

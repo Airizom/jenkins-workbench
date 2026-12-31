@@ -50,6 +50,7 @@ import { createEnvironmentRecordParticipants } from "../../storage/EnvironmentRe
 import { JenkinsCommitWatchStore } from "../../storage/JenkinsCommitWatchStore";
 import { JenkinsDiagnosticProfileBindingStore } from "../../storage/JenkinsDiagnosticProfileBindingStore";
 import { JenkinsEnvironmentStore } from "../../storage/JenkinsEnvironmentStore";
+import { JenkinsFollowStore } from "../../storage/JenkinsFollowStore";
 import { JenkinsParameterPresetStore } from "../../storage/JenkinsParameterPresetStore";
 import { JenkinsPinStore } from "../../storage/JenkinsPinStore";
 import { JenkinsRepositoryLinkStore } from "../../storage/JenkinsRepositoryLinkStore";
@@ -167,6 +168,7 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
         diagnosticBindingStore: container.lazy("diagnosticBindingStore"),
         repositoryLinkStore: container.lazy("repositoryLinkStore"),
         historyBaselineStore: container.lazy("historyBaselineStore"),
+        followStore: container.lazy("followStore"),
         commitWatchStore: container.lazy("commitWatchStore"),
         viewStateStore: container.lazy("viewStateStore"),
         jenkinsfileSelections: {
@@ -199,9 +201,15 @@ export function createCoreProviderCatalog(options: CoreProviderOptions) {
         repositoryLinkStore: container.get("repositoryLinkStore"),
         historyBaselineStore: container.get("historyBaselineStore"),
         viewStateStore: container.get("viewStateStore"),
+        followStore: container.get("followStore"),
         commitWatchStore: container.get("commitWatchStore"),
         workspaceState: options.context.workspaceState
       }),
+    followStore: (_container) => {
+      const store = new JenkinsFollowStore(options.context.workspaceState);
+      options.context.subscriptions.push(store);
+      return store;
+    },
     commitWatchStore: (_container) => new JenkinsCommitWatchStore(options.context.workspaceState),
     diagnosticBindingStore: (_container) =>
       new JenkinsDiagnosticProfileBindingStore(options.context),

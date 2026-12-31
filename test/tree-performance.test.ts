@@ -3,7 +3,7 @@ import { loadBuildCompareViewModel } from "../src/panels/buildCompare/BuildCompa
 import { createBuildInspectionBackend } from "../src/panels/shared/backend/BuildInspectionBackend";
 import assert from "node:assert/strict";
 import { setImmediate, setTimeout as delay } from "node:timers/promises";
-import { it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type * as vscode from "vscode";
 import { JenkinsRequestError } from "../src/jenkins/errors";
 import type { JenkinsDataService, JobSearchEntry } from "../src/jenkins/JenkinsDataService";
@@ -12,16 +12,20 @@ import type {
   PendingInputRefreshCoordinator
 } from "../src/services/PendingInputRefreshCoordinator";
 import type { JenkinsEnvironmentStore } from "../src/storage/JenkinsEnvironmentStore";
-import type { JenkinsWatchStore } from "../src/storage/JenkinsWatchStore";
+import { JenkinsWatchStore } from "../src/storage/JenkinsWatchStore";
+import { createExtensionContext } from "./helpers/storageMocks";
 import type { JenkinsPinStore } from "../src/storage/JenkinsPinStore";
 import { JenkinsWorkbenchTreeDataProvider } from "../src/tree/TreeDataProvider";
 import { TreeExpansionState } from "../src/tree/TreeExpansionState";
-import type { JenkinsTreeFilter } from "../src/tree/TreeFilter";
+import type { JenkinsViewStateStore, JobFilterMode } from "../src/storage/JenkinsViewStateStore";
+import { JenkinsTreeFilter } from "../src/tree/TreeFilter";
 import {
   ActivityFolderTreeItem,
   BuildTreeItem,
   JobsFolderTreeItem,
   PinnedJobsFolderTreeItem,
+  WatchedJobsFolderTreeItem,
+  JobTreeItem,
   type WorkbenchTreeElement
 } from "../src/tree/TreeItems";
 
@@ -51,7 +55,7 @@ async function fixture(
     .mockResolvedValue([{ name: "FIELD", kind: "string", rawType: "StringParameterDefinition" }]);
   const roots = vi.fn(async () => [{ ...environment, id: environment.environmentId }]);
   const pins = vi.fn(async () => jobs.slice(0, 2).map((job) => ({ jobUrl: `${job.url}job/pin/` })));
-  const getJobInfo = vi.fn(async (_env: unknown, url: string) => {
+  const getJobInfo = vi.fn<JenkinsDataService["getJobInfo"]>(async (_env: unknown, url: string) => {
     if (url.startsWith(jobs[0].url)) throw new JenkinsRequestError("Unauthorized", 401);
     throw Object.assign(new Error("Offline"), { code: "ECONNREFUSED" });
   });
@@ -71,7 +75,18 @@ async function fixture(
     }))
   );
   let listener!: PendingInputSummaryListener;
+  const watches = new JenkinsWatchStore(createExtensionContext());
+  const observations = new Map<
+    string,
+    {
+      kind?: "folder" | "pipeline" | "unknown";
+      unavailable: boolean;
+      color?: string;
+      pendingInput: boolean;
+    }
+  >();
   const data = {
+    invalidateWatchedJobs: vi.fn(),
     getJobInfo,
     getJobParameters,
     clearCacheForEnvironment: vi.fn(),
@@ -81,18 +96,16 @@ async function fixture(
       yield jobs;
     }
   } as unknown as JenkinsDataService;
+  const filter = { mode: "all" as JobFilterMode };
   const tree = new JenkinsWorkbenchTreeDataProvider(
     {
       listEnvironmentsWithScope: roots,
       getSignInRequirement: async () => "none"
     } as unknown as JenkinsEnvironmentStore,
     data,
-    { getWatchedJobUrls: async () => new Set() } as unknown as JenkinsWatchStore,
+    watches,
     { listPinnedJobsForEnvironment: pins } as unknown as JenkinsPinStore,
-    {
-      getJobFilterMode: () => "all",
-      filterJobs: (_env: unknown, items: unknown[]) => items
-    } as unknown as JenkinsTreeFilter,
+    new JenkinsTreeFilter({ getJobFilterMode: () => filter.mode } as JenkinsViewStateStore),
     tooltipOptions,
     { includeParameters: tooltipOptions.includeParameters },
     { excludedNames: [] },
@@ -114,7 +127,10 @@ async function fixture(
         listener = fn;
         return () => {};
       }
-    } as unknown as PendingInputRefreshCoordinator
+    } as unknown as PendingInputRefreshCoordinator,
+    undefined,
+    undefined,
+    (entry) => observations.get(entry.jobUrl)
   );
   const events: Array<WorkbenchTreeElement | undefined> = [];
   tree.onDidChangeTreeData((item) => events.push(item));
@@ -133,6 +149,9 @@ async function fixture(
     });
   return {
     tree,
+    filter,
+    watches,
+    observations,
     data,
     root,
     roots,
@@ -152,6 +171,185 @@ async function fixture(
     ) as PinnedJobsFolderTreeItem
   };
 }
+
+it("filters watched rows with the active status filter after view refresh", async () => {
+  const { tree, watches, root, load, observations, filter } = await fixture();
+  try {
+    for (const [i, color] of ["blue", "blue_anime"].entries()) {
+      await watches.addWatch("workspace", {
+        environmentId: environment.environmentId,
+        jobUrl: jobs[i].url,
+        jobName: String(i),
+        jobKind: "pipeline"
+      });
+      observations.set(jobs[i].url, { color, unavailable: false, pendingInput: false });
+    }
+    const [, folder] = await tree.getChildren(root);
+    expect((await load(folder)).length).toBe(2);
+    filter.mode = "running";
+    tree.refreshView();
+    expect((await load(folder)).map((row) => row.label)).toEqual(["1"]);
+    filter.mode = "failing";
+    tree.refreshView();
+    expect((await load(folder))[0].command?.command).toBe("jenkinsWorkbench.filterJobsAll");
+    filter.mode = "all";
+    tree.refreshView();
+    expect(await load(folder)).toHaveLength(2);
+  } finally {
+    tree.dispose();
+  }
+});
+
+it("loads watched jobs independently, reuses observations and invalidates updated statuses", async () => {
+  const { tree, load, root, watches, observations, getJobInfo, jobsFolder, builds } =
+    await fixture();
+  try {
+    const [, empty] = await tree.getChildren(root);
+    assert.ok(empty instanceof WatchedJobsFolderTreeItem);
+    assert.equal(empty.description, "0 jobs");
+    const [hint] = await load(empty);
+    assert.equal(hint.command?.command, "jenkinsWorkbench.watchJob");
+    for (const scope of ["workspace", "global"] as const) {
+      await watches.addWatch(scope, {
+        environmentId: environment.environmentId,
+        jobUrl: jobs[0].url,
+        jobName: "0",
+        jobKind: "pipeline"
+      });
+    }
+    await watches.addWatch("workspace", {
+      environmentId: environment.environmentId,
+      jobUrl: jobs[1].url,
+      jobName: "1",
+      jobKind: "pipeline"
+    });
+    observations.set(jobs[0].url, { unavailable: false, color: "blue_anime", pendingInput: true });
+    tree.onEnvironmentChanged(environment.environmentId);
+    const [pinned, watched, activity] = await tree.getChildren(root);
+    assert.ok(
+      pinned instanceof PinnedJobsFolderTreeItem &&
+        watched instanceof WatchedJobsFolderTreeItem &&
+        activity instanceof ActivityFolderTreeItem
+    );
+    assert.equal(watched.description, "2 jobs");
+    assert.equal(watched.id, empty.id);
+    const [running, unavailable] = await load(watched);
+    assert.ok(running instanceof JobTreeItem);
+    assert.match(String(running.description), /Running.*Awaiting input/);
+    assert.equal(unavailable.contextValue, "unavailableWatch watched");
+    assert.equal(getJobInfo.mock.calls.length, 1);
+    const [ordinary] = await load(jobsFolder);
+    assert.notEqual(running.id, ordinary.id);
+    assert.ok((await load(running))[0] instanceof BuildTreeItem);
+    assert.equal(builds.mock.calls.length, 1);
+    const path = await tree.buildExpansionPath(running);
+    assert.deepEqual(path, [root.id, watched.id, running.id]);
+    observations.set(jobs[0].url, { unavailable: false, color: "yellow", pendingInput: false });
+    observations.set(jobs[1].url, { unavailable: true, pendingInput: false });
+    await tree.refreshWatchedJobs(environment, [
+      { jobUrl: jobs[0].url, name: "0", color: "yellow" }
+    ]);
+    const [updated] = await load(watched);
+    assert.equal(updated.description, "Unstable");
+    assert.equal(updated.id, running.id);
+    assert.equal(getJobInfo.mock.calls.length, 1);
+    assert.ok(path);
+    assert.equal((await tree.resolveExpansionPath(path)).element, updated);
+  } finally {
+    tree.dispose();
+  }
+});
+
+it("keeps readable unclassified watches expandable on cold load and after 404 recovery", async () => {
+  const { tree, load, root, watches, observations, getJobInfo } = await fixture();
+  try {
+    const jobUrl = jobs[0].url;
+    await watches.addWatch(environment.scope, {
+      environmentId: environment.environmentId,
+      jobUrl,
+      jobName: "branch",
+      jobKind: "pipeline"
+    });
+    getJobInfo.mockResolvedValue({ kind: "unknown", name: "branch", url: jobUrl, color: "blue" });
+    tree.onEnvironmentChanged(environment.environmentId);
+    const [, folder] = await tree.getChildren(root);
+    const [cold] = await load(folder);
+    assert.match(String(cold.contextValue), /pipelineItem/);
+    observations.set(jobUrl, { unavailable: true, pendingInput: false });
+    await tree.refreshWatchedJobs(environment, [{ jobUrl }]);
+    assert.match(String((await load(folder))[0].contextValue), /unavailableWatch/);
+    observations.set(jobUrl, {
+      unavailable: false,
+      kind: "unknown",
+      pendingInput: false,
+      color: "blue_anime"
+    });
+    await tree.refreshWatchedJobs(environment, [{ jobUrl, name: "branch", color: "blue_anime" }]);
+    const [recovered] = await load(folder);
+    assert.match(String(recovered.contextValue), /pipelineItem/);
+    assert.ok((await load(recovered)).some((child) => child instanceof BuildTreeItem));
+  } finally {
+    tree.dispose();
+  }
+});
+
+it("accepts project children but disables actions for a replacement folder", async () => {
+  const { tree, load, root, watches, observations } = await fixture();
+  try {
+    const jobUrl = `${jobs[0].url}os=linux/`;
+    await watches.addWatch(environment.scope, {
+      environmentId: environment.environmentId,
+      jobUrl,
+      jobName: "linux"
+    });
+    observations.set(jobUrl, { kind: "pipeline", unavailable: false, pendingInput: false });
+    tree.onEnvironmentChanged(environment.environmentId);
+    const [, folder] = await tree.getChildren(root);
+    const [row] = await load(folder);
+    assert.match(String(row.contextValue), /pipelineItem/);
+    observations.set(jobUrl, { kind: "folder", unavailable: false, pendingInput: false });
+    await tree.refreshWatchedJobs(environment, [{ jobUrl }]);
+    assert.equal((await load(folder))[0].contextValue, "unavailableWatch watched");
+  } finally {
+    tree.dispose();
+  }
+});
+it("refreshes only Watched rows on preference changes and mute expiry, without polling Jenkins", async () => {
+  const { tree, load, root, watches, observations, getJobInfo, events } = await fixture();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const entry = {
+      scope: environment.scope,
+      environmentId: environment.environmentId,
+      jobUrl: jobs[0].url,
+      jobKind: "pipeline" as const
+    };
+    await watches.addWatch(entry.scope, entry);
+    observations.set(entry.jobUrl, { unavailable: false, color: "yellow", pendingInput: false });
+    tree.onEnvironmentChanged(environment.environmentId);
+    const [, watched] = await tree.getChildren(root);
+    await load(watched);
+    vi.advanceTimersByTime(200);
+    events.length = 0;
+    await watches.updatePreferences(entry, () => ({
+      categories: ["failure"],
+      mutedUntil: Date.now() + 1000
+    }));
+    tree.refreshWatchPreferences();
+    assert.deepEqual(events, [watched]);
+    const [muted] = await load(watched);
+    assert.match(String(muted.description), /Muted.*Custom/);
+    events.length = 0;
+    vi.advanceTimersByTime(1000);
+    assert.deepEqual(events, [watched]);
+    const [resumed] = await load(watched);
+    assert.equal(resumed.description, "Unstable • Custom notifications");
+    assert.equal(getJobInfo.mock.calls.length, 0);
+  } finally {
+    tree.dispose();
+    vi.useRealTimers();
+  }
+});
 
 it("stabilizes the environment badge when two cached pins have different errors", async () => {
   const { tree, events, load, pinned, getJobInfo } = await fixture();

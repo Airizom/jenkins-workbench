@@ -40,6 +40,7 @@ export type TriggeredBuildOrigin = QueueTriggeredBuildOrigin | CauseTriggeredBui
 export interface FollowedQueueItem {
   environment: JenkinsEnvironmentRef;
   queueId: number;
+  inQueueSince?: number;
   /** Job label without the queue ID. */
   label: string;
   taskUrl?: string;
@@ -52,6 +53,7 @@ export interface FollowedBuild {
   environment: JenkinsEnvironmentRef;
   buildUrl: string;
   buildNumber: number;
+  timestamp?: number;
   /** The literal URL read for this observation, when different from its resolved numbered endpoint. */
   observedUrl?: string;
   /** Window-local order at which the status request began. */
@@ -63,6 +65,8 @@ export interface FollowedBuild {
 }
 
 export interface FollowedBuildCompletion extends FollowedBuild {
+  /** Queue IDs may be reused across restarts. Match only this Run or a verified alias. */
+  scopedToRun?: boolean;
   /** Order of the original notification, retained when a later read identifies an alias. */
   noticeOrder?: number;
   /** A standalone panel toast already claimed its slot in the emitting panel. */

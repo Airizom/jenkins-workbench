@@ -10,7 +10,8 @@ import {
   InstanceTreeItem,
   NodesFolderTreeItem,
   PinnedJobsFolderTreeItem,
-  ViewsFolderTreeItem
+  ViewsFolderTreeItem,
+  WatchedJobsFolderTreeItem
 } from "../items/TreeRootItems";
 import { WorkspaceDirectoryTreeItem, WorkspaceRootTreeItem } from "../items/TreeWorkspaceItems";
 import type { TreeActivityChildrenLoader } from "./TreeActivityChildrenLoader";
@@ -31,6 +32,7 @@ import {
 import type { TreeEnvironmentChildrenLoader } from "./TreeEnvironmentChildrenLoader";
 import type { TreeJobCollectionChildrenLoader } from "./TreeJobCollectionChildrenLoader";
 import type { TreePinnedChildrenLoader } from "./TreePinnedChildrenLoader";
+import type { TreeWatchedChildrenLoader } from "./TreeWatchedChildrenLoader";
 import type { TreeWorkspaceChildrenLoader } from "./TreeWorkspaceChildrenLoader";
 
 export type TreeElementChildrenHandlerDependencies = {
@@ -40,6 +42,7 @@ export type TreeElementChildrenHandlerDependencies = {
   readonly jobCollectionLoader: TreeJobCollectionChildrenLoader;
   readonly buildLoader: TreeBuildChildrenLoader;
   readonly workspaceLoader: TreeWorkspaceChildrenLoader;
+  readonly watchedLoader: TreeWatchedChildrenLoader;
   readonly pinnedLoader: TreePinnedChildrenLoader;
   readonly buildChildrenKey: TreeChildrenKeyBuilder;
   readonly clearChildrenCacheForEnvironment: (environment?: JenkinsEnvironmentRef | string) => void;
@@ -59,6 +62,7 @@ export function createTreeElementChildrenHandlers({
   buildLoader,
   workspaceLoader,
   pinnedLoader,
+  watchedLoader,
   buildChildrenKey,
   clearChildrenCacheForEnvironment,
   clearQueueCache,
@@ -107,6 +111,17 @@ export function createTreeElementChildrenHandlers({
       },
       invalidate: (folder) =>
         cacheManager.clearChildrenCache(buildChildrenKey("pinned-root", folder.environment))
+    }),
+    createTreeElementChildrenHandler(WatchedJobsFolderTreeItem, {
+      getChildren: (folder) =>
+        cacheManager.getOrLoadChildren(
+          buildChildrenKey("watched-root", folder.environment),
+          folder,
+          (isCurrent) => watchedLoader.load(folder.environment, isCurrent),
+          "Loading watched jobs..."
+        ),
+      invalidate: (folder) =>
+        cacheManager.clearChildrenCache(buildChildrenKey("watched-root", folder.environment))
     }),
     createTreeElementChildrenHandler(ViewsFolderTreeItem, {
       getChildren: (folder) => {

@@ -64,6 +64,8 @@ export type JenkinsBuildTriggerOptions =
     };
 
 export interface JenkinsBuildListOptions {
+  beforeRequest?: () => void;
+  commitSearch?: boolean;
   includeDetails?: boolean;
   includeParameters?: boolean;
   includeRevisions?: boolean;
@@ -107,15 +109,21 @@ export class JenkinsBuildsApi {
     const response = await this.context.requestJson<{
       builds?: JenkinsBuild[];
       allBuilds?: JenkinsBuild[];
-    }>(url, { signal: options?.signal });
+    }>(url, { signal: options?.signal, beforeRequest: options?.beforeRequest });
     // Jenkins limits the exported `builds` list to 100 runs before applying tree ranges.
     // Explicit offset requests use `allBuilds` so bounded history can page beyond that limit.
-    if (options?.requireHistoryPage && !Array.isArray(response?.allBuilds)) {
+    if (
+      (options?.requireHistoryPage || options?.commitSearch) &&
+      !Array.isArray(response?.allBuilds)
+    ) {
       throw new IncompleteBuildHistoryError(
         "Jenkins returned incomplete build history (missing allBuilds)."
       );
     }
-    const builds = options?.offset === undefined ? response.builds : response.allBuilds;
+    const builds =
+      options?.offset === undefined && !options?.commitSearch
+        ? response.builds
+        : response.allBuilds;
     return Array.isArray(builds) ? builds : [];
   }
 

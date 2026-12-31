@@ -15,7 +15,10 @@ import {
   normalizeJenkinsUrlForComparison,
   resolveBuildIdentityForEnvironment
 } from "../../jenkins/urls";
-import { nextBuildObservationOrder } from "../../services/buildFollow/BuildFollowObservationOrder";
+import {
+  nextBuildObservationOrder,
+  rememberRunReceipt
+} from "../../services/buildFollow/BuildFollowObservationOrder";
 import type {
   FollowedBuild,
   FollowedBuildCompletion
@@ -101,6 +104,7 @@ export function resolveDisplayedFollowTarget(
   return {
     environment,
     ...identity,
+    ...(isBuildTimestamp(details.timestamp) && { timestamp: details.timestamp }),
     observedUrl: normalizeJenkinsUrlForComparison(panelUrl, environment.url),
     ...(requestOrder !== undefined && { requestOrder }),
     label: details.fullDisplayName ?? details.displayName ?? identity.label
@@ -129,6 +133,7 @@ export class BuildDetailsPanelState {
       }
     );
   }
+
   private environmentValue: JenkinsEnvironmentRef | undefined;
   private currentBuildUrlValue: string | undefined;
   private summaryKey: object = {};
@@ -138,10 +143,12 @@ export class BuildDetailsPanelState {
   get inspectionRun() {
     return this.collectionKey;
   }
+
   /** Shared by lightweight copies only. A new full summary replaces its indexes. */
   get inspectionSummary() {
     return this.summaryKey;
   }
+
   private readonly liveSources = new WeakMap<
     JenkinsBuildDetails,
     { previous: JenkinsBuildDetails; live: JenkinsBuildDetails }
@@ -213,6 +220,7 @@ export class BuildDetailsPanelState {
     this.setPendingInputs([]);
     this.onStatusRejected?.();
   }
+
   private followTargetTokenValue = 1;
   private followTargetUrl?: string;
   private followTargetQueueId?: number;
@@ -242,6 +250,7 @@ export class BuildDetailsPanelState {
   private pipelineRestartEnabledValue = false;
   private pipelineRestartableStagesValue: string[] = [];
   private followLogValue = true;
+  private readonly scopedCompletions = new Map<string, FollowedBuildCompletion[]>();
   private readonly notifiedRuns = new Map<string | number, Map<number, number>>();
   private readonly provisionalCompletions = new Set<ProvisionalCompletion>();
   private readonly notifiedQueueRuns = new Map<string, { result?: string; noticeOrder: number }>();
@@ -453,6 +462,7 @@ export class BuildDetailsPanelState {
     this.baseErrorsValue = [];
     this.pipelineErrorValue = undefined;
     this.currentPendingInputsValue = [];
+    this.scopedCompletions.clear();
     this.notifiedRuns.clear();
     this.provisionalCompletions.clear();
     this.notifiedQueueRuns.clear();
@@ -788,6 +798,7 @@ export class BuildDetailsPanelState {
         buildResultsCompatible(selected.result, observed?.result))
     );
   }
+
   private updateRunTarget(
     previous: JenkinsBuildDetails | undefined,
     prior: PanelRunTarget | undefined,
@@ -1207,8 +1218,33 @@ export class BuildDetailsPanelState {
     }
     const queueId = positiveQueueId(build.queueId);
     const noticeOrder = build.noticeOrder ?? nextBuildObservationOrder();
-    if (queueId !== undefined)
+    if (!build.scopedToRun && queueId !== undefined)
       this.rememberDisplayedQueueResult(environment, build, queueId, noticeOrder);
+    const urls = this.completionUrls(environment, build);
+    if (build.scopedToRun) {
+      // Keep receipts scoped to verified endpoints when queue IDs may be reused. A later panel
+      // load may encounter an unrelated job with the same queue ID.
+      for (const url of urls)
+        rememberRunReceipt(this.scopedCompletions, url, { ...build, noticeOrder });
+      return;
+    }
+    if (queueId === undefined) {
+      if (urls.size > 0)
+        this.provisionalCompletions.add({
+          urls,
+          result: build.result,
+          noticeOrder,
+          verifiedRunningQueueId
+        });
+      return;
+    }
+    for (const url of urls) {
+      this.recordNotice(url, build.buildNumber, queueId, build.result, noticeOrder);
+      this.matchProvisionalCompletion(url, build.result, build.buildNumber, queueId);
+    }
+  }
+
+  private completionUrls(environment: JenkinsEnvironmentRef, build: FollowedBuildCompletion) {
     // An unresolved panel can only match the event after details load. Its URLs remain distinct
     // until this load ends; a recognized target admits only completions for its own job or run.
     const urls = new Set<string>();
@@ -1230,20 +1266,7 @@ export class BuildDetailsPanelState {
       if (completed && (!requested || requested.buildUrl === completed.buildUrl))
         urls.add(completed.buildUrl);
     }
-    if (queueId === undefined) {
-      if (urls.size > 0)
-        this.provisionalCompletions.add({
-          urls,
-          result: build.result,
-          noticeOrder,
-          verifiedRunningQueueId
-        });
-      return;
-    }
-    for (const url of urls) {
-      this.recordNotice(url, build.buildNumber, queueId, build.result, noticeOrder);
-      this.matchProvisionalCompletion(url, build.result, build.buildNumber, queueId);
-    }
+    return urls;
   }
 
   private rememberDisplayedQueueResult(
@@ -1388,6 +1411,7 @@ export class BuildDetailsPanelState {
 
   hasCompletionNotice(details: JenkinsBuildDetails): boolean {
     if (
+      !this.scopedCompletions.size &&
       !this.notifiedRuns.size &&
       !this.notifiedQueueRuns.size &&
       !this.provisionalCompletions.size
@@ -1397,15 +1421,31 @@ export class BuildDetailsPanelState {
     const reportedId = positiveQueueId(details.queueId);
     const id = reportedId ?? this.knownQueueId(key);
     const cutoff = this.runningRequestOrders.get(key)?.get(undefined) ?? 0;
+    const receipts = typeof key === "string" ? this.scopedCompletions.get(key) : undefined;
+    if (
+      receipts?.some(
+        (restored) =>
+          (!restored.timestamp || !details.timestamp || restored.timestamp === details.timestamp) &&
+          (!restored.queueId || !id || restored.queueId === id) &&
+          ((id && id === restored.queueId) || (restored.noticeOrder ?? 0) > cutoff) &&
+          buildResultsCompatible(restored.result, details.result)
+      )
+    )
+      return true;
     if (this.hasQueueCompletionNotice(details, key, reportedId, id, cutoff)) return true;
     if (details.building === false) {
       return this.matchProvisionalCompletion(key, details.result, details.number, reportedId, id);
     }
     // Without a queue ID the header still uses its exact numbered URL to hide a stale button.
     if (id === undefined && typeof key === "string") {
-      for (const notice of this.provisionalCompletions) {
-        if (notice.urls.has(key) && notice.noticeOrder > cutoff) return true;
-      }
+      return this.hasProvisionalNotice(key, cutoff);
+    }
+    return false;
+  }
+
+  private hasProvisionalNotice(key: string, cutoff: number) {
+    for (const notice of this.provisionalCompletions) {
+      if (notice.urls.has(key) && notice.noticeOrder > cutoff) return true;
     }
     return false;
   }

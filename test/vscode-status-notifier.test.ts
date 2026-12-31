@@ -3,6 +3,8 @@ import type { WatchNotificationOptions } from "../src/extension/ExtensionConfig"
 import type { JenkinsBuildDetails } from "../src/jenkins/types";
 import type { WatchNotification } from "../src/watch/StatusNotifier";
 import { watchBuildContext, watchContext } from "../src/watch/WatchNotificationTarget";
+import { JenkinsWatchStore, WATCHED_JOBS_KEY } from "../src/storage/JenkinsWatchStore";
+import { createExtensionContext } from "./helpers/storageMocks";
 import * as vscodeStub from "./helpers/vscodeStub";
 
 const message = () => vi.fn(async (..._args: string[]): Promise<string | undefined> => undefined);
@@ -76,6 +78,7 @@ const notices: WatchNotification[] = [failure, recovery, completion, pending, po
 function allEnabled(): WatchNotificationOptions {
   return {
     enabled: true,
+    unstable: true,
     failure: true,
     recovery: true,
     completion: true,
@@ -84,7 +87,7 @@ function allEnabled(): WatchNotificationOptions {
   };
 }
 
-function fixture(options = allEnabled) {
+function fixture(options = allEnabled, watches?: JenkinsWatchStore) {
   const getEnvironments = vi.fn(async () => [
     { id: "env", url: environment.url, name: environment.name }
   ]);
@@ -94,6 +97,7 @@ function fixture(options = allEnabled) {
   const previewLog = vi.fn(async () => {});
   const show = vi.fn(async () => {});
   const notifier = new VscodeStatusNotifier(options, {
+    watches,
     store: { getEnvironments, isCurrentController },
     dataService: { getBuildDetails },
     actions: { showBuildDetails, previewLog },
@@ -122,6 +126,68 @@ beforeEach(() => {
 });
 
 describe("watched job notifications", () => {
+  it("applies the live master switch, mute, override, and inherited preferences in order", async () => {
+    const watches = new JenkinsWatchStore(createExtensionContext());
+    await watches.addWatch(entry.scope, entry);
+    const settings = { ...allEnabled(), failure: false, completion: false };
+    const { notifier } = fixture(() => settings, watches);
+    notifier.notify(failure);
+    expect(error).not.toHaveBeenCalled();
+    await watches.updatePreferences(entry, () => ({ categories: ["failure"] }));
+    for (const event of notices) notifier.notify(event);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(information).not.toHaveBeenCalled();
+    await watches.updatePreferences(entry, (prev) => ({ ...prev, mutedUntil: Date.now() + 60000 }));
+    notifier.notify(failure);
+    await watches.updatePreferences(entry, (prev) => ({ ...prev, mutedUntil: Date.now() - 1 }));
+    settings.enabled = false;
+    notifier.notify(failure);
+    settings.enabled = true;
+    expect(error).toHaveBeenCalledTimes(1);
+    notifier.notify(failure);
+    expect(error).toHaveBeenCalledTimes(2);
+    await watches.updatePreferences(entry, () => ({}));
+    notifier.notify(failure);
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+  it("preserves preferences across sync, concurrent updates, and rebasing", async () => {
+    const ctx = createExtensionContext();
+    const watches = new JenkinsWatchStore(ctx);
+    const stored = { environmentId: "env", jobUrl: job.url };
+    await ctx.globalState.update(WATCHED_JOBS_KEY, [stored]);
+    const [watch] = await watches.listWatchedJobs();
+    const expiry = Date.now() + 3600000;
+    await Promise.all([
+      watches.updatePreferences(watch, () => ({
+        categories: ["other", "unstable"],
+        mutedUntil: expiry
+      })),
+      watches.updateWatchStatus("global", "env", job.url, { lastStatus: "success" })
+    ]);
+    const synced = new JenkinsWatchStore(createExtensionContext({ globalState: ctx.globalState }));
+    await synced.rebaseWatchUrls("global", "env", [environment.url], "https://new/ci/");
+    expect(await synced.listWatchedJobs()).toMatchObject([
+      {
+        scope: "global",
+        lastStatus: "success",
+        notifications: { categories: ["other", "unstable"], mutedUntil: expiry }
+      }
+    ]);
+  });
+
+  it("shows an unstable warning with the exact run actions when enabled", () => {
+    const settings = allEnabled();
+    const { notifier } = fixture(() => settings);
+    const notice = { ...failure, kind: "unstable" } as const;
+    notifier.notify(notice);
+    settings.unstable = false;
+    notifier.notify(notice);
+    expect(warning.mock.calls).toEqual([
+      ["Job demo #428 became unstable in Production.", ...buttons]
+    ]);
+  });
+
   it("uses the expected action labels, order, severity, build number and environment", () => {
     const { notifier } = fixture();
     for (const n of notices) notifier.notify(n);
@@ -134,7 +200,7 @@ describe("watched job notifications", () => {
     expect(warning.mock.calls).toEqual([
       ["Job demo #428 completed (Failed) in Production.", ...buttons],
       [expect.stringContaining("after 3 attempts"), "Test Connection"],
-      ["Job demo was removed because Jenkins reported it missing in Production."]
+      ["Job demo is unavailable in Production. Keeping the watch and retrying."]
     ]);
   });
 
@@ -462,7 +528,10 @@ it("keeps action dependencies lazy during poller initialization and notification
       "statusRefreshService",
       "watchStore"
     ] as const)
-      registry.register(key, () => ({}) as never);
+      registry.register(
+        key,
+        () => (key === "watchStore" ? { currentWatch: () => entry } : {}) as never
+      );
     for (const key of [
       "buildDetailsPanelLauncher",
       "buildLogTailer",

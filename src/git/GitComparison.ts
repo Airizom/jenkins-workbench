@@ -7,7 +7,7 @@ import { type GitReader, LocalGitError } from "./LocalGit";
 const MAX_MESSAGE = 8192;
 const MAX_AUTHOR = 256;
 
-function safeMetadata(text: string) {
+export function safeMetadata(text: string) {
   // SCP accepts even a bare host:project. Treat colon-delimited tokens
   // conservatively, including IPv6, and check for attached path arguments.
   return text.replace(/\S+/g, (token) => {

@@ -60,6 +60,7 @@ export interface EnvironmentRecordStores {
   repositoryLinkStore: EnvironmentRecordStore;
   historyBaselineStore: EnvironmentRecordStore;
   commitWatchStore: EnvironmentRecordStore;
+  followStore: EnvironmentRecordStore;
   /** Branch filters. */
   viewStateStore: EnvironmentRecordStore;
   /** Per-folder Jenkinsfile validation environment selections. */
@@ -84,6 +85,7 @@ export function createEnvironmentRecordParticipants(
     toEnvironmentRecordParticipant("repository links", stores.repositoryLinkStore),
     toEnvironmentRecordParticipant("history baselines", stores.historyBaselineStore),
     toEnvironmentRecordParticipant("commit watches", stores.commitWatchStore),
+    toEnvironmentRecordParticipant("followed builds", stores.followStore),
     toEnvironmentRecordParticipant("branch filters", stores.viewStateStore),
     toEnvironmentRecordParticipant(
       "Jenkinsfile environment selections",

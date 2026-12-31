@@ -1,6 +1,7 @@
 import type { JenkinsBuildDetails } from "../../jenkins/types";
 import { normalizeJenkinsUrlForComparison } from "../../jenkins/urls";
-import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
+import { isBuildQueueId, isBuildTimestamp } from "../../shared/build/BuildCompletionEvidence";
+import type { SavedFollow } from "../../storage/JenkinsFollowStore";
 import type { PollBackoff } from "../polling/Polling";
 import type {
   FollowedBuild,
@@ -23,7 +24,20 @@ export interface QueueCancellationWatch {
   dispose(): void;
 }
 
+/** A pending queue and a historical result must be compared as Runs.
+ * A URL alone cannot exclude a replacement at that endpoint. */
+export function needsQueueReceipt(
+  entry: FollowEntry,
+  notice: Pick<FollowedBuildCompletion, "timestamp" | "scopedToRun" | "queueId">
+): boolean {
+  if ("buildUrl" in entry.target) return false;
+  const historical = Boolean(entry.restored || notice.scopedToRun);
+  if (isBuildQueueId(notice.queueId)) return historical || Boolean(entry.saved && entry.paused);
+  return isBuildTimestamp(notice.timestamp) && (historical || !!entry.saved);
+}
+
 export interface PriorResult {
+  timestamp?: number;
   result?: string;
   noticeOrder?: number;
 }
@@ -75,13 +89,20 @@ interface ObservedQueueIdentity {
 }
 
 export interface FollowEntry extends EndpointConsumer {
+  saved?: SavedFollow;
+  restored?: boolean;
+  paused?: string;
   cancellationWatch?: QueueCancellationWatch;
   key: string;
   backoff: PollBackoff;
+  /** Environment generation at the start of the current non-overlapping poll. */
+  pollGeneration?: number;
   consecutiveErrors: number;
   timer?: ReturnType<typeof setTimeout>;
   /** A directly followed build can finish or be stopped while its queue item is still resolving. */
   endedBuilds?: Set<string>;
+  /** Numbered receipts awaiting independent queue-to-Run verification. */
+  queueReceipts?: Map<string, FollowedBuildCompletion[]>;
   /** A previous result at this URL lacked a queue ID and may belong to a replaced run. */
   unverifiedResults?: Map<string, PriorResult>;
   /** Lets an outstanding queue read corroborate an alternate URL after a result was announced. */

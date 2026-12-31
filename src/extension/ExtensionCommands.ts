@@ -4,6 +4,7 @@ import { registerBuildDiagnosticCommands } from "../commands/BuildDiagnosticComm
 import { registerBuildFollowCommands } from "../commands/BuildFollowCommands";
 import { registerBuildLinkCommands } from "../commands/BuildLinkCommands";
 import { registerCurrentBranchCommands } from "../commands/CurrentBranchCommands";
+import { registerCommitSearchCommand } from "../commands/commitSearch/CommitSearchCommand";
 import { registerEnvironmentCommands } from "../commands/EnvironmentCommands";
 import { registerHistoryCommands } from "../commands/HistoryCommands";
 import { registerJenkinsfileCommands } from "../commands/JenkinsfileCommands";
@@ -114,6 +115,12 @@ export function registerExtensionCommands(
     palette
   );
 
+  registerCommitSearchCommand(context, {
+    palette,
+    followedBuildActions: container.lazy("followedBuildActions"),
+    repositoryLinkStore: container.lazy("repositoryLinkStore"),
+    currentBranchRepositoryResolver: container.lazy("currentBranchRepositoryResolver")
+  });
   registerCurrentBranchCommands(context, currentBranchWorkflowService, palette);
   registerHistoryCommands(
     context,
@@ -154,7 +161,7 @@ export function registerExtensionCommands(
 
   registerQueueCommands(context, bulk);
 
-  registerWatchCommands(context, bulk);
+  registerWatchCommands(context, bulk, () => treeDataProvider.refreshWatchPreferences());
 
   registerPinCommands(context, dataService, pinStore, refreshHost, bulk);
 

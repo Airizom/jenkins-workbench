@@ -46,6 +46,7 @@ export async function createAdoptionHarness(
   const { createEnvironmentRecordParticipants } = await import(
     "../../src/storage/EnvironmentRecordParticipant"
   );
+  const { JenkinsFollowStore } = await import("../../src/storage/JenkinsFollowStore");
   const { JenkinsCommitWatchStore } = await import("../../src/storage/JenkinsCommitWatchStore");
   const { JenkinsDiagnosticProfileBindingStore } = await import(
     "../../src/storage/JenkinsDiagnosticProfileBindingStore"
@@ -86,6 +87,7 @@ export async function createAdoptionHarness(
     repositoryLinkStore: new JenkinsRepositoryLinkStore(context),
     historyBaselineStore: new HistoryBaselineStore(context),
     viewStateStore: new JenkinsViewStateStore(context),
+    followStore: new JenkinsFollowStore(context.workspaceState),
     commitWatchStore: new JenkinsCommitWatchStore(context.workspaceState)
   };
   const urlRebaseService = new EnvironmentUrlRebaseService({

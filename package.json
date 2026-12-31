@@ -59,6 +59,11 @@
         "category": "Jenkins"
       },
       {
+        "command": "jenkinsWorkbench.findBuildByGitCommit",
+        "title": "Find Build by Git Commit",
+        "category": "Jenkins"
+      },
+      {
         "command": "jenkinsWorkbench.openCurrentCommitBuild",
         "title": "Open Build for Current Commit",
         "category": "Jenkins"
@@ -507,6 +512,11 @@
         "category": "Jenkins"
       },
       {
+        "command": "jenkinsWorkbench.configureWatchNotifications",
+        "title": "Configure Watch Notifications...",
+        "category": "Jenkins"
+      },
+      {
         "command": "jenkinsWorkbench.unwatchJob",
         "title": "Unwatch Job",
         "category": "Jenkins"
@@ -900,6 +910,40 @@
           "maximum": 2147483.647,
           "description": "Polling interval in seconds for the build queue while the Build Queue folder is expanded."
         },
+        "jenkinsWorkbench.commitSearch.maxJobs": {
+          "type": "integer",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Maximum number of jobs whose build history Find Build by Git Commit searches."
+        },
+        "jenkinsWorkbench.commitSearch.maxBuildsPerJob": {
+          "type": "integer",
+          "default": 500,
+          "minimum": 1,
+          "maximum": 5000,
+          "description": "Maximum number of recent builds to inspect per job in Find Build by Git Commit."
+        },
+        "jenkinsWorkbench.commitSearch.maxRequests": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 500,
+          "description": "Limit folder discovery and build history requests during a Git commit search. Smaller limits may leave jobs or older builds unsearched."
+        },
+        "jenkinsWorkbench.commitSearch.timeoutSeconds": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 300,
+          "description": "Stop a Git commit search after this many seconds and keep any matches already found."
+        },
+        "jenkinsWorkbench.persistFollowedBuilds": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Restore explicitly followed builds and queue items when reopening this workspace. Turning this off clears saved follows and keeps current subscriptions active until this window closes."
+        },
         "jenkinsWorkbench.followTriggeredBuilds": {
           "type": "boolean",
           "default": true,
@@ -921,13 +965,13 @@
           "type": "number",
           "default": 3,
           "minimum": 1,
-          "description": "Consecutive polling errors before warning about a watched job. Watches are removed only when Jenkins reports the job missing."
+          "description": "Consecutive polling errors before warning about a watched job. Missing jobs remain watched and retry with backoff."
         },
         "jenkinsWorkbench.watchNotifications.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Enable ongoing job-watch notifications. Turn off for do not disturb while polling and tree updates continue. Muted events are not replayed. Does not affect commit-watch notifications. Changes apply immediately."
+          "description": "Enable ongoing job-watch notifications. Turn off for do not disturb while polling and tree updates continue. Muted events are not replayed. Overrides per-job preferences. Explicit follows and commit watches have separate notifications. Changes apply immediately."
         },
         "jenkinsWorkbench.watchNotifications.failure": {
           "type": "boolean",
@@ -935,17 +979,23 @@
           "scope": "window",
           "description": "Notify when a watched job enters failure. Consecutive failed builds use completion notifications. Requires watchNotifications.enabled. Changes apply immediately."
         },
+        "jenkinsWorkbench.watchNotifications.unstable": {
+          "type": ["boolean", "null"],
+          "default": null,
+          "scope": "window",
+          "description": "Notify when a watched job becomes unstable. By default (null), inherit the completion setting. Repeated unstable results use completion notifications."
+        },
         "jenkinsWorkbench.watchNotifications.recovery": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Notify when a failed watched job returns to success. Requires watchNotifications.enabled. Changes apply immediately."
+          "description": "Notify when a failed or unstable watched job returns to success. Requires watchNotifications.enabled. Changes apply immediately."
         },
         "jenkinsWorkbench.watchNotifications.completion": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Notify about watched build completions that are not failure-entry or recovery events, including consecutive failures. Turn off for status-change alerts only. Requires watchNotifications.enabled. Changes apply immediately."
+          "description": "Notify about ordinary completions, including repeated failures and repeated unstable builds. Also controls entry into unstable while watchNotifications.unstable is null. Requires watchNotifications.enabled. Changes apply immediately."
         },
         "jenkinsWorkbench.watchNotifications.pendingInput": {
           "type": "boolean",
@@ -957,7 +1007,7 @@
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "Show polling-error and missing-job-removal warnings for watched jobs. Watch-error counts and automatic removal of missing jobs continue when disabled. Requires watchNotifications.enabled. Changes apply immediately."
+          "description": "Show polling and unavailable-job warnings for watched jobs. Error counts and retries continue when disabled. Requires watchNotifications.enabled. Changes apply immediately."
         },
         "jenkinsWorkbench.buildDetailsRefreshIntervalSeconds": {
           "type": "number",
@@ -1855,8 +1905,13 @@
           "group": "2_watch@0"
         },
         {
+          "command": "jenkinsWorkbench.configureWatchNotifications",
+          "when": "view == jenkinsWorkbench.tree && viewItem =~ /(^|\\s)watched(\\s|$)/",
+          "group": "2_watch@1"
+        },
+        {
           "command": "jenkinsWorkbench.unwatchJob",
-          "when": "view == jenkinsWorkbench.tree && ((!jenkinsWorkbench.bulkSelection.multiple && (viewItem =~ /(^|\\s)(jobItem|pipelineItem)(\\s|$)/ && viewItem =~ /(^|\\s)watched(\\s|$)/)) || (jenkinsWorkbench.bulkSelection.multiple && jenkinsWorkbench.bulkSelection.unwatch))",
+          "when": "view == jenkinsWorkbench.tree && ((!jenkinsWorkbench.bulkSelection.multiple && (viewItem =~ /(^|\\s)(jobItem|pipelineItem|unavailableWatch)(\\s|$)/ && viewItem =~ /(^|\\s)watched(\\s|$)/)) || (jenkinsWorkbench.bulkSelection.multiple && jenkinsWorkbench.bulkSelection.unwatch))",
           "group": "2_watch@0"
         },
         {

@@ -10,6 +10,7 @@ import { JenkinsTreeFilter } from "../../tree/TreeFilter";
 import type { WorkbenchTreeElement } from "../../tree/TreeItems";
 import { DefaultJenkinsTreeNavigator } from "../../tree/TreeNavigator";
 import type { TreeViewCurationOptions } from "../../tree/TreeViewCuration";
+import type { JenkinsStatusPoller } from "../../watch/JenkinsStatusPoller";
 import type { PartialExtensionProviderCatalog } from "../container/ExtensionContainer";
 
 const VIEW_ID = "jenkinsWorkbench.tree";
@@ -24,8 +25,9 @@ export interface TreeProviderOptions {
 export function createTreeProviderCatalog(options: TreeProviderOptions) {
   return {
     treeFilter: (container) => new JenkinsTreeFilter(container.get("viewStateStore")),
-    treeDataProvider: (container) =>
-      new JenkinsWorkbenchTreeDataProvider(
+    treeDataProvider: (container) => {
+      const poller: JenkinsStatusPoller = container.lazy("poller");
+      return new JenkinsWorkbenchTreeDataProvider(
         container.get("environmentStore"),
         container.get("dataService"),
         container.get("watchStore"),
@@ -37,8 +39,11 @@ export function createTreeProviderCatalog(options: TreeProviderOptions) {
         options.activityOptions,
         container.get("pendingInputCoordinator"),
         container.get("multibranchScanState"),
-        container.lazy("buildCompletionTracker")
-      ),
+        container.lazy("buildCompletionTracker"),
+        (entry) => poller.getWatchObservation(entry),
+        (id) => poller.invalidatePresentation(id)
+      );
+    },
     treeView: (container) =>
       vscode.window.createTreeView<WorkbenchTreeElement>(VIEW_ID, {
         treeDataProvider: container.get("treeDataProvider"),

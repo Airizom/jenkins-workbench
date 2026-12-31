@@ -1,6 +1,8 @@
+import { withoutBrowserSignIn } from "../client/JenkinsAuthenticationScope";
 import { CancellationError } from "../errors";
 import type { JenkinsClientProvider } from "../JenkinsClientProvider";
 import type { JenkinsEnvironmentRef } from "../JenkinsEnvironmentRef";
+import type { JenkinsJob } from "../types";
 import { AsyncQueue } from "./AsyncQueue";
 import type { JenkinsDataCache } from "./JenkinsDataCache";
 import type {
@@ -25,6 +27,7 @@ import type { WatchedJobChanges } from "./WatchedJobChanges";
 interface JobIndexCacheEntry {
   entries: JobSearchEntry[];
   complete: boolean;
+  validatedCollections?: boolean;
 }
 
 interface JobSearchTraversalStrategy {
@@ -127,11 +130,38 @@ export class JenkinsJobIndex {
     return entries;
   }
 
+  private cachedSearchEntries(
+    cacheKey: string,
+    options: JobSearchOptions | undefined,
+    cancellation?: CancellationInput
+  ) {
+    const cached = this.cache.get<JobIndexCacheEntry>(cacheKey);
+    if (cached && (!options?.reserveRequest || cached.validatedCollections)) {
+      this.throwIfCancelled(cancellation);
+      const maxResults = options?.maxResults;
+      if (cached.complete) {
+        const entries = maxResults ? cached.entries.slice(0, maxResults) : cached.entries;
+        if (entries.length < cached.entries.length) options?.onLimitReached?.();
+        return entries;
+      }
+      if (maxResults && cached.entries.length >= maxResults) {
+        options?.onLimitReached?.();
+        return cached.entries.slice(0, maxResults);
+      }
+    }
+    return undefined;
+  }
+
   private async *iterateSearchEntriesForEnvironment(
     environment: JenkinsEnvironmentRef,
     options: JobSearchOptions | undefined,
     strategy: JobSearchTraversalStrategy
   ): AsyncIterable<JobSearchEntry[]> {
+    const signal = options?.signal;
+    const cancellation = signal
+      ? () => signal.aborted || isCancellationRequested(options?.cancellation)
+      : options?.cancellation;
+    this.throwIfCancelled(cancellation);
     const cacheTtlMs = this.getCacheTtlMs() ?? JOB_INDEX_TTL_MS;
     const authSignature = await this.clientProvider.getAuthSignature(environment);
     const cacheKey = this.cache.buildKey(
@@ -141,35 +171,15 @@ export class JenkinsJobIndex {
       authSignature
     );
     if (options?.mode !== "refresh" && cacheTtlMs > 0) {
-      const cached = this.cache.get<JobIndexCacheEntry>(cacheKey);
+      const cached = this.cachedSearchEntries(cacheKey, options, cancellation);
       if (cached) {
-        this.throwIfCancelled(options?.cancellation);
-        const maxResults = options?.maxResults;
-        if (cached.complete) {
-          const entries = maxResults ? cached.entries.slice(0, maxResults) : cached.entries;
-          if (entries.length < cached.entries.length) options?.onLimitReached?.();
-          if (entries.length > 0) {
-            yield entries;
-          }
-          return;
-        }
-        if (maxResults && cached.entries.length >= maxResults) {
-          options?.onLimitReached?.();
-          yield cached.entries.slice(0, maxResults);
-          return;
-        }
+        if (cached.length) yield cached;
+        return;
       }
     }
 
-    const {
-      cancellation,
-      maxResults,
-      batchSize,
-      concurrency,
-      backoffBaseMs,
-      backoffMaxMs,
-      maxRetries
-    } = normalizeJobSearchOptions(options);
+    const { maxResults, batchSize, concurrency, backoffBaseMs, backoffMaxMs, maxRetries } =
+      normalizeJobSearchOptions(options);
 
     const output = new AsyncQueue<JobSearchEntry[]>();
     let disposed = false;
@@ -215,15 +225,39 @@ export class JenkinsJobIndex {
         }
       };
 
-      const rootJobs = await fetchWithRetry(() => client.getRootJobs());
+      let requestLimitReached = false;
+      let folderFailed = false;
+      const budgeted = async (read: (beforeRequest: () => void) => Promise<JenkinsJob[]>) => {
+        if (requestLimitReached) return [];
+        const exhausted = new Error("Job discovery request limit reached.");
+        try {
+          return await withoutBrowserSignIn(() =>
+            read(() => {
+              throwIfStopped();
+              if (requestLimitReached || options?.reserveRequest?.() === false) {
+                requestLimitReached = true;
+                throw exhausted;
+              }
+            })
+          );
+        } catch (error) {
+          if (error === exhausted) return [];
+          throw error;
+        }
+      };
+      const rootJobs = await fetchWithRetry(async () => {
+        if (options?.reserveRequest)
+          return budgeted((before) => client.getRootJobs(signal, before));
+        return signal ? client.getRootJobs(signal) : client.getRootJobs();
+      });
       const rootInfos = mapJenkinsJobs(client, rootJobs);
       const queue = new AsyncQueue<JobQueueItem>();
       workQueue = queue;
       let pendingJobs = 0;
       let limitReached = false;
       let folderLimitReached = false;
-      const bounded = Number.isFinite(options?.maxFolderRequests);
-      let remainingFolders = bounded
+      const bounded = Number.isFinite(options?.maxFolderRequests) || !!options?.reserveRequest;
+      let remainingFolders = Number.isFinite(options?.maxFolderRequests)
         ? Math.max(0, Math.floor(options?.maxFolderRequests ?? 0))
         : Infinity;
       const readFolder = async (url: string) => {
@@ -233,7 +267,9 @@ export class JenkinsJobIndex {
           return [];
         }
         remainingFolders--;
-        return client.getFolderJobs(url);
+        if (options?.reserveRequest)
+          return budgeted((before) => client.getFolderJobs(url, signal, before));
+        return signal ? client.getFolderJobs(url, signal) : client.getFolderJobs(url);
       };
 
       const results: JobSearchEntry[] = [];
@@ -351,7 +387,15 @@ export class JenkinsJobIndex {
               folderLimitReached = true;
               continue;
             }
-            const children = await fetchWithRetry(() => readFolder(job.url));
+            const children = await fetchWithRetry(() => readFolder(job.url)).catch(
+              (error: unknown) => {
+                throwIfStopped();
+                if (!options?.onFolderError || error instanceof CancellationError) throw error;
+                folderFailed = true;
+                options.onFolderError(error);
+                return [];
+              }
+            );
             await visit(mapJenkinsJobs(client, children), path);
           } finally {
             pendingJobs -= 1;
@@ -383,9 +427,9 @@ export class JenkinsJobIndex {
 
       await flushBatch();
       throwIfStopped();
-      if (limitReached || folderLimitReached) options?.onLimitReached?.();
+      if (limitReached || folderLimitReached || requestLimitReached) options?.onLimitReached?.();
       // A budget-limited traversal must not replace the shared search index.
-      if (folderLimitReached || (bounded && limitReached)) {
+      if (folderFailed || requestLimitReached || folderLimitReached || (bounded && limitReached)) {
         output.close();
         return;
       }
@@ -393,6 +437,7 @@ export class JenkinsJobIndex {
         cacheKey,
         {
           entries: results,
+          ...(options?.reserveRequest && { validatedCollections: true }),
           complete: !limitReached
         },
         cacheTtlMs

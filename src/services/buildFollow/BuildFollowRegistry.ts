@@ -5,9 +5,10 @@ import {
   resolveBuildIdentityForEnvironment
 } from "../../jenkins/urls";
 import { isBuildQueueId } from "../../shared/build/BuildCompletionEvidence";
-import { type FollowEntry, type PriorResult, rememberRunEndpoint } from "./BuildFollowEntry";
-import { nextBuildObservationOrder } from "./BuildFollowObservationOrder";
-import type { FollowedBuild } from "./BuildFollowTypes";
+import { type FollowEntry, needsQueueReceipt, rememberRunEndpoint } from "./BuildFollowEntry";
+import { nextBuildObservationOrder, rememberRunReceipt } from "./BuildFollowObservationOrder";
+import { matchesSavedJob } from "./BuildFollowPersistence";
+import type { FollowedBuild, FollowedBuildCompletion } from "./BuildFollowTypes";
 
 export function buildKey(
   environment: JenkinsEnvironmentRef,
@@ -130,14 +131,43 @@ export class BuildFollowRegistry {
       return undefined;
     this.entries.set(entry.key, entry);
     if (pending) this.merge(pending, entry);
-    if (key) this.aliases.set(key, { entry });
+    if (key) {
+      if (entry.restored) this.aliases.delete(key);
+      else this.aliases.set(key, { entry });
+    }
     return { owner: entry, merged: pending ? [pending] : [] };
+  }
+
+  /** A previously verified URL or queue ID can be reassigned by Jenkins. */
+  isolateRestored(entry: FollowEntry): void {
+    if (!entry.saved || !entry.restored || entry.key.startsWith("unverified:")) return;
+    if (!this.release(entry, "release")) return;
+    entry.runQueueId = undefined;
+    entry.key = `unverified:${entry.saved.id}`;
+    this.entries.set(entry.key, entry);
+  }
+
+  /** Move a verified subscription out of quarantine without displacing a live owner. */
+  activateRestored(entry: FollowEntry): boolean {
+    const target = entry.target;
+    const key =
+      "buildUrl" in target
+        ? buildKey(target.environment, target.buildUrl)
+        : queueKey(target.environment, target.queueId);
+    if (!this.isActive(entry) || this.lookup(key)) return false;
+    this.entries.delete(entry.key);
+    entry.key = key;
+    this.entries.set(key, entry);
+    return true;
   }
 
   matchesRun(entry: FollowEntry, number: number, queueId: number | undefined): boolean {
     if (!("buildUrl" in entry.target) || entry.target.buildNumber !== number) return false;
     if (!isBuildQueueId(queueId)) return true;
     if (entry.runQueueId !== undefined && entry.runQueueId !== queueId) return false;
+    // A restored Run is checked against its own saved identity. A live queue
+    // alias can have been reassigned to a different job while VS Code was closed.
+    if (entry.restored && entry.saved) return true;
     const known = this.aliases.get(queueKey(entry.target.environment, queueId))?.entry;
     return !known || ("buildUrl" in known.target && known.target.buildNumber === number);
   }
@@ -153,6 +183,21 @@ export class BuildFollowRegistry {
 
     this.entries.delete(entry.key);
     this.transferAliases(entry, owner);
+    this.transferReceipts(entry, owner);
+    if (entry.queueRead) {
+      owner.queueRead = entry.queueRead;
+      if (entry.queueRead.waiters?.delete(entry)) entry.queueRead.waiters.add(owner);
+    }
+    this.redirects.set(entry, owner);
+  }
+
+  private transferReceipts(entry: FollowEntry, owner: FollowEntry) {
+    if (entry.queueReceipts) {
+      owner.queueReceipts ??= new Map();
+      for (const [key, notices] of entry.queueReceipts) {
+        for (const notice of notices) rememberRunReceipt(owner.queueReceipts, key, notice);
+      }
+    }
     for (const [url, observation] of entry.observedRunIds ?? [])
       rememberRunEndpoint(owner, url, observation.queueId, observation.requestOrder);
     for (const notice of [entry.deliveredPanelNotice, entry.unverifiedResults?.get(owner.key)]) {
@@ -160,13 +205,12 @@ export class BuildFollowRegistry {
         notice?.noticeOrder !== undefined &&
         notice.noticeOrder > (owner.deliveredPanelNotice?.noticeOrder ?? 0)
       )
-        owner.deliveredPanelNotice = { result: notice.result, noticeOrder: notice.noticeOrder };
+        owner.deliveredPanelNotice = {
+          result: notice.result,
+          timestamp: notice.timestamp,
+          noticeOrder: notice.noticeOrder
+        };
     }
-    if (entry.queueRead) {
-      owner.queueRead = entry.queueRead;
-      if (entry.queueRead.waiters?.delete(entry)) entry.queueRead.waiters.add(owner);
-    }
-    this.redirects.set(entry, owner);
   }
 
   private transferAliases(entry: FollowEntry, owner: FollowEntry): void {
@@ -222,7 +266,8 @@ export class BuildFollowRegistry {
       merged.push(pending);
     }
     owner.runQueueId = queueId;
-    this.aliases.set(key, { entry: owner });
+    if (owner.restored || pending?.restored) this.aliases.delete(key);
+    else this.aliases.set(key, { entry: owner });
     return { owner, merged };
   }
 
@@ -353,13 +398,15 @@ export class BuildFollowRegistry {
     const ended =
       "buildUrl" in entry.target && (cause === "user-stop" || entry.completion !== undefined);
     const id = entry.runQueueId ?? entry.completion?.queueId;
+    const stopped = cause === "user-stop" && "buildUrl" in entry.target ? entry.target : undefined;
     for (const [key, alias] of this.aliases) {
       if (alias.entry !== entry) continue;
       this.aliases.delete(key);
       if (ended && alias.buildUrl)
-        this.rememberEndedBuild(entry.target.environment, key, id, entry.completion);
+        this.rememberEndedBuild(entry.target.environment, key, id, entry.completion, stopped);
     }
-    if (ended) this.rememberEndedBuild(entry.target.environment, entry.key, id, entry.completion);
+    if (ended)
+      this.rememberEndedBuild(entry.target.environment, entry.key, id, entry.completion, stopped);
     return true;
   }
 
@@ -374,7 +421,8 @@ export class BuildFollowRegistry {
     environment: JenkinsEnvironmentRef,
     key: string,
     queueId: number | undefined,
-    previousResult?: PriorResult
+    previousResult?: FollowedBuildCompletion,
+    stopped?: FollowedBuild
   ): void {
     for (const pending of this.entries.values()) {
       if (
@@ -382,14 +430,32 @@ export class BuildFollowRegistry {
         (!isBuildQueueId(queueId) || pending.target.queueId === queueId) &&
         sameController(pending.target.environment, environment)
       ) {
-        if (!isBuildQueueId(queueId) && previousResult) {
-          pending.unverifiedResults ??= new Map();
-          pending.unverifiedResults.set(key, previousResult);
-        } else {
-          pending.endedBuilds ??= new Set();
-          pending.endedBuilds.add(key);
-        }
+        if (
+          stopped &&
+          pending.target.inQueueSince &&
+          (!stopped.timestamp || !matchesSavedJob(pending.target, stopped, pending.saved?.jobUrl))
+        )
+          continue;
+        // These deliveries are corroborated on the numbered Run. Do not
+        // also treat them as an unconditional stop at the same URL.
+        if (previousResult && needsQueueReceipt(pending, previousResult)) continue;
+        this.recordEndedBuild(pending, key, queueId, previousResult);
       }
+    }
+  }
+
+  private recordEndedBuild(
+    pending: FollowEntry,
+    key: string,
+    queueId: number | undefined,
+    previousResult?: FollowedBuildCompletion
+  ) {
+    if (!isBuildQueueId(queueId) && previousResult) {
+      pending.unverifiedResults ??= new Map();
+      pending.unverifiedResults.set(key, previousResult);
+    } else {
+      pending.endedBuilds ??= new Set();
+      pending.endedBuilds.add(key);
     }
   }
 }

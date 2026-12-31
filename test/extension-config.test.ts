@@ -7,10 +7,12 @@ vi.doMock("vscode", () => ({ workspace: { getConfiguration: () => undefined } })
 const {
   getArtifactActionOptions,
   getArtifactPreviewCacheMaxEntries,
+  getCommitSearchLimits,
   getCurrentBranchPullRequestJobNamePatterns,
   getMaxCacheEntries,
   getQueuePollIntervalSeconds,
   getStatusRefreshIntervalSeconds,
+  getPersistFollowedBuilds,
   getWatchNotificationOptions
 } = await import("../src/extension/ExtensionConfig");
 const { getJenkinsfileSharedLibraryEntries } = await import(
@@ -42,6 +44,26 @@ function createConfig(values: Record<string, unknown>): vscode.WorkspaceConfigur
   } as vscode.WorkspaceConfiguration;
 }
 
+it("clamps commit search budgets to the manifest limits", () => {
+  const defaults = getCommitSearchLimits(createConfig({}));
+  for (const [name, value] of Object.entries(defaults)) {
+    const key = `commitSearch.${name}`;
+    const setting = packageJson.contributes.configuration.properties[`jenkinsWorkbench.${key}`];
+    assert.equal(value, setting.default);
+    const read = (n: number) =>
+      getCommitSearchLimits(createConfig({ [key]: n }))[name as keyof typeof defaults];
+    assert.equal(read(Number.NaN), value);
+    assert.equal(read(-1), setting.minimum);
+    assert.equal(read(123456), setting.maximum);
+    assert.equal(read(7.9), 7);
+  }
+});
+
+it("restores explicit subscriptions independently of triggered-build prompts", () => {
+  assert.equal(getPersistFollowedBuilds(createConfig({ followTriggeredBuilds: false })), true);
+  assert.equal(getPersistFollowedBuilds(createConfig({ persistFollowedBuilds: false })), false);
+});
+
 describe("watch notification configuration", () => {
   const categories = [
     "enabled",
@@ -51,6 +73,19 @@ describe("watch notification configuration", () => {
     "pendingInput",
     "watchError"
   ] as const;
+
+  it("inherits completion for unstable until explicitly overridden", () => {
+    for (const completion of [false, true]) {
+      const values = { "watchNotifications.completion": completion };
+      assert.equal(getWatchNotificationOptions(createConfig(values)).unstable, completion);
+      assert.equal(
+        getWatchNotificationOptions(
+          createConfig({ ...values, "watchNotifications.unstable": !completion })
+        ).unstable,
+        !completion
+      );
+    }
+  });
 
   it("matches the enabled, window-scoped manifest defaults", () => {
     const options = getWatchNotificationOptions(createConfig({}));

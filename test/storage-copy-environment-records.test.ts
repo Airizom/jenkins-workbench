@@ -5,6 +5,7 @@ import { EnvironmentUrlRebaseService } from "../src/services/EnvironmentUrlRebas
 import type { EnvironmentRecordsRef } from "../src/storage/EnvironmentRecordCopy";
 import { type CommitWatch, JenkinsCommitWatchStore } from "../src/storage/JenkinsCommitWatchStore";
 import { JenkinsDiagnosticProfileBindingStore } from "../src/storage/JenkinsDiagnosticProfileBindingStore";
+import { JenkinsFollowStore } from "../src/storage/JenkinsFollowStore";
 import { JenkinsEnvironmentStore } from "../src/storage/JenkinsEnvironmentStore";
 import { JenkinsParameterPresetStore } from "../src/storage/JenkinsParameterPresetStore";
 import { JenkinsPinStore } from "../src/storage/JenkinsPinStore";
@@ -487,6 +488,7 @@ describe("EnvironmentUrlRebaseService.copyEnvironmentRecords", () => {
       historyBaselineStore: new HistoryBaselineStore(context),
       viewStateStore: new JenkinsViewStateStore(context),
       commitWatchStore: new JenkinsCommitWatchStore(context.workspaceState),
+      followStore: new JenkinsFollowStore(context.workspaceState),
       workspaceState: context.workspaceState
     });
 

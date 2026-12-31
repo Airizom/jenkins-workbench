@@ -15,6 +15,7 @@ import {
   normalizeJenkinsUrlForComparison,
   resolveExactJobUrlForEnvironment
 } from "../jenkins/urls";
+import { forwardAbort } from "../shared/forwardAbort";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import { formatJobColor } from "../tree/formatters";
 import { type Choice, PickerFlow, selectionError } from "./PickerFlow";
@@ -33,6 +34,7 @@ export interface JenkinsJobPickerOptions {
   noResultsMessage?: string;
   cancellationToken?: vscode.CancellationToken;
   multibranch?: boolean;
+  discoveryBudget?: { reserveRequest: () => boolean; timeoutSeconds: number };
 }
 
 export interface JobHints {
@@ -201,11 +203,26 @@ export async function searchJobs({
       if (env) append(env, [value.entry], true);
     })
     .catch(() => undefined);
+  const budget = options.discoveryBudget;
+  const deadline = budget && new AbortController();
+  const detach = deadline && forwardAbort(signal, deadline);
+  const timeout =
+    deadline && budget && setTimeout(() => deadline.abort(), budget.timeoutSeconds * 1000);
+  let exhausted = false;
   const search = async (environment: JenkinsEnvironmentRef) => {
     let count = 0;
     try {
       const args = {
         ...tuning,
+        ...(budget &&
+          deadline && {
+            signal: deadline.signal,
+            reserveRequest: () => {
+              if (budget.reserveRequest()) return true;
+              exhausted = true;
+              return false;
+            }
+          }),
         ...(forceRefresh && { mode: "refresh" as const }),
         cancellation: token.token,
         maxResults: limit,
@@ -230,11 +247,23 @@ export async function searchJobs({
       errors.push(`${formatEnvironmentDisplayName(environment)} • ${selectionError(error)}`);
     }
   };
-  await Promise.all([...environments.map(search), suggest]);
+  try {
+    await Promise.all([...environments.map(search), suggest]);
+  } finally {
+    clearTimeout(timeout);
+    detach?.();
+  }
   clearTimeout(timer);
   if (!signal.aborted && onError) errors.forEach(onError);
   const items = rows();
   const optionsRows: Choice<JobOption>[] = [...items];
+  if (exhausted || deadline?.signal.aborted) {
+    optionsRows.push({
+      label: "$(warning) Incomplete job list — discovery limit reached.",
+      alwaysShow: true
+    });
+    return optionsRows;
+  }
   if (limited)
     optionsRows.push({
       label: "$(list-unordered) Load More Jobs…",

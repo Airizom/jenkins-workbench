@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- feat(search): find builds by full or abbreviated Git SHA across a job, multibranch pipeline or environment. Inspect checkout, pull request, merge and changelog evidence as results arrive.
+- feat(watch): browse watched jobs under each environment and configure notification categories or mutes for one or more jobs. Global watches sync preferences and absolute mute expiries through Settings Sync.
+- feat(watch): distinguish unstable results and notify on recovery to success. The new unstable setting inherits completion notifications by default.
+
+### Changed
+
+- feat(follow): restore explicitly followed builds and queue items in the originating workspace by default, including builds that finished while VS Code was closed. Set `jenkinsWorkbench.persistFollowedBuilds` to `false` to opt out.
+- fix(watch): retain unavailable jobs and their preferences after HTTP 404 and retry with backoff. Preserve completed-build transitions when runs overlap.
+
 ## [1.79.2] - 2026-12-30
 
 ### Fixed

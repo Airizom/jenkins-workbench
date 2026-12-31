@@ -13,6 +13,15 @@ describe("watch notification settings in the extension host", () => {
       string,
       { type: string; default: unknown; scope: string }
     >;
+    assert.equal(
+      vscode.workspace.getConfiguration(SECTION).inspect("watchNotifications.unstable")
+        ?.defaultValue,
+      null
+    );
+    assert.equal(
+      vscode.workspace.getConfiguration(SECTION).inspect("persistFollowedBuilds")?.defaultValue,
+      true
+    );
     for (const category of CATEGORIES) {
       const key = `watchNotifications.${category}`;
       assert.deepEqual(

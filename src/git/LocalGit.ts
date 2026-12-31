@@ -125,6 +125,42 @@ export function createGitReader(
   assertCurrent: () => void,
   signal: AbortSignal
 ): GitReader {
+  return createReader(git, repo, assertCurrent, signal, () => matchingRepositories(git, identity));
+}
+
+/** Suggestions refer to an open checkout, which need not have any remote. */
+export async function readRecentCommits(
+  repo: GitRepository,
+  head: string,
+  signal: AbortSignal
+): Promise<string> {
+  requireRevision(head);
+  const git = await localGit(signal);
+  return createReader(git, repo, requireTrust, signal, () => git.repositories).read(
+    "log",
+    "--no-show-signature",
+    "--no-notes",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-patch",
+    "--no-mailmap",
+    "--encoding=UTF-8",
+    "--max-count=20",
+    "-z",
+    "--format=%H%x00%s",
+    head,
+    "--"
+  );
+}
+
+function createReader(
+  git: LocalGit,
+  repo: GitRepository,
+  assertCurrent: () => void,
+  signal: AbortSignal,
+  openRepositories: () => GitRepository[]
+): GitReader {
   const cwd = repo.rootUri.fsPath;
   const path = git.path;
   const check = () => {
@@ -135,7 +171,9 @@ export function createGitReader(
       !isAbsolute(path) ||
       path !== git.path ||
       !isAbsolute(cwd) ||
-      !matchingRepositories(git, identity).some((entry) => entry.rootUri.fsPath === cwd)
+      !openRepositories().some(
+        (entry) => entry.rootUri.scheme === "file" && entry.rootUri.fsPath === cwd
+      )
     ) {
       throw new LocalGitError("unavailable", "The local repository changed. Retry to reload.");
     }

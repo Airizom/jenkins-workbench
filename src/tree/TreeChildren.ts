@@ -6,6 +6,7 @@ import { ScopedCache } from "../services/ScopedCache";
 import type { JenkinsEnvironmentStore } from "../storage/JenkinsEnvironmentStore";
 import type { JenkinsPinStore } from "../storage/JenkinsPinStore";
 import type { JenkinsWatchStore } from "../storage/JenkinsWatchStore";
+import type { JenkinsStatusPoller } from "../watch/JenkinsStatusPoller";
 import type { ActivityDisplaySummary, TreeActivityOptions } from "./ActivityTypes";
 import { ActivityCollector } from "./activity/ActivityCollector";
 import type { BuildTooltipOptions } from "./BuildTooltips";
@@ -34,6 +35,7 @@ import { TreeEnvironmentChildrenLoader } from "./loader/TreeEnvironmentChildrenL
 import { TreeJobCollectionChildrenLoader } from "./loader/TreeJobCollectionChildrenLoader";
 import { TreeJobUrlStateLoader } from "./loader/TreeJobUrlStateLoader";
 import { TreePinnedChildrenLoader } from "./loader/TreePinnedChildrenLoader";
+import { TreeWatchedChildrenLoader } from "./loader/TreeWatchedChildrenLoader";
 import { TreeWorkspaceChildrenLoader } from "./loader/TreeWorkspaceChildrenLoader";
 import { buildTreeEnvironmentKey, deleteTreeEnvironmentKeys } from "./TreeEnvironmentKeys";
 import type { JenkinsTreeFilter } from "./TreeFilter";
@@ -76,7 +78,9 @@ export class JenkinsTreeChildrenLoader {
     pendingInputCoordinator: PendingInputRefreshCoordinator,
     private readonly notify: (element?: WorkbenchTreeElement) => void,
     notifyEnvironment: (environment: JenkinsEnvironmentRef) => void,
-    notifyActivity: (environment: JenkinsEnvironmentRef, summary: ActivityDisplaySummary) => void
+    notifyActivity: (environment: JenkinsEnvironmentRef, summary: ActivityDisplaySummary) => void,
+    watchObservation?: JenkinsStatusPoller["getWatchObservation"],
+    scheduleExpiry?: (expiry: number) => void
   ) {
     this.cacheManager = new TreeChildrenCacheManager(
       this.childrenCache,
@@ -114,7 +118,8 @@ export class JenkinsTreeChildrenLoader {
       treeFilter,
       () => this.viewCurationOptions,
       (environment) => this.activityLoader.getSummary(environment),
-      placeholders
+      placeholders,
+      jobUrlState
     );
     const jobCollectionLoader = new TreeJobCollectionChildrenLoader(
       dataService,
@@ -151,6 +156,15 @@ export class JenkinsTreeChildrenLoader {
       buildLoader: this.buildLoader,
       workspaceLoader,
       pinnedLoader,
+      watchedLoader: new TreeWatchedChildrenLoader(
+        dataService,
+        watchStore,
+        jobUrlState,
+        placeholders,
+        treeFilter,
+        watchObservation,
+        scheduleExpiry
+      ),
       buildChildrenKey,
       clearChildrenCacheForEnvironment: this.clearChildrenCacheForEnvironment.bind(this),
       clearQueueCache: this.clearQueueCache.bind(this),
@@ -253,6 +267,10 @@ export class JenkinsTreeChildrenLoader {
       return;
     }
     deleteTreeEnvironmentKeys(this.environmentIssues, environmentId);
+  }
+
+  clearWatchedRows() {
+    this.cacheManager.clearChildrenMatching((key) => key.endsWith(":watched-root:"));
   }
 
   clearWatchCacheForEnvironment(environmentId?: string): void {

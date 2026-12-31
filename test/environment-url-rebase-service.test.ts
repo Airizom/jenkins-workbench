@@ -4,6 +4,7 @@ import { HistoryBaselineStore } from "../src/history/HistoryBaseline";
 import { EnvironmentUrlRebaseService } from "../src/services/EnvironmentUrlRebaseService";
 import { JenkinsCommitWatchStore } from "../src/storage/JenkinsCommitWatchStore";
 import { JenkinsDiagnosticProfileBindingStore } from "../src/storage/JenkinsDiagnosticProfileBindingStore";
+import { JenkinsFollowStore } from "../src/storage/JenkinsFollowStore";
 import { JenkinsEnvironmentStore } from "../src/storage/JenkinsEnvironmentStore";
 import { JenkinsParameterPresetStore } from "../src/storage/JenkinsParameterPresetStore";
 import { JenkinsPinStore } from "../src/storage/JenkinsPinStore";
@@ -39,6 +40,7 @@ function setup() {
     historyBaselineStore: new HistoryBaselineStore(context),
     viewStateStore: new JenkinsViewStateStore(context),
     commitWatchStore: new JenkinsCommitWatchStore(context.workspaceState),
+    followStore: new JenkinsFollowStore(context.workspaceState),
     workspaceState: context.workspaceState
   };
   return {
@@ -57,7 +59,8 @@ function spyOnStoreRebases(dependencies: ReturnType<typeof setup>["dependencies"
     vi.spyOn(dependencies.repositoryLinkStore, "rebaseLinkUrls"),
     vi.spyOn(dependencies.historyBaselineStore, "rebaseBaselineUrls"),
     vi.spyOn(dependencies.viewStateStore, "rebaseBranchFilterUrls"),
-    vi.spyOn(dependencies.commitWatchStore, "rebaseCommitWatchUrls")
+    vi.spyOn(dependencies.commitWatchStore, "rebaseCommitWatchUrls"),
+    vi.spyOn(dependencies.followStore, "rebaseFollowUrls")
   ];
 }
 

@@ -2,6 +2,7 @@ import type { JenkinsEnvironmentRef } from "../jenkins/JenkinsEnvironmentRef";
 import type { BuildRunExpectation } from "../shared/build/BuildCompletionEvidence";
 
 export interface WatchContext {
+  readonly storedJobUrl?: string;
   readonly jobLabel: string;
   readonly jobUrl: string;
   readonly environment: Readonly<
@@ -19,7 +20,7 @@ export interface WatchBuildContext extends WatchContext {
 
 export type WatchBuildNotification = WatchBuildContext &
   (
-    | { kind: "failure" | "recovery" }
+    | { kind: "failure" | "unstable" | "recovery" }
     | { kind: "completion"; result?: string; color?: string }
     | { kind: "pendingInput"; inputCount: number; inputMessage?: string }
   );

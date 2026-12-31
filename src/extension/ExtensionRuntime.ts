@@ -12,6 +12,7 @@ import { closeRestoredPreviews } from "../ui/PreviewLifecycle";
 import { createExtensionContainer } from "./container/ExtensionContainer";
 import { syncJenkinsfileContext, syncNoEnvironmentsContext } from "./contextKeys";
 import { registerExtensionCommands } from "./ExtensionCommands";
+import { getPersistFollowedBuilds } from "./ExtensionConfig";
 import type { ExtensionRuntimeOptions } from "./ExtensionServices";
 import { registerExtensionProviders } from "./ExtensionServices";
 import { registerExtensionSubscriptions } from "./ExtensionSubscriptions";
@@ -42,14 +43,22 @@ export async function activateRuntime(
   await runStartupStep("Failed to migrate legacy Jenkins repository links.", () =>
     repositoryLinkStore.migrateLegacyWorkspaceLinks()
   );
-  // Replays URL edits made while this workspace was closed; a no-op once rebased.
-  await runStartupStep("Failed to rebase stored Jenkins URLs.", () =>
-    container.get("environmentUrlRebaseService").rebaseAll()
-  );
   // Records declared URL changes made while closed and follows settings edits.
   await runStartupStep("Failed to reconcile Jenkins environments from settings.", () =>
     container.get("declaredEnvironmentCoordinator").start()
   );
+
+  // Replays URL edits made while this workspace was closed; a no-op once rebased.
+  await runStartupStep("Failed to rebase stored Jenkins URLs.", () =>
+    container.get("environmentUrlRebaseService").rebaseAll()
+  );
+  // Hydrate subscription identities before panels can report completions. Polls start later.
+  await runStartupStep("Failed to restore followed Jenkins builds.", async () => {
+    const follows = container.get("followStore");
+    if (!follows.list().length) return;
+    if (!getPersistFollowedBuilds()) await follows.clear();
+    else await container.get("buildCompletionTracker").restore();
+  });
 
   const treeDataProvider = container.get("treeDataProvider");
   const treeView = container.get("treeView");

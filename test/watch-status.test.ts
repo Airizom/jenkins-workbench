@@ -13,6 +13,12 @@ interface PollerConstructor {
 }
 interface PollerHarness {
   poll(): Promise<void>;
+  invalidatePresentation(environmentId?: string): void;
+  getWatchObservation(
+    entry: WatchedJobEntry
+  ):
+    | { unavailable?: boolean; color?: string; buildable?: boolean; pendingInput?: boolean }
+    | undefined;
   start(options?: { initialDelayMs?: number }): void;
   dispose(): void;
   updateMaxConsecutiveErrors(maxConsecutiveErrors: number): void;
@@ -43,6 +49,7 @@ type NotifierCalls = Record<WatchNotification["kind"], WatchNotification[]>;
 function createNotifier(): StatusNotifier & { calls: NotifierCalls } {
   const calls: NotifierCalls = {
     failure: [],
+    unstable: [],
     recovery: [],
     watchError: [],
     completion: [],
@@ -67,6 +74,191 @@ function watchedEntry(overrides: Partial<WatchedJobEntry> = {}): WatchedJobEntry
 }
 
 describe("JenkinsJobStatusEvaluator", () => {
+  it("uses the finished run when the completed summary arrives late or lacks evidence", () => {
+    const evaluator = new JenkinsJobStatusEvaluator();
+    const entry = watchedEntry({
+      lastCompletedBuildNumber: 7,
+      lastStatus: "success",
+      lastCompletedQueueId: 107
+    });
+    const lastBuild = { number: 8, building: false, result: "UNSTABLE", queueId: 108 };
+    for (const lastCompletedBuild of [undefined, { number: 7 }, { number: 8 }]) {
+      const job = { lastBuild, lastCompletedBuild, color: "blue" };
+      expect(evaluator.evaluate(entry, job)).toMatchObject({
+        notification: "unstable",
+        currentCompletedQueueId: 108,
+        currentCompletedBuildNumber: 8
+      });
+      expect(
+        evaluator.evaluate({ ...entry, lastCompletedQueueId: 108 }, job).notification
+      ).toBeUndefined();
+    }
+    expect(
+      evaluator.evaluate(
+        {
+          ...entry,
+          lastCompletedBuildNumber: 8,
+          lastCompletedQueueId: 108,
+          lastStatus: "unstable"
+        },
+        { lastCompletedBuild: lastBuild }
+      ).notification
+    ).toBeUndefined();
+  });
+  it("repairs legacy yellow history once without replaying it", () => {
+    const evaluator = new JenkinsJobStatusEvaluator();
+    const entry = watchedEntry({ lastCompletedBuildNumber: 8, lastStatus: "success" });
+    const job = { lastCompletedBuild: { number: 8, result: "UNSTABLE" } };
+    expect(evaluator.evaluate(entry, job)).toMatchObject({
+      notification: undefined,
+      shouldUpdateStatus: true,
+      nextStatus: "unstable"
+    });
+    expect(
+      evaluator.evaluate({ ...entry, completedResultRecorded: true }, job).shouldUpdateStatus
+    ).toBe(false);
+  });
+  it("supplements a partial identity silently and rebases a legacy watch after a 404", () => {
+    const evaluate = new JenkinsJobStatusEvaluator();
+    const entry = watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 500 });
+    const completed = { number: 500, queueId: 900, timestamp: 1234, result: "SUCCESS" };
+    expect(
+      evaluate.evaluate(
+        { ...entry, completedResultRecorded: true },
+        { lastCompletedBuild: completed }
+      )
+    ).toMatchObject({
+      shouldUpdateCompletion: true,
+      notification: undefined,
+      shouldUpdateStatus: false
+    });
+    expect(
+      evaluate.evaluate(entry, { lastCompletedBuild: { ...completed, number: 1 } }, true)
+    ).toMatchObject({ shouldUpdateCompletion: true, notification: undefined });
+  });
+  it("recognizes a later unstable run with a reused queue ID and its recovery", () => {
+    const evaluator = new JenkinsJobStatusEvaluator();
+    const entry = watchedEntry({
+      lastStatus: "success",
+      lastCompletedBuildNumber: 7,
+      lastCompletedQueueId: 11,
+      lastCompletedTimestamp: 100
+    });
+    const lastCompletedBuild = { number: 8, queueId: 11, timestamp: 200, result: "UNSTABLE" };
+    expect(evaluator.evaluate(entry, { lastCompletedBuild }, true)).toMatchObject({
+      notification: "unstable",
+      shouldUpdateStatus: true,
+      shouldUpdateCompletion: true
+    });
+    const unstable = {
+      ...entry,
+      lastStatus: "unstable" as const,
+      lastCompletedBuildNumber: 8,
+      lastCompletedTimestamp: 200
+    };
+    expect(evaluator.evaluate(unstable, { lastCompletedBuild }).notification).toBeUndefined();
+    expect(
+      evaluator.evaluate(unstable, {
+        lastCompletedBuild: { number: 9, queueId: 12, timestamp: 300, result: "SUCCESS" }
+      }).notification
+    ).toBe("recovery");
+  });
+
+  it("recognizes a reset sequence only with newer identity evidence", () => {
+    const entry = watchedEntry({
+      lastCompletedBuildNumber: 500,
+      lastCompletedQueueId: 900,
+      lastStatus: "success"
+    });
+    const check = (queueId: number) =>
+      new JenkinsJobStatusEvaluator().evaluate(entry, {
+        lastCompletedBuild: { number: 1, result: "FAILURE", queueId }
+      });
+    expect(check(901).notification).toBe("failure");
+    expect(check(899).notification).toBeUndefined();
+    const evaluate = new JenkinsJobStatusEvaluator();
+    const original = { number: 500, queueId: 900, timestamp: 100, result: "SUCCESS" };
+    const legacy = watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 500 });
+    expect(evaluate.evaluate(legacy, { lastCompletedBuild: original })).toMatchObject({
+      notification: undefined,
+      shouldUpdateCompletion: true,
+      currentCompletedQueueId: 900,
+      currentCompletedTimestamp: 100
+    });
+    expect(
+      evaluate.evaluate(legacy, { lastCompletedBuild: { number: 500 }, color: "yellow" })
+    ).toMatchObject({ notification: undefined, nextStatus: "unstable", shouldUpdateStatus: true });
+    const reset = watchedEntry({
+      lastStatus: "failure",
+      lastCompletedBuildNumber: 1,
+      lastCompletedTimestamp: 200,
+      lastCompletedQueueId: 901,
+      completedResultRecorded: true
+    });
+    expect(evaluate.evaluate(reset, { lastCompletedBuild: original }).notification).toBeUndefined();
+  });
+  it.each([
+    ["success", "FAILURE", "failure"],
+    ["success", "UNSTABLE", "unstable"],
+    ["success", "SUCCESS", "completion"],
+    ["failure", "UNSTABLE", "unstable"],
+    ["failure", "FAILURE", "completion"],
+    ["failure", "SUCCESS", "recovery"],
+    ["unstable", "FAILURE", "failure"],
+    ["unstable", "UNSTABLE", "completion"],
+    ["unstable", "SUCCESS", "recovery"],
+    ["unstable", "ABORTED", "completion"],
+    ["failure", "NOT_BUILT", "completion"]
+  ] as const)(
+    "evaluates %s → %s as %s when the next build is running",
+    (lastStatus, result, notification) => {
+      const evaluation = new JenkinsJobStatusEvaluator().evaluate(
+        watchedEntry({ lastStatus, lastCompletedBuildNumber: 8 }),
+        {
+          color: "blue_anime",
+          lastBuild: { number: 10, building: true },
+          lastCompletedBuild: { number: 9, result }
+        }
+      );
+      expect(evaluation.notification).toBe(notification);
+      expect(evaluation.currentIsBuilding).toBe(true);
+      expect(evaluation.shouldUpdateStatus).toBe(notification !== "completion");
+    }
+  );
+
+  it.each([
+    { number: 8, result: "SUCCESS" },
+    { number: 7, result: "SUCCESS" },
+    { number: 9, result: "SUCCESS", queueId: 108 },
+    { number: 9, result: "SUCCESS", building: true },
+    { number: 9 }
+  ])(
+    "does not regress history for a duplicate, stale, or incomplete summary %o",
+    (lastCompletedBuild) => {
+      const evaluation = new JenkinsJobStatusEvaluator().evaluate(
+        watchedEntry({
+          lastStatus: "unstable",
+          lastCompletedBuildNumber: 8,
+          lastCompletedQueueId: 108
+        }),
+        { color: "blue_anime", lastCompletedBuild }
+      );
+      expect(evaluation.notification).toBeUndefined();
+      expect(evaluation.shouldUpdateCompletion).toBe(false);
+      expect(evaluation.shouldUpdateStatus).toBe(false);
+    }
+  );
+
+  it("uses a terminal color only when an omitted result can be associated with that build", () => {
+    const evaluator = new JenkinsJobStatusEvaluator();
+    const entry = watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 7 });
+    const job = { color: "yellow", lastCompletedBuild: { number: 8 } };
+    expect(evaluator.evaluate(entry, job).notification).toBe("unstable");
+    expect(
+      evaluator.evaluate(entry, { ...job, lastBuild: { number: 9 } }).notification
+    ).toBeUndefined();
+  });
+
   it("seeds first-poll status fields without sending transition notifications", () => {
     const evaluator = new JenkinsJobStatusEvaluator();
 
@@ -190,6 +382,19 @@ describe("JenkinsJobStatusEvaluator", () => {
 });
 
 describe("JenkinsStatusPoller", () => {
+  it("invalidates cached watch presentation only for the requested environment or for all", async () => {
+    const { poller } = createPollerFixture();
+    const entry = watchedEntry();
+    await poller.poll();
+    poller.invalidatePresentation("other");
+    expect(poller.getWatchObservation(entry)?.color).toBe("blue");
+    poller.invalidatePresentation(entry.environmentId);
+    expect(poller.getWatchObservation(entry)).toBeUndefined();
+    await poller.poll();
+    expect(poller.getWatchObservation(entry)?.color).toBe("blue");
+    poller.invalidatePresentation();
+    expect(poller.getWatchObservation(entry)).toBeUndefined();
+  });
   it.each(["success", "missing", "error"] as const)(
     "discards a late %s response and queued ticks after disposal",
     async (outcome) => {
@@ -410,7 +615,8 @@ describe("JenkinsStatusPoller", () => {
       name: "demo",
       url: jobUrl,
       color,
-      lastCompletedBuild: { number: 7, result: "SUCCESS" }
+      lastCompletedBuild:
+        color === "red" ? { number: 8, result: "FAILURE" } : { number: 7, result: "SUCCESS" }
     });
     const getJob = vi.fn((_environment: unknown, jobUrl: string) =>
       jobUrl === slow.jobUrl ? slowResponse.promise : Promise.resolve(job(jobUrl, healthyColor))
@@ -423,6 +629,7 @@ describe("JenkinsStatusPoller", () => {
       listWatchedJobs: async () => [{ ...slow }, { ...healthy }],
       getJob,
       updateWatchStatus: async () => {
+        healthy.lastCompletedBuildNumber = healthyColor === "red" ? 8 : 7;
         healthy.lastStatus = healthyColor === "red" ? "failure" : "success";
       }
     });
@@ -472,6 +679,7 @@ describe("JenkinsStatusPoller", () => {
       getJob,
       updateWatchStatus: async () => {
         entry.lastStatus = "failure";
+        entry.lastCompletedBuildNumber = 8;
       }
     });
 
@@ -489,7 +697,7 @@ describe("JenkinsStatusPoller", () => {
         name: "demo",
         url: entry.jobUrl,
         color: "red",
-        lastCompletedBuild: { number: 7, result: "FAILURE" }
+        lastCompletedBuild: { number: 8, result: "FAILURE" }
       });
       await Promise.all([poll, queuedPoll, nextPoll]);
 
@@ -546,6 +754,35 @@ describe("JenkinsStatusPoller", () => {
     assert.deepEqual(fixture.notifier.calls.completion, []);
   });
 
+  it("delivers an unstable completion once, preserves it across an abort and then recovers", async () => {
+    const entry = watchedEntry({ lastStatus: "success", lastCompletedBuildNumber: 6 });
+    let completed = { number: 7, result: "UNSTABLE", queueId: 107 };
+    const fixture = createPollerFixture({
+      watched: [entry],
+      getJob: async () => ({
+        ...runningJob(),
+        lastBuild: { number: 10, building: true, queueId: 110 },
+        lastCompletedBuild: completed
+      }),
+      updateWatchStatus: async (_scope, _environment, _url, update) =>
+        persistWatchUpdate(entry, update)
+    });
+    await fixture.poller.poll();
+    await fixture.poller.poll();
+    expect(entry.lastCompletedQueueId).toBe(107);
+    expect(fixture.notifier.calls.unstable).toMatchObject([
+      { kind: "unstable", target: { buildNumber: 7, queueId: 107 } }
+    ]);
+    completed = { number: 8, result: "ABORTED", queueId: 108 };
+    await fixture.poller.poll();
+    expect(entry.lastStatus).toBe("unstable");
+    expect(fixture.notifier.calls.completion).toHaveLength(1);
+    completed = { number: 9, result: "SUCCESS", queueId: 109 };
+    await fixture.poller.poll();
+    expect(fixture.notifier.calls.recovery).toHaveLength(1);
+    expect(entry.lastStatus).toBe("success");
+  });
+
   it("keeps a repeated failure completion separate from the newer pending input", async () => {
     const entry = watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 6 });
     const getJob = vi.fn(async () => ({
@@ -597,7 +834,7 @@ describe("JenkinsStatusPoller", () => {
     ]);
   });
 
-  it("keeps a transition alert without attaching a contradictory run", async () => {
+  it("does not announce a recovery when only the color contradicts the completed result", async () => {
     const fixture = createPollerFixture({
       watched: [watchedEntry({ lastStatus: "failure", lastCompletedBuildNumber: 7 })],
       getJob: async () => ({
@@ -608,9 +845,9 @@ describe("JenkinsStatusPoller", () => {
       })
     });
     await fixture.poller.poll();
-    expect(fixture.notifier.calls.recovery).toHaveLength(1);
-    expect(fixture.notifier.calls.recovery[0]).not.toHaveProperty("target");
-    expect(fixture.notifier.calls.completion).toHaveLength(0);
+    expect(fixture.notifier.calls.recovery).toHaveLength(0);
+    expect(fixture.notifier.calls.completion).toHaveLength(1);
+    expect(fixture.notifier.calls.completion[0]).not.toHaveProperty("target");
     assert.equal(fixture.hostRefreshes, 1);
   });
 
@@ -679,22 +916,157 @@ describe("JenkinsStatusPoller", () => {
     ]);
   });
 
-  it("removes a watched job immediately when Jenkins reports 404", async () => {
+  it("confirms an advancing lower sequence after a legacy job was recreated while closed", async () => {
+    const entry = watchedEntry({ lastCompletedBuildNumber: 500, lastStatus: "success" });
+    let number = 1;
     const fixture = createPollerFixture({
+      watched: [entry],
+      updateWatchStatus: async (_s, _e, _u, update) => persistWatchUpdate(entry, update),
+      getJob: async () => ({
+        name: "demo",
+        url: entry.jobUrl,
+        _class: "hudson.model.FreeStyleProject",
+        lastCompletedBuild: {
+          number,
+          timestamp: number * 100,
+          result: number === 2 ? "FAILURE" : "SUCCESS"
+        }
+      })
+    });
+    await fixture.poller.poll();
+    await fixture.poller.poll();
+    expect(entry.lastCompletedBuildNumber).toBe(500);
+    number = 2;
+    await fixture.poller.poll();
+    expect(fixture.notifier.calls.failure).toHaveLength(1);
+    number = 3;
+    await fixture.poller.poll();
+    expect(entry.lastCompletedBuildNumber).toBe(3);
+    expect(fixture.notifier.calls.recovery).toHaveLength(1);
+  });
+
+  it("retains reset eligibility while the recreated job has no completed run", async () => {
+    const entry = watchedEntry({ lastCompletedBuildNumber: 500, lastStatus: "success" });
+    const fixture = createPollerFixture({
+      watched: [entry],
+      updateWatchStatus: async (_s, _e, _u, update) => persistWatchUpdate(entry, update),
       getJob: async () => {
         throw new JenkinsRequestError("missing", 404);
       }
     });
+    await fixture.poller.poll();
+    const job = { name: "demo", url: entry.jobUrl, _class: "hudson.model.FreeStyleProject" };
+    fixture.getJob = async () => job;
+    await fixture.poller.poll();
+    await fixture.poller.poll();
+    for (const number of [1, 2]) {
+      fixture.getJob = async () => ({
+        ...job,
+        lastCompletedBuild: {
+          number,
+          timestamp: number * 100,
+          result: number === 1 ? "SUCCESS" : "FAILURE"
+        }
+      });
+      await fixture.poller.poll();
+    }
+    expect(fixture.notifier.calls.failure).toHaveLength(1);
+  });
+  it.each([true, false])(
+    "refreshes history after a competing Global update (recovering=%s)",
+    async (recovering) => {
+      const entry = watchedEntry({
+        scope: "global",
+        lastStatus: "success",
+        lastIsBuilding: false,
+        lastCompletedBuildNumber: 7
+      });
+      const job = {
+        name: "demo",
+        url: entry.jobUrl,
+        color: "blue",
+        lastCompletedBuild: { number: 7, result: "SUCCESS" }
+      };
+      const fixture = createPollerFixture({
+        watched: [entry],
+        environments: [
+          { scope: "global", id: entry.environmentId, url: "https://jenkins.example" }
+        ],
+        getJob: async () => job,
+        updateWatchStatus: async (_s, _id, _url, update) => {
+          persistWatchUpdate(entry, update);
+          return false;
+        }
+      });
+      await fixture.poller.poll();
+      if (recovering) {
+        fixture.getJob = async () => {
+          throw new JenkinsRequestError("missing", 404);
+        };
+        await fixture.poller.poll();
+        expect(fixture.poller.getWatchObservation(entry)).toEqual({ unavailable: true });
+      }
+      const before = fixture.hostRefreshes;
+      fixture.getJob = async () => ({
+        ...job,
+        lastCompletedBuild: { number: 8, result: "SUCCESS" }
+      });
+      await fixture.poller.poll();
+      await fixture.poller.poll();
+      expect(fixture.hostRefreshes).toBe(before + 1);
+      expect(fixture.poller.getWatchObservation(entry)?.unavailable).toBeFalsy();
+      expect(fixture.notifier.calls.completion).toHaveLength(0);
+    }
+  );
+
+  it("keeps a 404 watch, backs off to every eighth tick, then refreshes on recovery", async () => {
+    const entry = watchedEntry({
+      lastStatus: "success",
+      lastIsBuilding: false,
+      lastCompletedBuildNumber: 7
+    });
+    const getJob = vi.fn(async () => {
+      throw new JenkinsRequestError("missing", 404);
+    });
+    const fixture = createPollerFixture({ watched: [entry], getJob });
+    const counts: number[] = [];
+    fixture.poller.onDidChangeWatchErrorCount((n) => counts.push(n));
 
     await fixture.poller.poll();
 
-    assert.deepEqual(fixture.watchStore.removedWatches, [
-      { scope: "workspace", environmentId: "env-1", jobUrl: "job/demo/" }
-    ]);
+    assert.deepEqual(fixture.watchStore.removedWatches, []);
+    expect(fixture.poller.getWatchObservation(watchedEntry())).toEqual({ unavailable: true });
+    for (const wait of [2, 3, 5, 8, 8]) {
+      const calls = getJob.mock.calls.length;
+      for (let index = 1; index < wait; index++) await fixture.poller.poll();
+      expect(getJob).toHaveBeenCalledTimes(calls);
+      await fixture.poller.poll();
+      expect(getJob).toHaveBeenCalledTimes(calls + 1);
+    }
     expect(fixture.notifier.calls.watchError).toMatchObject([
       { reason: "missing", jobLabel: "Job demo" }
     ]);
     assert.equal(fixture.hostRefreshes, 1);
+    fixture.getJob = async () => ({
+      name: "demo",
+      url: entry.jobUrl,
+      color: "blue",
+      buildable: true,
+      lastCompletedBuild: { number: 7, result: "SUCCESS" }
+    });
+    for (let index = 0; index < 8; index++) await fixture.poller.poll();
+    expect(fixture.poller.getWatchObservation(entry)).toEqual({
+      unavailable: false,
+      kind: "unknown",
+      color: "blue",
+      buildable: true,
+      pendingInput: false
+    });
+    expect(counts).toEqual([1, 0]);
+    expect(fixture.hostRefreshes).toBe(2);
+    fixture.getJob = getJob;
+    await fixture.poller.poll();
+    expect(fixture.notifier.calls.watchError).toHaveLength(2);
   });
 
   it("warns once after the non-404 polling error threshold and clears after recovery", async () => {
@@ -872,7 +1244,7 @@ describe("JenkinsStatusPoller", () => {
     assert.deepEqual(errorCounts, [1, 2, 1, 0]);
   });
 
-  it("updates the derived error count once when an errored watch is removed", async () => {
+  it("continues showing unavailable when a transient failure becomes a 404", async () => {
     const fixture = createPollerFixture({
       maxConsecutiveErrors: 1,
       getJob: async () => {
@@ -888,7 +1260,10 @@ describe("JenkinsStatusPoller", () => {
     };
     await fixture.poller.poll();
 
-    assert.deepEqual(errorCounts, [1, 0]);
+    assert.deepEqual(errorCounts, [1]);
+    expect(fixture.poller.getWatchObservation(watchedEntry())).toEqual({ unavailable: true });
+    expect(fixture.notifier.calls.watchError).toHaveLength(1);
+    expect(fixture.hostRefreshes).toBe(1); // Only the 404 also invalidates the job index.
   });
 
   it("updates the derived error count once when an environment is removed", async () => {
@@ -930,6 +1305,45 @@ describe("JenkinsStatusPoller", () => {
 
     assert.deepEqual(errorCounts, [1, 0, 1]);
     assert.equal(fixture.notifier.calls.watchError.length, 2);
+  });
+
+  it("refreshes cached watch presentation on pending input changes and clears it on unwatch", async () => {
+    const entry = watchedEntry({
+      lastStatus: "success",
+      lastIsBuilding: true,
+      lastCompletedBuildNumber: 7
+    });
+    const watched = [entry];
+    let signature: string | undefined;
+    const fixture = createPollerFixture({
+      watched,
+      getJob: async () => runningJob(),
+      getPendingInputSummary: async () => ({
+        awaitingInput: !!signature,
+        count: signature ? 1 : 0,
+        signature,
+        fetchedAt: 1
+      })
+    });
+    await fixture.poller.poll();
+    expect(fixture.hostRefreshes).toBe(0);
+    signature = "first";
+    await fixture.poller.poll();
+    await fixture.poller.poll();
+    expect(fixture.poller.getWatchObservation(entry)).toMatchObject({
+      color: "blue_anime",
+      pendingInput: true
+    });
+    expect(fixture.hostRefreshes).toBe(1);
+    signature = "second";
+    await fixture.poller.poll();
+    signature = undefined;
+    await fixture.poller.poll();
+    expect(fixture.poller.getWatchObservation(entry)?.pendingInput).toBe(false);
+    expect(fixture.hostRefreshes).toBe(3);
+    watched.pop();
+    await fixture.poller.poll();
+    expect(fixture.poller.getWatchObservation(entry)).toBeUndefined();
   });
 
   it("deduplicates pending input notifications by build signature", async () => {
@@ -1083,6 +1497,7 @@ function enabledWatchNotifications(): WatchNotificationOptions {
   return {
     enabled: true,
     failure: true,
+    unstable: true,
     recovery: true,
     completion: true,
     pendingInput: true,
@@ -1300,7 +1715,7 @@ describe("watched job notification filtering", () => {
     fixture.poller.dispose();
   });
 
-  it("still removes missing jobs while their removal warning is muted", async () => {
+  it("still marks missing watches unavailable when watch errors are muted", async () => {
     const fixture = createPollerFixture({
       notifier: createVscodeNotifier(() => ({
         ...enabledWatchNotifications(),
@@ -1313,9 +1728,8 @@ describe("watched job notification filtering", () => {
 
     await fixture.poller.poll();
 
-    assert.deepEqual(fixture.watchStore.removedWatches, [
-      { scope: "workspace", environmentId: "env-1", jobUrl: "job/demo/" }
-    ]);
+    assert.deepEqual(fixture.watchStore.removedWatches, []);
+    expect(fixture.poller.getWatchObservation(watchedEntry())).toEqual({ unavailable: true });
     assert.equal(notificationMessages.warning.mock.calls.length, 0);
     fixture.poller.dispose();
   });
@@ -1375,7 +1789,7 @@ interface PollerFixtureOptions {
     environmentId: string,
     jobUrl: string,
     update: Partial<WatchedJobEntry>
-  ) => Promise<void>;
+  ) => Promise<void> | Promise<boolean>;
 }
 
 function createPollerFixture(options: PollerFixtureOptions = {}): {
@@ -1413,6 +1827,7 @@ function createPollerFixture(options: PollerFixtureOptions = {}): {
       watchStore.removedWatches.push({ scope, environmentId, jobUrl });
       return true;
     },
+    currentWatch: () => options.watched?.[0],
     updateWatchStatus: options.updateWatchStatus ?? (async () => undefined)
   };
   const fixture = {

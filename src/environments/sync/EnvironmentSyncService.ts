@@ -8,6 +8,7 @@ import {
 } from "../../storage/JenkinsEnvironmentStore";
 import { PINNED_JOBS_KEY } from "../../storage/JenkinsPinStore";
 import { WATCHED_JOBS_KEY } from "../../storage/JenkinsWatchStore";
+import { readWatchPreferences, type WatchPreferences } from "../../storage/WatchPreferences";
 
 /**
  * globalState keys shared through Settings Sync: user-scope environment records (never secrets),
@@ -204,7 +205,7 @@ export class EnvironmentSyncService implements vscode.Disposable {
         environments.set(environment.id, JSON.stringify(environment));
       }
     }
-    // Watch status fields change on every poll in each window; only membership matters here.
+    // Watch status fields change on every poll in each window; track membership and notification preferences only.
     const jobs = [PINNED_JOBS_KEY, WATCHED_JOBS_KEY]
       .map((key) => `${key}=${toJobIdentities(globalState.get<unknown>(key))}`)
       .join("\n");
@@ -217,8 +218,19 @@ function toJobIdentities(value: unknown): string {
     return "";
   }
   return value
-    .map((entry: { environmentId?: unknown; jobUrl?: unknown } | null) =>
-      JSON.stringify([entry?.environmentId, entry?.jobUrl])
+    .map(
+      (
+        entry: {
+          environmentId?: unknown;
+          jobUrl?: unknown;
+          notifications?: WatchPreferences;
+        } | null
+      ) =>
+        JSON.stringify([
+          entry?.environmentId,
+          entry?.jobUrl,
+          readWatchPreferences(entry?.notifications)
+        ])
     )
     .sort()
     .join(",");

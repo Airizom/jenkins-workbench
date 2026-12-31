@@ -38,6 +38,7 @@ Press **F1** or **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS), type `Jenkins:`, an
 | To do this with the keyboard | Choose these steps after opening the palette |
 |---|---|
 | Start a parameterized build | **Trigger Build** → job → manual entry or a saved preset → supply values → **Trigger** |
+| Find builds for a commit | **Find Build by Git Commit** → choose a local commit or enter a SHA → choose a job, multibranch pipeline, or environment → select a result and action |
 | Open a historical run | **View Build Details** → job → **Enter Build Number…** → type the number and press **Enter** |
 | Compare two runs | **Compare With Build** → select a job and target (or use Build Details) → choose a suggestion, enter `#425`, or paste a build URL |
 | Stop a build | **Abort/Stop Build** → check running builds → review the environment, job and build numbers → confirm |
@@ -53,7 +54,7 @@ Search starts with up to 2,000 jobs per environment. Choose **Load More Jobs…*
 - **Run and monitor builds** with [parameter presets](#parameter-presets-and-secrets), [VS Code tasks](#tasks), [job watches](#watch-jobs), and notifications for individual runs.
 - **Investigate failures** in [Build Details](#build-details-panel). Stream logs, compare runs, inspect [test history](#cross-build-failure-history), and jump from [diagnostics](#build-diagnostics) to local source. View Jenkins Coverage plugin results and highlight changed lines.
 - **Inspect files** with text and image previews, [artifact downloads](#artifact-downloads), and [workspace browsing](#workspace-browsing) for classic jobs.
-- **Work from Git** with [current-branch status](#current-branch-workflow), exact-commit notifications, and [replay from a local Jenkinsfile](#replay-with-a-local-jenkinsfile).
+- **Work from Git** with [build search by commit](#find-build-by-git-commit), [current-branch status](#current-branch-workflow), exact-commit notifications, and [replay from a local Jenkinsfile](#replay-with-a-local-jenkinsfile).
 - **Manage Jenkins** with [job configuration](#job-management-and-configuration), [multibranch scans](#multibranch-scans), and [agent controls](#node-administration). Node Capacity shows executor utilization, queue pressure, offline agents, and label bottlenecks.
 
 ![Node Capacity panel showing queued and stuck work, saturated label pools, and busy, idle, and offline executors across agents.](docs/images/capacity.png)
@@ -71,6 +72,24 @@ Use the view header to filter jobs by status. **Jobs** shows the active filter a
 Run **Jenkins: Link Current Repository to Multibranch Pipeline**. The link follows the checkout path across workspaces on this machine. When the GitHub Pull Requests extension identifies an active PR, Workbench prefers its job, such as `PR-123`.
 
 Use **Jenkins: Current Branch Actions** to open the job, trigger a build, inspect the latest run, or relink. The status bar shows whether Jenkins tested the checked-out commit and flags local changes. **Notify When Current Commit Finishes** follows that commit across branch switches and restarts. See [commit-aware status](#commit-aware-status) for verification and search limits.
+
+### Find Build by Git Commit
+
+Run **Jenkins: Find Build by Git Commit** and enter a full or abbreviated SHA (7–64 hexadecimal characters, case-insensitive). In a trusted workspace with an active repository, you can pick HEAD or one of up to 20 recent local commits. Choose a job or branch, a multibranch pipeline, or a Jenkins environment. Workbench suggests the linked pipeline and the resolved current branch or pull request when available.
+
+Matches appear as Jenkins returns pages of history. Each row identifies the environment, job, build number, result or running state, and available branch, timestamp and revision information. Select a build to **View Build Details**, **Preview Log**, **Open in Jenkins**, or **Copy Jenkins Link**. Choose **Stop Search and Keep Results** to inspect the matches so far, or press **Escape** to dismiss the search.
+
+| Evidence | What it tells you |
+|---|---|
+| Verified checkout | Jenkins identifies the repository and the exact revision checked out. |
+| Pull request source | The SHA belongs to the proposed change. A verified row also shows the tested SHA if it differs. |
+| Tested merge | Jenkins checked out a merge incorporating the pull request. The checkout corroborates the merge revision. |
+| Changelog only | Jenkins lists this commit among the changes. A later revision may have been tested. |
+| Unverified or ambiguous | Jenkins supplied a matching hash but insufficient or conflicting evidence. Check the repository and full SHA before relying on the result. |
+
+Workbench compares full revision IDs from Jenkins with the prefix you entered. If a prefix matches several SHAs or the same SHA appears in several repositories, compare the results or narrow the search. A local repository match affects ordering and does not exclude other repositories.
+
+Search reads build summaries, checkout metadata and changelog IDs in pages of up to 100 builds. It skips full build details and console logs. It inspects up to 10 changelog sets with up to 100 entries each. **Incomplete** means a [search limit](#git-commit-search), missing evidence, an access problem, or an inconsistent history page may have hidden matches. A search covers only builds Jenkins retains and lets you read.
 
 ### Job Management and Configuration
 
@@ -105,7 +124,9 @@ Expand the queue to see pending items and automatic updates. Choose **Cancel Que
 
 ### Watch Jobs
 
-Choose **Watch Job** to receive alerts for failures, recoveries, completions, and pending inputs across runs. Workbench retries transient errors with backoff. Adjust [watch notifications](#watch-notifications) or [polling intervals](#polling-and-refresh) to suit your server.
+Choose **Watch Job** to monitor a job across runs. Expand **Watched** under an environment to see its watch count and jobs independently of **Pinned**. Rows show folder or branch context, build status, running and pending-input indicators, and **Muted** or **Custom notifications** when applicable. Hover for notification details. Expand an available job to inspect builds and use the usual build actions.
+
+Right-click one or more watched jobs and choose **Configure Watch Notifications...** or **Unwatch Job**. Both commands also work from the Command Palette. See [watch notifications](#watch-notifications) for presets, mutes and result transitions. A job that returns HTTP 404 stays **Unavailable** with its preferences intact. Workbench retries at increasing intervals, up to every eighth [poll](#polling-and-refresh), until access returns or you unwatch it.
 
 ### Build Details Panel
 
@@ -244,7 +265,7 @@ Tracking also applies to **Scan Linked Multibranch Now** and the initial scan af
 
 ### Bulk Tree Actions
 
-Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection to stop running builds, cancel queued items, watch or unwatch jobs, or pin or unpin jobs. In the Command Palette, check the targets you want to include. Inline row icons always act on that row alone.
+Use **Ctrl-click** (Windows/Linux) or **Cmd-click** (macOS) to select individual rows, or **Shift-click** to select a range. Right-click the selection to stop running builds, cancel queued items, watch or unwatch jobs, configure watch notifications, or pin or unpin jobs. In the Command Palette, check the targets you want to include. Inline row icons always act on that row alone.
 
 Selections can include several Jenkins environments and different kinds of rows. Each action processes eligible rows, skips incompatible rows, and leaves jobs already in the requested watched/pinned state unchanged. Selecting a folder does not select its descendants. Repeated appearances of the same job, build, or queue item are processed once.
 
@@ -305,7 +326,8 @@ Shared environments are read-only and show **Shared** in the tree. **Edit Enviro
 **Update Credentials** and **Open in Settings** (also **Jenkins: Open Environment in Settings**).
 **Hide Shared Environment** replaces Remove: like Remove, it deletes your credentials and every
 record kept for it (pins, watches, parameter presets, diagnostic profile bindings, repository
-links, history baselines, commit watches, branch filters, Jenkinsfile environment selections) and
+links, history baselines, commit watches, followed builds and queue items in this workspace,
+branch filters, Jenkinsfile environment selections) and
 hides it for you only. Use
 **Jenkins: Show Hidden Environments** to restore it.
 
@@ -313,9 +335,9 @@ hides it for you only. Use
 added by hand, you are asked once to **Link to Shared Definition**, **Keep Separate** (both are
 listed), or decide **Later** (only your own entry is listed until then). Linking carries your
 credentials, pins, watches, presets, bindings, repository links, history baselines, commit
-watches, and branch filters over. In the same scope the manual entry is then removed; across
-scopes (for example a Global entry and a workspace declaration) it is kept but hidden in this
-workspace. If any copy fails, nothing changes.
+watches, followed builds and queue items in this workspace, and branch filters over. In the same
+scope the manual entry is then removed. Across scopes (for example a Global entry and a workspace
+declaration) it is kept but hidden in this workspace. If any copy fails, nothing changes.
 
 ### Export, import, and Share in Settings
 
@@ -331,6 +353,8 @@ workspace. If any copy fails, nothing changes.
 ### Settings Sync
 
 **Local only** imports go into Global extension storage. If VS Code Settings Sync is active and `jenkinsWorkbench.syncEnvironments` is enabled (the default), these imports can sync to your other machines along with other Global environments, pinned jobs, and watched jobs. To keep these records on this machine, disable `jenkinsWorkbench.syncEnvironments` **before importing** and leave it off.
+
+Global watched jobs carry their notification categories and mutes through Settings Sync. A temporary mute has one absolute expiry, so machines in different time zones resume at the same instant. Workspace watches and [followed builds](#followed-builds) stay local.
 
 This switch controls extension storage. VS Code can also sync declarations in User settings through its own settings sync preferences. Workspace environments and credentials never sync through Workbench. Turning off the switch leaves previously synced data on other machines. Workbench checks for changes from other machines and windows when the window regains focus.
 
@@ -368,7 +392,13 @@ use a different editor.
 
 Choose **Follow This Build** in the Command Palette, tree, or Build Details to get a completion notification, including for a run opened from a shared link. **Follow Queue Item** tracks a specific queue ID and switches to its build number when it starts.
 
-Click the number of followed builds in the status bar or run **Jenkins: Show Followed Builds** to manage subscriptions. **Stop Following** ends notifications and leaves the Jenkins job running. Closing Build Details keeps the subscription active. Closing or reloading the VS Code window ends it.
+Click the followed-build count in the status bar or run **Jenkins: Show Followed Builds** to inspect subscriptions and see why a follow is paused. **Stop Following** removes local tracking without cancelling a queue item or stopping a build. Closing Build Details keeps the subscription active.
+
+By default, **Follow This Build**, **Follow Queue Item**, and **Notify When Finished** survive reloads and restarts in the workspace where you chose them, even for Global environments. When you reopen that workspace, Workbench checks saved subscriptions, resumes queued and running work, and notifies you once for a verified run that finished while you were away. Workbench saves only subscription and environment identifiers, URLs, queue and build numbers, timestamps and verification state. Credentials, parameters and console output stay out of follow records.
+
+A build needs a queue ID or start timestamp before it can be saved. After a controller URL change, Workbench requires a matching saved timestamp to resume. If a queue item expired, Workbench can look for its queue ID in up to 500 recent builds of the original job when known. See [follow troubleshooting](#missing-or-paused-follows).
+
+Set `jenkinsWorkbench.persistFollowedBuilds` to `false` to clear saved subscriptions and keep tracking in this window only. The separate `jenkinsWorkbench.followTriggeredBuilds` setting controls the prompt after starting a build.
 
 ### Deep Links
 
@@ -531,6 +561,7 @@ If Jenkins does not support progressive console retrieval, task output falls bac
 | `jenkinsWorkbench.pollIntervalSeconds` | 60 | Polling interval for shared Jenkins status refreshes, including watched jobs and current-branch status. |
 | `jenkinsWorkbench.watchErrorThreshold` | 3 | Consecutive errors before warning. |
 | `jenkinsWorkbench.queuePollIntervalSeconds` | 10 | Polling interval for the build queue. |
+| `jenkinsWorkbench.persistFollowedBuilds` | true | Restore explicit build and queue subscriptions in the originating workspace. Turning this off clears saved follows and keeps current subscriptions active until the window closes. |
 | `jenkinsWorkbench.followTriggeredBuilds` | true | After a trigger, rebuild (with or without changes), replay, or restart, wait up to 10 minutes for the new build and offer View Build Details, Preview Log (live), and Notify When Finished when it starts. Follow This Build and Follow Queue Item are available with either setting. |
 | `jenkinsWorkbench.taskRunner.pollIntervalSeconds` | 2 | Polling interval while a task follows its queue item, build status, and console output. |
 | `jenkinsWorkbench.taskRunner.maxConsecutiveErrors` | 5 | Consecutive Jenkins API errors allowed per task-runner operation before cleanup and failure. |
@@ -543,28 +574,52 @@ If Jenkins does not support progressive console retrieval, task output falls bac
 
 | Notification | Available actions |
 |--------------|-------------------|
-| Failure, recovery, or completion | **View Build Details** in VS Code, **Preview Log** for console output, or **Open in Jenkins** in your browser. |
+| Failure, unstable, recovery, or completion | **View Build Details** in VS Code, **Preview Log** for console output, or **Open in Jenkins** in your browser. |
 | Pending input | **View Build Details** to review the prompt and respond in VS Code, or **Open in Jenkins**. Opening the build never approves or rejects an input. |
 | Repeated polling errors | **Test Connection** opens [Environment Diagnostics](#environment-diagnostics) for the affected environment. |
-| Missing job | Workbench removes the watch and shows a warning without buttons. |
+| Missing job | Workbench warns once, retains the watch and retries with backoff. |
 
 Actions stay with the original build. If #428 fails and #429 starts before you select **Preview Log**, you still get the log for #428. Workbench checks the build number and queue ID, using the build timestamp when Jenkins omits the queue ID. If Jenkins provides too little information to identify the run, the alert appears without build actions. If the environment changes controllers or Workbench can no longer verify the run, it stops without opening another build.
 
-These settings apply to ongoing job watches across the VS Code window. Configure them in User or Workspace settings; workspace values override user values. Changes apply to subsequent notifications immediately, without reloading. **Notify When Current Commit Finishes** notifications are controlled independently and are unaffected by these settings.
+**Jenkins: Configure Watch Notifications...** applies a preset or custom categories to one or more watches. **Failures only** includes repeated failures. **Failures and recoveries** also alerts you when a failed or unstable job returns to success. **All completions** includes every result category. For independent control, choose **Custom notification categories...** and select failures, unstable builds, recoveries, successful completions, other completions, pending input requests and watch errors as needed. Select **Recoveries** for a return to success and **Successful completions** for other successful builds.
+
+Choose **Mute temporarily...** for 30 minutes, 1 hour, 4 hours or until tomorrow (next local midnight), or **Mute indefinitely**. Changing categories preserves an active mute. **Resume notifications** clears only the mute. **Inherit global settings** clears both the mute and the override. Existing watches inherit global settings automatically.
+
+Workbench checks these rules in order for each new event. Changes take effect without a reload.
+
+1. The global `watchNotifications.enabled` switch must be on. An active per-job mute also silences all categories for that job.
+2. A per-job preset or custom selection replaces the global category switches, including pending inputs and watch errors.
+3. Otherwise, the global category settings below apply. Workspace settings take precedence over User settings.
+
+Explicit follows and **Notify When Current Commit Finishes** have independent notifications.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `jenkinsWorkbench.watchNotifications.enabled` | true | Master switch for all job-watch notifications; preserves individual category preferences. |
 | `jenkinsWorkbench.watchNotifications.failure` | true | Notify when a watched job enters failure. |
-| `jenkinsWorkbench.watchNotifications.recovery` | true | Notify when a failed watched job returns to success. |
-| `jenkinsWorkbench.watchNotifications.completion` | true | Notify about other build completions, including repeated failures. |
+| `jenkinsWorkbench.watchNotifications.unstable` | `null` | Notify when a watched job becomes unstable. By default this inherits `completion`, keeping unstable alerts quiet if you previously disabled completions. |
+| `jenkinsWorkbench.watchNotifications.recovery` | true | Notify when a failed or unstable watched job returns to success. |
+| `jenkinsWorkbench.watchNotifications.completion` | true | Notify about other completions, including repeated failures and repeated unstable results. |
 | `jenkinsWorkbench.watchNotifications.pendingInput` | true | Notify when a watched build needs input. |
-| `jenkinsWorkbench.watchNotifications.watchError` | true | Notify about polling errors and watches removed because Jenkins reports the job missing. |
+| `jenkinsWorkbench.watchNotifications.watchError` | true | Notify about polling errors and unavailable watched jobs. |
 
-Common configurations:
+#### Watch result transitions
 
-- **Status changes:** set `jenkinsWorkbench.watchNotifications.completion` to `false` to keep failure-entry and recovery alerts without routine completion alerts.
-- **Failure-only build alerts:** also set `jenkinsWorkbench.watchNotifications.recovery` to `false`. Repeated failed builds remain quiet while completion alerts are disabled. Pending-input and watch-error alerts have separate controls.
+The first poll establishes the build status silently. For each new completed run, the table gives the **inherited global category**. A per-job selection counts every failed build under **Failures** and every unstable build under **Unstable builds**, including repeats.
+
+| Previous status | SUCCESS | UNSTABLE | FAILURE | ABORTED, NOT_BUILT or other |
+|---|---|---|---|---|
+| Success | Completion | Unstable | Failure | Completion |
+| Unstable | Recovery | Completion | Failure | Completion |
+| Failure | Recovery | Unstable | Completion | Completion |
+| Other, with no prior success, failure or unstable result | Completion | Unstable | Failure | Completion |
+
+Running builds never replace completed history. An abort or other completion preserves the last success, failure or unstable result for the next transition. For example, **unstable → aborted → success** produces a completion and then a recovery. Workbench uses the latest observed completion even when a newer build is running, ignores repeated observations of the same run, and does not backfill every build that finished between polls.
+
+#### Example configurations
+
+- **Status changes:** set `jenkinsWorkbench.watchNotifications.completion` to `false` to keep failure-entry and recovery alerts without routine completion alerts. Set `jenkinsWorkbench.watchNotifications.unstable` to `true` for unstable transitions too.
+- **Failure-only build alerts:** set `completion`, `unstable` and `recovery` to `false` under `jenkinsWorkbench.watchNotifications`. Repeated failed builds remain quiet while completion alerts are disabled. Pending-input and watch-error alerts have separate controls.
 - **Do not disturb:** set `jenkinsWorkbench.watchNotifications.enabled` to `false` to mute all job-watch alerts.
 
 Muting affects notification display only. Polling, saved watch status, pending-input tracking, and tree updates continue. Muted events are discarded: re-enabling notifications does not replay them or announce a pending input that has not changed. Disabling a failure or recovery alert does not replace it with a completion alert.
@@ -649,6 +704,15 @@ Custom matchers support one pattern or an ordered multiline pattern array with t
 | `jenkinsWorkbench.jobSearchBackoffBaseMs` | 200 | Base delay for transient error backoff. |
 | `jenkinsWorkbench.jobSearchBackoffMaxMs` | 2000 | Maximum delay for adaptive backoff. |
 | `jenkinsWorkbench.jobSearchMaxRetries` | 2 | Retries for transient errors (429/5xx). |
+
+### Git Commit Search
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `jenkinsWorkbench.commitSearch.maxJobs` | 50 | Maximum number of jobs to search (1–500). |
+| `jenkinsWorkbench.commitSearch.maxBuildsPerJob` | 500 | Maximum number of recent builds per job (1–5,000). |
+| `jenkinsWorkbench.commitSearch.maxRequests` | 100 | Shared limit for manual target discovery, folder reads and history pages, including retries and redirects (1–500). |
+| `jenkinsWorkbench.commitSearch.timeoutSeconds` | 60 | Time limit in seconds for target discovery and for the history search (1–300). Partial matches remain available. |
 
 ### Tree Views
 
@@ -824,6 +888,7 @@ Workspace-only data in other workspaces is moved the next time the extension act
 
 | Command | Description |
 |---------|-------------|
+| `Jenkins: Find Build by Git Commit` | [Search build history](#find-build-by-git-commit) for a full or abbreviated Git SHA |
 | `Jenkins: Go to Job...` | Search and navigate to any job |
 | `Jenkins: Open Build by URL or Number...` | Open [Build Details](#open-and-share-builds) from a Jenkins URL, Workbench link, or build number |
 | `Jenkins: Open Build by Number...` | Enter a build number from a job or pipeline's context menu |
@@ -912,6 +977,7 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 | Command | Description |
 |---------|-------------|
 | `Jenkins: Watch Job` | Select one or more jobs to watch for status changes |
+| `Jenkins: Configure Watch Notifications...` | Choose [notification categories or a mute](#watch-notifications) for one or more watched jobs |
 | `Jenkins: Unwatch Job` | Choose stored watches to remove without loading the Jenkins job index |
 
 ### Jenkinsfile Commands
@@ -945,6 +1011,18 @@ Jenkins permissions still apply: label changes require **Agent/Configure**; crea
 ### Masked Build Parameters
 
 If an ordinary parameter is masked, check the [parameter filters](#build-tooltips), job read permissions and whether the current job still defines the parameter with a compatible type. Refresh after restoring access. If Jenkins supplies insufficient type information, the value stays masked.
+
+### Incomplete Git Commit Search
+
+Use a full SHA and select the narrowest job or branch available. On a large server, discovering jobs can consume the request limit before history loads. Try a linked branch or increase the relevant [search limit](#git-commit-search). If access expired, run **Jenkins: Sign In to Environment** and retry. Search skips browser sign-in prompts. Jenkins may have discarded the run or omitted Git metadata. A changelog entry alone cannot confirm which revision ran.
+
+### Missing or Paused Follows
+
+Reopen the original workspace and check **Jenkins: Show Followed Builds** and `jenkinsWorkbench.persistFollowedBuilds`. Sign in again if needed. If the controller changed or the run identity conflicts, verify the job and build in Jenkins before stopping the old follow and following the correct run. Workbench stops tracking deleted builds and expired queue items it cannot associate with a run.
+
+### Watched Job Is Unavailable
+
+Check the job URL and permissions. Jenkins can return HTTP 404 for a job you temporarily cannot read. Run **Jenkins: Test Connection / Environment Diagnostics** and sign in again if needed. Restoring access lets polling resume automatically. Use **Unwatch Job** for a permanently removed job. If the job updates silently, check the master switch and the row’s mute and category settings.
 
 ### Historical Build Selection
 
@@ -1063,7 +1141,12 @@ See the [contributor guide](CONTRIBUTING.md) for development setup, local Jenkin
 
 ### Manual Testing Checklist
 
-Use the [manual testing checklist](CONTRIBUTING.md#manual-testing-checklist) to verify workflows in the Extension Development Host.
+Use the [manual testing checklist](CONTRIBUTING.md#manual-testing-checklist) to verify workflows in the Extension Development Host. Also check these monitoring workflows on a test controller.
+
+- Watch two branches, expand **Watched**, configure both, mute one and verify status and pending inputs still update. Restore permissions after a 404 and check the watch recovers with its preferences.
+- Check success → unstable → unstable → failure → success against the [transition table](#watch-result-transitions), including an overlapping run.
+- Follow a queued item and a running build. Reload, then reopen after completion and check each notification appears once. Verify **Stop Following** leaves Jenkins work running.
+- Search a known PR source and merge SHA, test an ambiguous prefix, stop a broad search and inspect a partial result.
 
 ## License
 

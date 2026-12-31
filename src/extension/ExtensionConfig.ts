@@ -57,6 +57,7 @@ export function getWatchErrorThreshold(config: vscode.WorkspaceConfiguration): n
 
 export interface WatchNotificationOptions {
   enabled: boolean;
+  unstable: boolean;
   failure: boolean;
   recovery: boolean;
   completion: boolean;
@@ -72,14 +73,16 @@ export function getWatchNotificationOptions(
     return typeof value === "boolean" ? value : fallback;
   };
   const defaults = definitions.DEFAULT_WATCH_NOTIFICATION_OPTIONS;
+  const completion = readBoolean(
+    definitions.CONFIG_KEYS.watchNotificationsCompletion,
+    defaults.completion
+  );
   return {
+    unstable: readBoolean(definitions.CONFIG_KEYS.watchNotificationsUnstable, completion),
     enabled: readBoolean(definitions.CONFIG_KEYS.watchNotificationsEnabled, defaults.enabled),
     failure: readBoolean(definitions.CONFIG_KEYS.watchNotificationsFailure, defaults.failure),
     recovery: readBoolean(definitions.CONFIG_KEYS.watchNotificationsRecovery, defaults.recovery),
-    completion: readBoolean(
-      definitions.CONFIG_KEYS.watchNotificationsCompletion,
-      defaults.completion
-    ),
+    completion,
     pendingInput: readBoolean(
       definitions.CONFIG_KEYS.watchNotificationsPendingInput,
       defaults.pendingInput
@@ -98,6 +101,34 @@ export function getQueuePollIntervalSeconds(config: vscode.WorkspaceConfiguratio
     definitions.DEFAULT_QUEUE_POLL_INTERVAL_SECONDS
   );
   return Math.max(definitions.MIN_QUEUE_POLL_INTERVAL_SECONDS, pollIntervalSeconds);
+}
+
+export function getCommitSearchLimits(config = getExtensionConfiguration()) {
+  const keys = definitions.CONFIG_KEYS;
+  return {
+    maxJobs: getClampedIntegerConfigValue(config, keys.commitSearchMaxJobs, 50, 1, 500),
+    maxBuildsPerJob: getClampedIntegerConfigValue(
+      config,
+      keys.commitSearchMaxBuildsPerJob,
+      500,
+      1,
+      5000
+    ),
+    maxRequests: getClampedIntegerConfigValue(config, keys.commitSearchMaxRequests, 100, 1, 500),
+    timeoutSeconds: getClampedIntegerConfigValue(
+      config,
+      keys.commitSearchTimeoutSeconds,
+      60,
+      1,
+      300
+    )
+  };
+}
+
+export function getPersistFollowedBuilds(
+  config: vscode.WorkspaceConfiguration = getExtensionConfiguration()
+): boolean {
+  return config.get<unknown>(definitions.CONFIG_KEYS.persistFollowedBuilds) !== false;
 }
 
 export function getFollowTriggeredBuilds(config: vscode.WorkspaceConfiguration): boolean {

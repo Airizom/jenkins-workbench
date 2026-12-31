@@ -5882,3 +5882,1907 @@ describe("queue and build subscriptions", () => {
     }
   );
 });
+
+const { JenkinsFollowStore } = await import("../src/storage/JenkinsFollowStore");
+const { createExtensionContext } = await import("./helpers/storageMocks");
+
+describe("persistent build follows", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    window.showInformationMessage.mockImplementation(async () => undefined);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  function savedHarness(maxConsecutiveErrors = 5) {
+    const store = new JenkinsFollowStore(createExtensionContext().workspaceState);
+    const environments = {
+      listEnvironmentsWithScope: vi.fn(async () => [
+        { ...environment, id: environment.environmentId }
+      ]),
+      getSignInRequirement: vi.fn(async (): Promise<"none" | "credentials"> => "none")
+    };
+    const enabled = vi.fn(() => true);
+    const { actions, getBuildDetails, getQueueItem, tracker } = createHarness([]);
+    tracker.dispose();
+    const getBuildsForJob = vi.fn<
+      import("../src/jenkins/JenkinsDataService").JenkinsDataService["getBuildsForJob"]
+    >(async () => []);
+    const create = () =>
+      new BuildCompletionTracker({ getBuildDetails, getQueueItem, getBuildsForJob }, actions, {
+        maxConsecutiveErrors,
+        persistence: { store, environments, enabled }
+      });
+    return {
+      store,
+      create,
+      enabled,
+      environments,
+      actions,
+      getBuildDetails,
+      getQueueItem,
+      getBuildsForJob
+    };
+  }
+
+  it.each(["os=linux", "group$module"])(
+    "retains project child queue identity for %s",
+    async (child) => {
+      const { store, create } = savedHarness();
+      const tracker = create();
+      const taskUrl = `${environment.url}job/app/${child}/`;
+      tracker.followQueueItem({ environment, queueId: 33, taskUrl, label: "child" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(decodeURIComponent(store.list()[0]?.jobUrl ?? "")).toBe(taskUrl);
+      tracker.dispose();
+    }
+  );
+  it.each(["save", "retire"])(
+    "delivers a verified notification after a failed %s write",
+    async (when) => {
+      const { store, create, getBuildDetails } = savedHarness();
+      const tracker = create();
+      const replace = vi.spyOn(store, "replace");
+      const build = { ...createBuild(5, "app"), queueId: 19 };
+      if (when === "save") replace.mockRejectedValueOnce(new Error("offline"));
+      tracker.follow(build);
+      await vi.advanceTimersByTimeAsync(0);
+      tracker.pruneChangedControllers();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tracker.count).toBe(1);
+      if (when === "retire") replace.mockRejectedValueOnce(new Error("offline"));
+      getBuildDetails.mockResolvedValue({
+        number: 5,
+        url: build.buildUrl,
+        queueId: 19,
+        result: "SUCCESS",
+        building: false
+      });
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      tracker.dispose();
+    }
+  );
+
+  it.each([undefined, 123])(
+    "does not identify a new submission from a changed controller before verifying timestamp %s",
+    async (timestamp) => {
+      const { store, create, environments, getBuildDetails } = savedHarness();
+      const tracker = create();
+      tracker.follow({ ...createBuild(12, "app"), queueId: 77, timestamp });
+      await vi.advanceTimersByTimeAsync(0);
+      const url = "https://new.example/";
+      const next = { ...environment, url };
+      environments.listEnvironmentsWithScope.mockResolvedValue([
+        { ...next, id: environment.environmentId }
+      ]);
+      getBuildDetails.mockResolvedValue({
+        url: `${url}job/app/12/`,
+        number: 12,
+        queueId: 77,
+        timestamp: 456,
+        building: true
+      });
+      await store.rebaseFollowUrls(
+        environment.scope,
+        environment.environmentId,
+        [environment.url],
+        url
+      );
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(tracker.count).toBe(1);
+      expect(tracker.isFollowingQueueItem(next, 77)).toBe(false);
+      const submission = tracker.beginSubmittedQueueDiscovery(next, 77, `${url}job/app/`);
+      const seen = vi.fn();
+      submission.observations?.whenIdentified.then(seen);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen).not.toHaveBeenCalled();
+      submission.observations?.observe({
+        id: 77,
+        executable: { number: 13, url: `${url}job/app/13/` }
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen).toHaveBeenCalledWith(
+        expect.objectContaining({ build: expect.objectContaining({ buildNumber: 13 }) })
+      );
+      submission.finish();
+      tracker.dispose();
+    }
+  );
+
+  it("recovers a live queue from its saved public job when Jenkins reports an internal task URL", async () => {
+    const { create, store, getQueueItem, getBuildsForJob, getBuildDetails } = savedHarness();
+    const tracker = create();
+    const job = `${environment.url}job/team/job/app/`;
+    const run = { url: `${job}5/`, number: 5, queueId: 23, timestamp: 100 };
+    getQueueItem.mockRejectedValue(new JenkinsRequestError("expired", 404));
+    getBuildsForJob.mockResolvedValue([run]);
+    getBuildDetails.mockResolvedValue({ ...run, building: false, result: "SUCCESS" });
+    tracker.followQueueItem({ ...queueItem(23), taskUrl: "http://internal/job/team/job/app/" });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(getBuildsForJob.mock.calls[0]?.[1]).toBe(job);
+    expect(store.list()).toEqual([]);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    tracker.dispose();
+  });
+
+  it("retires the last durable queue snapshot when the handoff save fails", async () => {
+    const { create, getBuildDetails, getQueueItem, store } = savedHarness();
+    const replace = vi.spyOn(store, "replace");
+    const url = `${environment.url}job/team/job/app/12/`;
+    getQueueItem.mockResolvedValue({ id: 23, executable: { number: 12, url } });
+    getBuildDetails.mockResolvedValue({
+      number: 12,
+      url,
+      queueId: 23,
+      building: false,
+      result: "SUCCESS"
+    });
+    // Simulate a new queued follow at rest, before Jenkins dispatches it.
+    await store.replace([], {
+      environment,
+      id: "queue",
+      queueId: 23,
+      jobUrl: `${environment.url}job/team/job/app/`
+    });
+    replace.mockRejectedValueOnce(new Error("temporary storage failure"));
+    window.showInformationMessage.mockClear();
+    const restored = create();
+    await restored.restore();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(store.list()).toEqual([]);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    restored.dispose();
+    const reopened = create();
+    await reopened.restore();
+    expect(reopened.count).toBe(0);
+    reopened.dispose();
+  });
+
+  it.each(["missing", "new"])(
+    "deduplicates the %s queue ID in a panel result during restore",
+    async (mode) => {
+      const { create, getBuildDetails, store } = savedHarness();
+      const build = { ...createBuild(12, "app"), timestamp: 123 };
+      const first = create();
+      first.follow({ ...build, queueId: mode === "missing" ? 19 : undefined });
+      await vi.advanceTimersByTimeAsync(0);
+      first.dispose();
+      const restored = create();
+      await restored.restore();
+      const notice = { ...build, result: "SUCCESS", queueId: mode === "missing" ? undefined : 19 };
+      getBuildDetails.mockResolvedValue({
+        url: build.buildUrl,
+        number: 12,
+        queueId: 19,
+        timestamp: 123,
+        building: false,
+        result: "SUCCESS"
+      });
+      const decision = await restored.claimPanelCompletion({ notice });
+      if (decision.disposition === "panel") restored.recordPanelCompletion(notice, decision);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(
+        window.showInformationMessage.mock.calls.length + Number(decision.disposition === "panel")
+      ).toBe(1);
+      expect(store.list()).toEqual([]);
+      expect(restored.count).toBe(0);
+      restored.dispose();
+      const reopened = create();
+      await reopened.restore();
+      expect(reopened.count).toBe(0);
+      reopened.dispose();
+    }
+  );
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, false],
+    [false, true]
+  ])(
+    "reserves restored builds privately (matches=%s, rebased=%s)",
+    async (matches, controllerChanged) => {
+      const { create, getQueueItem, getBuildDetails, store } = savedHarness();
+      const tracker = create();
+      const url = `${environment.url}job/app/12/`;
+      await store.replace([], {
+        id: "prior",
+        environment,
+        buildNumber: 12,
+        buildUrl: url,
+        controllerChanged,
+        timestamp: 100
+      });
+      getBuildDetails.mockResolvedValue({
+        url,
+        number: 12,
+        timestamp: matches ? 100 : 200,
+        queueId: 22,
+        building: false,
+        result: "SUCCESS"
+      });
+      await tracker.restore();
+      expect(tracker.isFollowingBuild(environment, url)).toBe(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      if (!matches) {
+        expect(tracker.count).toBe(1);
+        getQueueItem.mockResolvedValue({ id: 22, executable: { number: 12, url } });
+        tracker.followQueueItem({
+          environment,
+          queueId: 22,
+          label: "app",
+          taskUrl: `${environment.url}job/app/`
+        });
+        await vi.advanceTimersByTimeAsync(30000);
+      }
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list().map((record) => record.id)).toEqual(matches ? [] : ["prior"]);
+      tracker.dispose();
+    }
+  );
+
+  it.each([true, false])(
+    "isolates a replacement after successful restore (poll first=%s)",
+    async (pollFirst) => {
+      const { create, getQueueItem, getBuildDetails, store } = savedHarness();
+      const tracker = create();
+      const url = `${environment.url}job/app/12/`;
+      await store.replace([], {
+        id: "prior",
+        environment,
+        buildNumber: 12,
+        buildUrl: url,
+        timestamp: 100
+      });
+      getBuildDetails
+        .mockResolvedValueOnce({
+          url,
+          number: 12,
+          timestamp: 100,
+          building: true
+        })
+        .mockResolvedValue({
+          url,
+          number: 12,
+          timestamp: 200,
+          queueId: 22,
+          building: false,
+          result: "SUCCESS"
+        });
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tracker.isFollowingBuild(environment, url)).toBe(true);
+      if (pollFirst) {
+        await vi.advanceTimersByTimeAsync(30000);
+        expect(tracker.isFollowingBuild(environment, url)).toBe(false);
+      }
+      getQueueItem.mockResolvedValue({ id: 22, executable: { number: 12, url } });
+      expect(
+        tracker.followQueueItem({
+          environment,
+          queueId: 22,
+          label: "app",
+          taskUrl: `${environment.url}job/app/`
+        })
+      ).toBe(true);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list().map((record) => record.id)).toEqual(["prior"]);
+      expect(tracker.count).toBe(1);
+      tracker.dispose();
+    }
+  );
+
+  it("subscribes to a replacement from Notify When Finished before the old follow polls again", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const build = createBuild(12, "app");
+    const url = build.buildUrl;
+    await store.replace([], { ...build, id: "old", timestamp: 100 });
+    getBuildDetails
+      .mockResolvedValueOnce({ url, number: 12, timestamp: 100, building: true })
+      .mockResolvedValueOnce({ url, number: 12, timestamp: 200, queueId: 22, building: true })
+      .mockResolvedValue({
+        url,
+        number: 12,
+        timestamp: 200,
+        queueId: 22,
+        building: false,
+        result: "SUCCESS"
+      });
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await tracker.followStartedBuild({ ...build, queueId: 22 })).toBe("following");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list().map((r) => [r.timestamp, r.queueId])).toEqual([
+      [100, undefined],
+      [200, 22]
+    ]);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list().map((r) => r.id)).toEqual(["old"]);
+    tracker.dispose();
+  });
+
+  it.each([100, 200])(
+    "verifies a new cause-based timestamp before reusing a restored owner (served %s)",
+    async (served) => {
+      const { store, create, getBuildDetails } = savedHarness();
+      const build = createBuild(12, "app");
+      const url = build.buildUrl;
+      await store.replace([], { ...build, id: "old", timestamp: 100 });
+      getBuildDetails
+        .mockResolvedValueOnce({ url, number: 12, timestamp: 100, building: true })
+        .mockResolvedValueOnce({ url, number: 12, timestamp: served, building: true })
+        .mockResolvedValue({ url, number: 12, timestamp: 200, building: false, result: "SUCCESS" });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1000);
+      if (served !== 200) {
+        expect(await tracker.followStartedBuild({ ...build, timestamp: 200 })).toBe("unidentified");
+        expect(store.list().map((r) => r.timestamp)).toEqual([100]);
+        tracker.dispose();
+        return;
+      }
+      expect(await tracker.followStartedBuild({ ...build, timestamp: 200 })).toBe("following");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.list().map((r) => r.timestamp)).toEqual([100, 200]);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list().map((r) => r.id)).toEqual(["old"]);
+      tracker.dispose();
+    }
+  );
+
+  it("stops the private build selected by the panel even when another job owns its old queue ID", async () => {
+    const { store, create } = savedHarness();
+    const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+    await store.replace([], { ...build, id: "old" });
+    const tracker = create();
+    await tracker.restore();
+    expect(
+      tracker.followQueueItem({ ...queueItem(11), taskUrl: "https://jenkins.example/job/other/" })
+    ).toBe(true);
+    expect(tracker.getObservedBuildState(build)).toBe("following");
+    tracker.stopFollowingObservedBuild(build);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toMatchObject([
+      { jobUrl: "https://jenkins.example/job/other/", queueId: 11 }
+    ]);
+    expect(tracker.isFollowingQueueItem(environment, 11)).toBe(true);
+    tracker.dispose();
+  });
+
+  it("deduplicates a partial panel observation while verifying a rebased run", async () => {
+    const { create, store, getBuildDetails } = savedHarness();
+    const run = { ...createBuild(12, "app"), timestamp: 100 };
+    await store.replace([], { ...run, id: "prior", queueId: 19, controllerChanged: true });
+    const tracker = create();
+    let release!: () => void;
+    getBuildDetails.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return {
+        number: 12,
+        url: run.buildUrl,
+        timestamp: 100,
+        queueId: 19,
+        building: false,
+        result: "SUCCESS"
+      };
+    });
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    const notice = { ...run, result: "SUCCESS" };
+    const decision = await tracker.claimPanelCompletion({ notice });
+    expect(decision).toMatchObject({ disposition: "panel", verification: "inconclusive" });
+    tracker.recordPanelCompletion(notice, decision);
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(window.showInformationMessage).not.toHaveBeenCalled();
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it.each([100, 200])(
+    "matches an inconclusive panel receipt against the verified timestamp %s",
+    async (timestamp) => {
+      const { create, store, getBuildDetails } = savedHarness();
+      const run = createBuild(12, "app");
+      await store.replace([], { ...run, id: "prior", queueId: 11 });
+      const tracker = create();
+      getBuildDetails.mockResolvedValue({
+        number: 12,
+        url: run.buildUrl,
+        timestamp,
+        queueId: 11,
+        building: false,
+        result: "SUCCESS"
+      });
+      await tracker.restore();
+      const notice = { ...run, timestamp: 100, result: "SUCCESS" };
+      const decision = await tracker.claimPanelCompletion({ notice });
+      expect(decision).toMatchObject({ disposition: "panel", verification: "inconclusive" });
+      tracker.recordPanelCompletion(notice, decision);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(timestamp === 100 ? 0 : 1);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each(["auth", "mismatched URL", "number only", "before enqueue"])(
+    "preserves a restored queue on fallback %s",
+    async (mode) => {
+      const { create, store, getBuildDetails, getQueueItem } = savedHarness();
+      const jobUrl = `${environment.url}job/team/job/app/`;
+      const advertised = `${environment.url}jenkins/job/team/job/app/13/`;
+      await store.replace([], {
+        id: "queue",
+        environment,
+        queueId: 17,
+        jobUrl,
+        inQueueSince: mode === "before enqueue" ? 200 : undefined
+      });
+      const tracker = create();
+      getQueueItem.mockResolvedValue({
+        id: 17,
+        task: { url: jobUrl },
+        executable: { number: 13, url: advertised }
+      });
+      let fixed = false;
+      getBuildDetails.mockImplementation(async (_, url) => {
+        if (url === advertised) throw new JenkinsRequestError("prefix", 404);
+        if (!fixed && mode === "auth") throw new JenkinsRequestError("forbidden", 403);
+        return {
+          number: 13,
+          timestamp: fixed ? 300 : 100,
+          url: fixed || mode === "before enqueue" ? url : `${environment.url}job/other/13/`,
+          queueId: 17,
+          building: false,
+          result: "SUCCESS"
+        };
+      });
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(getBuildDetails).toHaveBeenCalledTimes(2);
+      expect(window.showInformationMessage).not.toHaveBeenCalled();
+      expect(store.list()).toHaveLength(1);
+      if (mode === "before enqueue")
+        expect(tracker.isFollowingQueueItem(environment, 17)).toBe(false);
+      fixed = true;
+      if (mode === "number only")
+        getQueueItem.mockResolvedValue({ id: 17, executable: { number: 13 } });
+      tracker.pruneChangedControllers();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it("keeps the confirmed fallback timestamp over an immediate restart and rebase", async () => {
+    const { create, store, getBuildDetails, getQueueItem, environments } = savedHarness();
+    const jobUrl = `${environment.url}job/team/job/app/`;
+    const advertised = `${environment.url}jenkins/job/team/job/app/13/`;
+    await store.replace([], { id: "queue", environment, queueId: 17, jobUrl });
+    const tracker = create();
+    getQueueItem.mockResolvedValue({
+      id: 17,
+      task: { url: jobUrl },
+      executable: { number: 13, url: advertised }
+    });
+    getBuildDetails.mockImplementation(async (_, url) => {
+      if (url === advertised) throw new JenkinsRequestError("prefix", 404);
+      return { number: 13, url, queueId: 17, timestamp: 888, building: true };
+    });
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    tracker.dispose();
+    expect(store.list()).toMatchObject([{ buildNumber: 13, timestamp: 888, queueId: 17 }]);
+    const url = "https://new.example/";
+    await store.rebaseFollowUrls(
+      environment.scope,
+      environment.environmentId,
+      [environment.url],
+      url
+    );
+    environments.listEnvironmentsWithScope.mockResolvedValue([
+      { ...environment, id: environment.environmentId, url }
+    ]);
+    getBuildDetails.mockResolvedValue({
+      number: 13,
+      url: `${url}job/team/job/app/13/`,
+      queueId: 17,
+      timestamp: 888,
+      building: false,
+      result: "SUCCESS"
+    });
+    const next = create();
+    await next.restore();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list()).toEqual([]);
+    next.dispose();
+  });
+
+  it("preserves a single private paused follow through persistence changes", async () => {
+    const { create, store, enabled } = savedHarness();
+    await store.replace([], { id: "prior", environment, queueId: 77, controllerChanged: true });
+    const tracker = create();
+    await tracker.restore();
+    enabled.mockReturnValue(false);
+    tracker.updatePersistence();
+    enabled.mockReturnValue(true);
+    tracker.updatePersistence();
+    tracker.pruneChangedControllers();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tracker.count).toBe(1);
+    expect(store.list().map((record) => record.id)).toEqual(["prior"]);
+    const stop = tracker.showFollowedBuilds(true);
+    picker.select(0);
+    await stop;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toEqual([]);
+    expect(tracker.count).toBe(0);
+    tracker.dispose();
+  });
+
+  it.each([
+    "live",
+    "restored",
+    "live auth",
+    "restored auth",
+    "live auth partial",
+    "restored auth partial"
+  ])("settles a %s saved follow from the panel during a polling pause", async (mode) => {
+    const { store, create, getBuildDetails } = savedHarness(1);
+    const build = { ...createBuild(5, "app"), queueId: 19, timestamp: 100 };
+    const tracker = create();
+    if (mode.startsWith("live")) tracker.follow(build);
+    else {
+      await store.replace([], { ...build, id: "saved" });
+      await tracker.restore();
+    }
+    if (mode.startsWith("restored auth"))
+      getBuildDetails.mockResolvedValueOnce({
+        number: 5,
+        url: build.buildUrl,
+        queueId: 19,
+        timestamp: 100,
+        building: true
+      });
+    getBuildDetails
+      .mockRejectedValueOnce(new JenkinsRequestError("busy", mode.includes("auth") ? 403 : 503))
+      .mockResolvedValue({
+        number: 5,
+        queueId: 19,
+        timestamp: 100,
+        url: build.buildUrl,
+        result: "SUCCESS",
+        building: false
+      });
+    await vi.advanceTimersByTimeAsync(11000);
+    if (mode.includes("auth")) tracker.pruneChangedControllers();
+    const notice = {
+      ...build,
+      queueId: mode.includes("partial") ? undefined : 19,
+      result: "SUCCESS"
+    };
+    const decision = await tracker.claimPanelCompletion({ notice });
+    if (decision.disposition === "panel") tracker.recordPanelCompletion(notice, decision);
+    if (mode.includes("auth"))
+      expect(getBuildDetails).toHaveBeenCalledTimes(mode.startsWith("restored") ? 2 : 1);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(
+      window.showInformationMessage.mock.calls.length + Number(decision.disposition === "panel")
+    ).toBe(1);
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it.each([11, 22])(
+    "routes a delayed panel completion to the private owner beside live queue %s",
+    async (queueId) => {
+      const { store, create, getBuildDetails } = savedHarness();
+      const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+      const replacement = { ...build, queueId, timestamp: 200 };
+      await store.replace([], { ...build, id: "old" });
+      getBuildDetails.mockResolvedValue({
+        number: 12,
+        url: build.buildUrl,
+        queueId,
+        timestamp: 200,
+        result: "SUCCESS",
+        building: false
+      });
+      const tracker = create();
+      await tracker.restore();
+      expect(tracker.followObservedBuild(replacement)).toBe("following");
+      const notice = { ...build, result: "SUCCESS" };
+      tracker.observeBuildIdentity(notice, false);
+      const claim = await tracker.claimPanelCompletion({ notice, subscribersOnly: true });
+      expect(claim.disposition).toBe("tracker");
+      await tracker.claimPanelCompletion({ notice, previouslyDelivered: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list().map((r) => r.timestamp)).toEqual([200]);
+      expect(tracker.getObservedBuildState(replacement)).toBe("following");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each(["terminal", "running", "same queue ID"])(
+    "preserves a private %s result when a replacement owns the URL",
+    async (mode) => {
+      const { store, create, getBuildDetails } = savedHarness();
+      const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+      const replacement = { ...build, queueId: mode === "same queue ID" ? 11 : 22, timestamp: 200 };
+      const run = { number: 12, url: build.buildUrl, queueId: 11, timestamp: 100 };
+      await store.replace([], { ...build, id: "old" });
+      let release!: () => void;
+      getBuildDetails
+        .mockImplementationOnce(async () => {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return {
+            ...run,
+            building: mode === "running",
+            result: mode === "running" ? undefined : "SUCCESS"
+          };
+        })
+        .mockResolvedValue({
+          ...run,
+          queueId: replacement.queueId,
+          timestamp: 200,
+          result: "SUCCESS",
+          building: false
+        });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(tracker.followObservedBuild(replacement)).toBe("following");
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(mode === "running" ? 0 : 1);
+      expect(store.list().map((r) => r.timestamp)).toEqual(mode === "running" ? [100, 200] : [200]);
+      expect(tracker.getObservedBuildState(replacement)).toBe("following");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(mode === "running" ? 1 : 2);
+      expect(store.list().map((r) => r.timestamp)).toEqual(mode === "running" ? [100] : []);
+      tracker.dispose();
+    }
+  );
+
+  it.each([true, false])(
+    "settles a delayed private completion after a queue assigns the same URL (same=%s)",
+    async (same) => {
+      const { store, create, getQueueItem, getBuildDetails } = savedHarness();
+      const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+      const run = {
+        number: 12,
+        url: build.buildUrl,
+        queueId: 11,
+        timestamp: 100,
+        building: false,
+        result: "SUCCESS"
+      };
+      await store.replace([], { ...build, id: "old" });
+      let release!: () => void;
+      getBuildDetails
+        .mockImplementationOnce(async () => {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return run;
+        })
+        .mockResolvedValue({ ...run, timestamp: same ? 100 : 200 });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1100);
+      const taskUrl = `${environment.url}job/app/`;
+      getQueueItem.mockResolvedValue({ id: 11, task: { url: taskUrl }, executable: run });
+      expect(tracker.followQueueItem({ ...queueItem(11), taskUrl })).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      release();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(same ? 1 : 2);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each([
+    [100, "public"],
+    [200, "public"],
+    [300, "public"],
+    [100, "proxy"],
+    [100, "expired proxy"],
+    [200, "proxy"]
+  ] as const)(
+    "checks a committed panel receipt after a live queue sign-in pause (verified timestamp %s, %s)",
+    async (timestamp, mode) => {
+      const { create, store, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+      const tracker = create();
+      const taskUrl = mode === "public" ? `${environment.url}job/app/` : "http://internal/job/app/";
+      const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+      const run = { number: 12, url: build.buildUrl, queueId: 11, timestamp };
+      getQueueItem
+        .mockRejectedValueOnce(new JenkinsRequestError("forbidden", 403))
+        .mockResolvedValue({ id: 11, task: { url: taskUrl }, executable: run });
+      if (mode === "expired proxy") {
+        getQueueItem.mockRejectedValue(new JenkinsRequestError("gone", 404));
+        getBuildsForJob.mockResolvedValue([run]);
+      }
+      getBuildDetails.mockResolvedValue({ ...run, building: false, result: "SUCCESS" });
+      tracker.followQueueItem({ ...queueItem(11), taskUrl, inQueueSince: 50 });
+      await vi.advanceTimersByTimeAsync(1000);
+      tracker.observeRunningBuild(build, true);
+      const notice = { ...build, result: "SUCCESS" };
+      const decision = await tracker.claimPanelCompletion({ notice });
+      expect(decision.disposition).toBe("panel");
+      tracker.recordPanelCompletion(notice, decision);
+      if (timestamp === 300) {
+        tracker.recordPanelCompletion({ ...notice, timestamp: 300 });
+        tracker.recordPanelCompletion(notice);
+      }
+      expect(getBuildDetails).not.toHaveBeenCalled();
+      tracker.pruneChangedControllers();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(getBuildDetails).toHaveBeenCalled();
+      expect(store.list()).toEqual([]);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(timestamp === 200 ? 1 : 0);
+      tracker.dispose();
+    }
+  );
+
+  it("uses a panel receipt during a transient retry", async () => {
+    const { store, create, getBuildDetails } = savedHarness(1);
+    const build = { ...createBuild(5, "app"), queueId: 19 };
+    const first = create();
+    first.follow(build);
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = create();
+    getBuildDetails.mockRejectedValueOnce(new JenkinsRequestError("busy", 503));
+    await second.restore();
+    await vi.advanceTimersByTimeAsync(1100);
+    const decision = await second.claimPanelCompletion({ notice: { ...build, result: "SUCCESS" } });
+    expect(decision.disposition).toBe("tracker");
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(store.list()).toEqual([]);
+    expect(getBuildDetails).toHaveBeenCalledTimes(1);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    second.dispose();
+  });
+
+  it("does not accept a live expired queue candidate with conflicting run evidence", async () => {
+    const { create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+    const tracker = create();
+    const url = `${environment.url}job/team/job/app/5/`;
+    getQueueItem.mockRejectedValue(new JenkinsRequestError("expired", 404));
+    getBuildsForJob.mockResolvedValue([{ number: 5, url, queueId: 23, timestamp: 100 }]);
+    getBuildDetails.mockResolvedValue({
+      number: 5,
+      url,
+      timestamp: 200,
+      building: false,
+      result: "SUCCESS"
+    });
+    tracker.followQueueItem(queueItem(23));
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(getBuildDetails).toHaveBeenCalled();
+    expect(window.showInformationMessage).not.toHaveBeenCalled();
+    tracker.dispose();
+  });
+
+  it.each(["proxy", "fallback"])(
+    "resolves the restored %s queue using the saved job",
+    async (mode) => {
+      const { create, store, getBuildDetails, getQueueItem } = savedHarness();
+      const queue = queueItem(17);
+      const first = create();
+      first.followQueueItem(queue);
+      first.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      const second = create();
+      const task = {
+        name: "app",
+        url: mode === "proxy" ? "http://internal/job/team/job/app/" : queue.taskUrl
+      };
+      const advertised = `${environment.url}jenkins/job/team/job/app/13/`;
+      const url = `${environment.url}${queue.taskUrl}13/`;
+      getQueueItem.mockResolvedValueOnce({ id: 17, task }).mockResolvedValue({
+        id: 17,
+        task,
+        executable: { number: 13, url: mode === "proxy" ? url : advertised }
+      });
+      getBuildDetails.mockImplementation(async (_, endpoint) => {
+        if (endpoint === advertised) throw new JenkinsRequestError("prefix", 404);
+        return { number: 13, url, queueId: 17, building: false, result: "SUCCESS" };
+      });
+      await second.restore();
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(getBuildDetails.mock.calls.at(-1)?.[1]).toBe(url);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list()).toEqual([]);
+      second.dispose();
+    }
+  );
+
+  it("hydrates without requests and removes an offline completion before delivering once", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const build = { ...createBuild(8, "app"), queueId: 23 };
+    const first = create();
+    first.follow(build);
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toMatchObject([{ buildNumber: 8, queueId: 23 }]);
+    const second = create();
+    await second.restore();
+    expect(second.count).toBe(1);
+    expect(second.follow(build)).toBe("already-following");
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    getBuildDetails.mockResolvedValue({
+      number: 8,
+      url: build.buildUrl,
+      queueId: 23,
+      building: false,
+      result: "SUCCESS"
+    });
+    let storedAtDelivery: unknown;
+    window.showInformationMessage.mockImplementation(async () => {
+      storedAtDelivery = store.list();
+      return undefined;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(storedAtDelivery).toEqual([]);
+    expect(second.count).toBe(0);
+    second.dispose();
+    const third = create();
+    await third.restore();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getBuildDetails).toHaveBeenCalledTimes(1);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    third.dispose();
+  });
+
+  it.each([true, false])(
+    "recovers a queued subscription, including expired items (%s)",
+    async (expired) => {
+      const { store, create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+      const build = { ...createBuild(5, "app"), queueId: 23 };
+      const first = create();
+      first.followQueueItem({
+        environment,
+        queueId: 23,
+        label: "app",
+        taskUrl: "https://jenkins.example/job/app/"
+      });
+      first.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.list()).toMatchObject([
+        { queueId: 23, jobUrl: "https://jenkins.example/job/app/" }
+      ]);
+      if (expired) {
+        getQueueItem.mockRejectedValue(new JenkinsRequestError("expired", 404));
+        getBuildsForJob
+          .mockResolvedValueOnce(
+            Array.from({ length: 100 }, (_, i) => ({ number: 105 - i, url: "", queueId: 1000 + i }))
+          )
+          .mockResolvedValueOnce([{ number: 5, queueId: 23, url: build.buildUrl }]);
+      } else
+        getQueueItem.mockResolvedValue({ id: 23, executable: { number: 5, url: build.buildUrl } });
+      getBuildDetails.mockResolvedValue({
+        number: 5,
+        queueId: 23,
+        url: build.buildUrl,
+        building: true
+      });
+      const second = create();
+      await second.restore();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(getBuildsForJob).toHaveBeenCalledTimes(expired ? 2 : 0);
+      expect(store.list()).toMatchObject([
+        { queueId: 23, buildNumber: 5, buildUrl: build.buildUrl }
+      ]);
+      expect(second.count).toBe(1);
+      second.dispose();
+      const third = create();
+      getBuildDetails.mockResolvedValue({
+        number: 5,
+        queueId: 23,
+        url: build.buildUrl,
+        building: false,
+        result: "SUCCESS"
+      });
+      await third.restore();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(store.list()).toEqual([]);
+      expect(getQueueItem).toHaveBeenCalledTimes(1);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      third.dispose();
+    }
+  );
+
+  it.each(["live", "restored", "queue"])(
+    "retries a stale credential failure after reconciliation (%s)",
+    async (mode) => {
+      const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+      const build = { ...createBuild(12, "app"), queueId: 11 };
+      const run = {
+        number: 12,
+        url: build.buildUrl,
+        queueId: 11,
+        building: false,
+        result: "SUCCESS"
+      };
+      const tracker = create();
+      let reject!: (error: Error) => void;
+      const stale = new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+      if (mode === "queue") {
+        const jobUrl = `${environment.url}job/app/`;
+        await store.replace([], { id: "queue", environment, jobUrl, queueId: 11 });
+        getQueueItem
+          .mockReturnValueOnce(stale)
+          .mockResolvedValue({ id: 11, task: { url: jobUrl }, executable: run });
+      } else {
+        getBuildDetails.mockReturnValueOnce(stale);
+        if (mode === "restored") await store.replace([], { ...build, id: "saved" });
+        else tracker.follow(build);
+      }
+      getBuildDetails.mockResolvedValue(run);
+      if (mode !== "live") await tracker.restore();
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(mode === "queue" ? getQueueItem : getBuildDetails).toHaveBeenCalledTimes(1);
+      tracker.pruneChangedControllers();
+      await vi.advanceTimersByTimeAsync(2000);
+      reject(new JenkinsRequestError("forbidden", 403));
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it("discards an undated queue receipt after Jenkins verifies the URL running", async () => {
+    const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    const build = { ...createBuild(12, "app"), queueId: 11 };
+    const run = { number: 12, url: build.buildUrl, queueId: 11, timestamp: 300 };
+    const pending = { id: 11, task: { url: jobUrl }, inQueueSince: 200 };
+    await store.replace([], { id: "queue", environment, jobUrl, queueId: 11, inQueueSince: 200 });
+    getQueueItem.mockResolvedValueOnce(pending).mockResolvedValue({ ...pending, executable: run });
+    getBuildDetails
+      .mockResolvedValueOnce({ ...run, building: true })
+      .mockResolvedValue({ ...run, building: false, result: "SUCCESS" });
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1100);
+    const notice = { ...build, result: "SUCCESS" };
+    const decision = await tracker.claimPanelCompletion({ notice });
+    expect(decision.disposition).toBe("panel");
+    tracker.recordPanelCompletion(notice, decision);
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(getBuildDetails).toHaveBeenCalledTimes(2);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it("ignores a numbered panel receipt for a replacement during a timestamp-only poll", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const build = { ...createBuild(12, "app"), timestamp: 100 };
+    const run = { number: 12, url: build.buildUrl, timestamp: 100 };
+    await store.replace([], { ...build, id: "prior" });
+    let release!: () => void;
+    getBuildDetails
+      .mockResolvedValueOnce({ ...run, building: true })
+      .mockImplementation(async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { ...run, building: false, result: "SUCCESS" };
+      });
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(12000);
+    const notice = { ...build, queueId: 22, timestamp: 200, result: "SUCCESS" };
+    const decision = await tracker.claimPanelCompletion({ notice });
+    expect(decision.disposition).toBe("panel");
+    tracker.recordPanelCompletion(notice, decision);
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it("keeps sign-in blocked subscriptions and resumes after credentials change", async () => {
+    const { store, create, environments, getBuildDetails } = savedHarness();
+    const first = create();
+    const build = { ...createBuild(7, "demo"), timestamp: 1000 };
+    first.follow(build);
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    environments.getSignInRequirement.mockResolvedValueOnce("credentials");
+    const second = create();
+    await second.restore();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    getBuildDetails.mockRejectedValueOnce(new JenkinsRequestError("forbidden", 403));
+    second.pruneChangedControllers();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.list()).toHaveLength(1);
+    expect(getBuildDetails).toHaveBeenCalledTimes(1);
+    getBuildDetails.mockResolvedValue({
+      number: 7,
+      url: build.buildUrl,
+      timestamp: 1000,
+      building: false,
+      result: "SUCCESS"
+    });
+    second.pruneChangedControllers();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.list()).toEqual([]);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    second.dispose();
+  });
+
+  it("never claims a reused number with mismatched timestamps or missing queue identity", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const first = create();
+    first.follow({ ...createBuild(6, "app"), timestamp: 2000 });
+    first.follow({ ...createBuild(7, "app"), queueId: 43 });
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    getBuildDetails.mockImplementation(async (_, url) => ({
+      number: url.includes("/6/") ? 6 : 7,
+      url,
+      timestamp: 2001,
+      building: false,
+      result: "SUCCESS"
+    }));
+    const second = create();
+    await second.restore();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(window.showInformationMessage).not.toHaveBeenCalled();
+    expect(store.list()).toHaveLength(2);
+    const replacement = { ...createBuild(6, "app"), timestamp: 2001 };
+    expect(second.getObservedBuildState(replacement)).toBe("conflict");
+    second.stopFollowingObservedBuild(replacement);
+    expect(second.count).toBe(2);
+    const stop = second.showFollowedBuilds(true);
+    picker.select(0);
+    await stop;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(1);
+    second.dispose();
+  });
+
+  it("clears persistence while retaining active follows and does not save anonymous runs", async () => {
+    const { store, create, enabled } = savedHarness();
+    const first = create();
+    first.follow(createBuild(3, "demo"));
+    first.follow({ ...createBuild(5, "demo"), queueId: 2 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(1);
+    enabled.mockReturnValue(false);
+    first.updatePersistence();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(0);
+    expect(first.count).toBe(2);
+    enabled.mockReturnValue(true);
+    first.updatePersistence();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(1);
+    first.updatePersistence();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(1);
+    first.stopFollowingQueueItem(environment, 2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toHaveLength(0);
+    first.dispose();
+  });
+
+  it("refuses queue-only evidence on a changed controller and removes only local tracking", async () => {
+    const { store, create, environments, getQueueItem } = savedHarness();
+    const first = create();
+    first.followQueueItem({ environment, queueId: 77, label: "app" });
+    await vi.advanceTimersByTimeAsync(0);
+    const url = "https://jenkins.example/new/";
+    environments.listEnvironmentsWithScope.mockResolvedValue([
+      { ...environment, id: environment.environmentId, url }
+    ]);
+    await store.rebaseFollowUrls(
+      environment.scope,
+      environment.environmentId,
+      [environment.url],
+      url
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(first.count).toBe(1);
+    expect(getQueueItem).toHaveBeenCalledTimes(1);
+    await store.removeEnvironmentRecords(environment);
+    expect(first.count).toBe(0);
+    first.dispose();
+  });
+  it("lets a verified panel completion during hydration own the single saved notification", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const build = { ...createBuild(5, "app"), queueId: 19 };
+    const first = create();
+    first.follow(build);
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = create();
+    await second.restore();
+    const decision = await second.claimPanelCompletion({ notice: { ...build, result: "SUCCESS" } });
+    expect(decision.disposition).toBe("tracker");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.list()).toEqual([]);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    second.dispose();
+  });
+
+  it("retains a sign-in blocked follow in memory if persistence is disabled", async () => {
+    const { store, create, environments, getBuildDetails, enabled } = savedHarness();
+    const build = { ...createBuild(3, "app"), queueId: 31 };
+    const first = create();
+    first.follow(build);
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    environments.getSignInRequirement.mockResolvedValueOnce("credentials");
+    const second = create();
+    await second.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    enabled.mockReturnValue(false);
+    second.updatePersistence();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toEqual([]);
+    expect(second.count).toBe(1);
+    getBuildDetails.mockResolvedValue({
+      number: 3,
+      url: build.buildUrl,
+      queueId: 31,
+      building: false,
+      result: "SUCCESS"
+    });
+    second.pruneChangedControllers();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(second.count).toBe(0);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    second.dispose();
+  });
+
+  it.each(["task", "executable"])(
+    "rejects a restored queue's conflicting %s route",
+    async (conflict) => {
+      const { store, create, getQueueItem, getBuildDetails } = savedHarness();
+      const first = create();
+      first.followQueueItem(queueItem(11));
+      first.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      getQueueItem.mockResolvedValue({
+        id: 11,
+        ...(conflict === "task"
+          ? { task: { url: "https://jenkins.example/job/other/", name: "other" } }
+          : {}),
+        executable: { number: 8, url: "https://jenkins.example/job/other/8/" }
+      });
+      const second = create();
+      await second.restore();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(getBuildDetails).not.toHaveBeenCalled();
+      const other = {
+        ...createBuild(8, "other"),
+        queueId: 11,
+        buildUrl: "https://jenkins.example/job/other/8/"
+      };
+      expect(second.getObservedBuildState(other)).toBe("available");
+      second.stopFollowingObservedBuild(other);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second.count).toBe(1);
+      expect(store.list()).toMatchObject([
+        { queueId: 11, jobUrl: "https://jenkins.example/job/team/job/app/" }
+      ]);
+      second.dispose();
+    }
+  );
+
+  it.each([true, false])(
+    "restores a numbered build independently of another job's live queue (running=%s)",
+    async (running) => {
+      const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+      const run = { ...createBuild(12, "app"), timestamp: 100, queueId: 11 };
+      await store.replace([], { ...run, id: "old" });
+      const tracker = create();
+      getBuildDetails
+        .mockResolvedValueOnce({
+          number: 12,
+          url: run.buildUrl,
+          timestamp: 100,
+          queueId: 11,
+          building: running,
+          result: running ? undefined : "SUCCESS"
+        })
+        .mockImplementation(async (_, url) => ({
+          number: 12,
+          url,
+          timestamp: url === run.buildUrl ? 100 : 200,
+          queueId: 11,
+          building: false,
+          result: "SUCCESS"
+        }));
+      await tracker.restore();
+      const taskUrl = `${environment.url}job/other/`;
+      expect(tracker.followQueueItem({ ...queueItem(11), taskUrl })).toBe(true);
+      tracker.observeRunningBuild(run, true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tracker.isFollowingQueueItem(environment, 11)).toBe(true);
+      expect(store.list().some((r) => r.jobUrl === taskUrl)).toBe(true);
+      if (running) expect(tracker.getObservedBuildState(run)).toBe("following");
+      getQueueItem.mockResolvedValue({
+        id: 11,
+        task: { url: taskUrl },
+        executable: { number: 12, url: `${taskUrl}12/` }
+      });
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each([
+    [8, true],
+    [8, false],
+    [12, true],
+    [12, false]
+  ] as const)(
+    "restores distinct numbered owners with a reused queue ID (#%s, first running=%s)",
+    async (number, running) => {
+      const { store, create, getBuildDetails } = savedHarness();
+      const a = { ...createBuild(number, "one"), queueId: 11, timestamp: 100 };
+      const b = { ...createBuild(8, "two"), queueId: 11, timestamp: 200 };
+      await store.replace([], { ...a, id: "one" });
+      await store.replace([], { ...b, id: "two" });
+      const tracker = create();
+      const notices = vi.fn();
+      tracker.onDidNotifyCompletion(notices);
+      let first = running;
+      getBuildDetails.mockImplementation(async (_, url) => {
+        const run = url === a.buildUrl ? a : b;
+        const building = first && run === a;
+        first = false;
+        return {
+          number: run.buildNumber,
+          url,
+          queueId: 11,
+          timestamp: run.timestamp,
+          building,
+          result: building ? undefined : "SUCCESS"
+        };
+      });
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(running ? 1 : 2);
+      expect(store.list().map((r) => r.id)).toEqual(running ? ["one"] : []);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+      expect(notices).toHaveBeenCalledWith(
+        expect.objectContaining({ scopedToRun: true, timestamp: 100, buildUrl: a.buildUrl })
+      );
+      expect(notices).toHaveBeenCalledWith(
+        expect.objectContaining({ scopedToRun: true, timestamp: 200, buildUrl: b.buildUrl })
+      );
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each([true, false])(
+    "checks repeated history boundary identity during queue recovery (same=%s)",
+    async (same) => {
+      const { store, create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+      const jobUrl = `${environment.url}job/app/`;
+      await store.replace([], { id: "old", environment, queueId: 17, jobUrl });
+      getQueueItem.mockRejectedValue(new JenkinsRequestError("Expired", 404));
+      const run = (number: number) => ({
+        number,
+        queueId: number === 51 ? 17 : 1000 + number,
+        url: `${jobUrl}${number}/`,
+        timestamp: 100
+      });
+      getBuildsForJob
+        .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => run(150 - i)))
+        .mockResolvedValueOnce([{ ...run(51), timestamp: same ? 100 : 200 }]);
+      getBuildDetails.mockResolvedValue({ ...run(51), building: false, result: "SUCCESS" });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(getBuildsForJob).toHaveBeenCalledTimes(2);
+      expect(getBuildDetails).toHaveBeenCalledTimes(same ? 1 : 0);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(same ? 1 : 0);
+      tracker.dispose();
+    }
+  );
+
+  it("rejects a reused queue ID across different recovery pages in the same job", async () => {
+    const { store, create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    await store.replace([], { id: "old", environment, queueId: 17, jobUrl });
+    getQueueItem.mockRejectedValue(new JenkinsRequestError("Expired", 404));
+    const run = (number: number) => ({
+      number,
+      queueId: number === 150 || number === 40 ? 17 : 1000 + number,
+      url: `${jobUrl}${number}/`
+    });
+    getBuildsForJob
+      .mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => run(150 - i)))
+      .mockResolvedValueOnce([run(40)]);
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(getBuildsForJob).toHaveBeenCalledTimes(2);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    expect(window.showInformationMessage).not.toHaveBeenCalled();
+    tracker.dispose();
+  });
+
+  it.each(["running", "forbidden"])(
+    "verifies an expired follow independently when another Run with its queue ID is %s",
+    async (mode) => {
+      const { store, create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+      for (const id of ["one", "two"])
+        await store.replace([], {
+          id,
+          environment,
+          queueId: 11,
+          jobUrl: `${environment.url}job/${id}/`
+        });
+      getQueueItem.mockRejectedValue(new JenkinsRequestError("Expired", 404));
+      getBuildsForJob.mockImplementation(async (_, jobUrl) => [
+        { number: 8, url: `${jobUrl}8/`, queueId: 11 }
+      ]);
+      getBuildDetails.mockImplementation(async (_, url) => {
+        if (url.includes("/one/")) {
+          if (mode === "forbidden") throw new JenkinsRequestError("forbidden", 403);
+          return { number: 8, url, queueId: 11, building: true };
+        }
+        return { number: 8, url, queueId: 11, building: false, result: "SUCCESS" };
+      });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(getBuildsForJob).toHaveBeenCalledTimes(2);
+      expect(getBuildDetails).toHaveBeenCalledTimes(2);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list().map((r) => r.id)).toEqual(["one"]);
+      tracker.dispose();
+    }
+  );
+
+  it.each(["pending", "running"])(
+    "ignores an unrelated running panel against a restored %s queue",
+    async (phase) => {
+      const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+      const jobUrl = `${environment.url}job/one/`;
+      const run = { ...createBuild(12, "one"), timestamp: 100, queueId: 11 };
+      await store.replace([], { id: "one", environment, queueId: 11, jobUrl });
+      const tracker = create();
+      const queued = { id: 11, task: { url: jobUrl } };
+      const assigned = { ...queued, executable: { url: run.buildUrl, number: 12 } };
+      getQueueItem
+        .mockResolvedValueOnce(phase === "pending" ? queued : assigned)
+        .mockResolvedValue(assigned);
+      getBuildDetails
+        .mockResolvedValueOnce({
+          url: run.buildUrl,
+          number: 12,
+          timestamp: 100,
+          queueId: 11,
+          building: true
+        })
+        .mockResolvedValue({
+          url: run.buildUrl,
+          number: 12,
+          timestamp: 100,
+          queueId: 11,
+          building: false,
+          result: "SUCCESS"
+        });
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1100);
+      const other = { ...createBuild(12, "two"), timestamp: 200, queueId: 11 };
+      expect(tracker.getObservedBuildState(other)).not.toBe("following");
+      tracker.stopFollowingObservedBuild(other);
+      tracker.observeRunningBuild(other, true);
+      await vi.advanceTimersByTimeAsync(90000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it("scopes a live notice when a restored panel shares the queue number", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const restored = { ...createBuild(12, "one"), timestamp: 100, queueId: 11 };
+    const live = { ...createBuild(12, "two"), timestamp: 200, queueId: 11 };
+    await store.replace([], { id: "old", ...restored });
+    const tracker = create();
+    const notices = vi.fn();
+    tracker.onDidNotifyCompletion(notices);
+    getBuildDetails
+      .mockResolvedValueOnce({
+        url: restored.buildUrl,
+        number: 12,
+        timestamp: 100,
+        queueId: 11,
+        building: true
+      })
+      .mockImplementation(async (_, url) => ({
+        url,
+        number: 12,
+        timestamp: url === restored.buildUrl ? 100 : 200,
+        queueId: 11,
+        building: url === restored.buildUrl,
+        result: url === restored.buildUrl ? undefined : "SUCCESS"
+      }));
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(tracker.follow(live)).toBe("following");
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(notices).toHaveBeenCalledWith(
+      expect.objectContaining({ scopedToRun: true, buildUrl: live.buildUrl, timestamp: 200 })
+    );
+    expect(store.list().map((r) => r.id)).toEqual(["old"]);
+    const decision = await tracker.claimPanelCompletion({
+      notice: { ...restored, result: "SUCCESS" }
+    });
+    expect(decision.disposition).toBe("tracker");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+    tracker.dispose();
+  });
+
+  it("retires both expired queues when histories identify distinct runs with a reused queue ID", async () => {
+    const { store, create, getBuildDetails, getQueueItem, getBuildsForJob } = savedHarness();
+    for (const id of ["one", "two"])
+      await store.replace([], {
+        id,
+        environment,
+        queueId: 11,
+        jobUrl: `${environment.url}job/${id}/`
+      });
+    getQueueItem.mockRejectedValue(new JenkinsRequestError("Expired", 404));
+    getBuildsForJob.mockImplementation(async (_, jobUrl) => [
+      { number: 8, url: `${jobUrl}8/`, queueId: 11 }
+    ]);
+    getBuildDetails.mockImplementation(async (_, url) => ({
+      number: 8,
+      url,
+      queueId: 11,
+      building: false,
+      result: "SUCCESS"
+    }));
+    const next = create();
+    await next.restore();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(getBuildsForJob).toHaveBeenCalledTimes(2);
+    expect(getBuildDetails).toHaveBeenCalledTimes(2);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+    expect(store.list()).toEqual([]);
+    expect(next.count).toBe(0);
+    next.dispose();
+  });
+
+  it("restores both jobs sharing a reused queue ID until the replacement dispatches", async () => {
+    const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+    const jobUrl = "https://jenkins.example/job/other/";
+    await store.replace([], {
+      id: "old",
+      environment,
+      queueId: 11,
+      jobUrl: `${environment.url}job/team/job/app/`
+    });
+    getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl } });
+    const first = create();
+    await first.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(first.followQueueItem({ ...queueItem(11), taskUrl: jobUrl })).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    first.dispose();
+    const next = create();
+    await next.restore();
+    expect(next.count).toBe(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(next.isFollowingQueueItem(environment, 11)).toBe(true);
+    const url = `${jobUrl}8/`;
+    getQueueItem.mockResolvedValue({
+      id: 11,
+      task: { url: jobUrl },
+      executable: { url, number: 8 }
+    });
+    getBuildDetails.mockResolvedValue({
+      url,
+      number: 8,
+      queueId: 11,
+      building: false,
+      result: "SUCCESS"
+    });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list().map((r) => r.id)).toEqual(["old"]);
+    next.dispose();
+  });
+
+  it.each(["before", "blocked", "after task"])(
+    "isolates restored queue evidence from a new submission (%s)",
+    async (phase) => {
+      const { store, create, getQueueItem } = savedHarness();
+      const jobUrl = `${environment.url}job/old/`;
+      await store.replace([], { id: "prior", environment, queueId: 11, jobUrl });
+      const tracker = create();
+      if (phase === "blocked")
+        getQueueItem.mockRejectedValue(new JenkinsRequestError("Forbidden", 403));
+      else getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl } });
+      await tracker.restore();
+      if (phase !== "before") await vi.advanceTimersByTimeAsync(1100);
+      const submission = tracker.beginSubmittedQueueDiscovery(
+        environment,
+        11,
+        `${environment.url}job/new/`
+      );
+      const outcome = submission.observations?.observe({ id: 11, executable: { number: 14 } });
+      expect(outcome).toMatchObject({
+        kind: "started",
+        build: { buildUrl: `${environment.url}job/new/14/` }
+      });
+      submission.finish();
+      if (phase !== "after task") {
+        expect(tracker.isFollowingQueueItem(environment, 11)).toBe(false);
+        tracker.stopFollowingQueueItem(environment, 11);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.list().map((r) => r.id)).toEqual(["prior"]);
+      tracker.dispose();
+    }
+  );
+
+  it("stops a timestamp-only restored owner when an observed queue ID belongs to another job", async () => {
+    const { store, create, getBuildDetails } = savedHarness();
+    const build = { ...createBuild(12, "app"), timestamp: 100 };
+    await store.replace([], { id: "old", ...build });
+    getBuildDetails.mockResolvedValue({
+      url: build.buildUrl,
+      number: 12,
+      building: true,
+      timestamp: 100
+    });
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    const taskUrl = `${environment.url}job/other/`;
+    tracker.followQueueItem({ ...queueItem(11), taskUrl });
+    const observed = { ...build, queueId: 11 };
+    tracker.observeRunningBuild(observed, true);
+    expect(tracker.getObservedBuildState(observed)).toBe("following");
+    tracker.stopFollowingObservedBuild(observed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toMatchObject([{ queueId: 11, jobUrl: taskUrl }]);
+    tracker.dispose();
+  });
+
+  it.each(["panel", "poll"])(
+    "keeps a new queue for the same job until its own executable is assigned (%s)",
+    async (mode) => {
+      const { store, create, getBuildDetails, getQueueItem } = savedHarness();
+      const build = { ...createBuild(12, "app"), timestamp: 100, queueId: 11 };
+      await store.replace([], { id: "old", ...build });
+      getBuildDetails
+        .mockResolvedValueOnce({
+          url: build.buildUrl,
+          number: 12,
+          building: true,
+          timestamp: 100,
+          queueId: 11
+        })
+        .mockImplementation(async (_, url) => ({
+          url,
+          number: url === build.buildUrl ? 12 : 13,
+          timestamp: url === build.buildUrl ? 100 : 200,
+          queueId: 11,
+          building: false,
+          result: "SUCCESS"
+        }));
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1000);
+      const taskUrl = `${environment.url}job/app/`;
+      tracker.followQueueItem({ ...queueItem(11), taskUrl });
+      if (mode === "panel")
+        await tracker.claimPanelCompletion({ notice: { ...build, result: "SUCCESS" } });
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(store.list()).toMatchObject([{ queueId: 11, jobUrl: taskUrl }]);
+      getQueueItem.mockResolvedValue({
+        id: 11,
+        task: { url: taskUrl },
+        executable: { url: `${taskUrl}13/`, number: 13 }
+      });
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(2);
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it.each([true, false])(
+    "settles a verified restored queue from a terminal panel observation without rereading the Run (subscribers only=%s)",
+    async (subscribersOnly) => {
+      const { create, store, getQueueItem, getBuildDetails } = savedHarness();
+      const jobUrl = `${environment.url}job/app/`;
+      await store.replace([], { id: "saved", environment, queueId: 11, jobUrl, inQueueSince: 100 });
+      getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl }, inQueueSince: 100 });
+      getBuildDetails.mockRejectedValue(new JenkinsRequestError("gone", 404));
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(1100);
+      const notice = { ...createBuild(12, "app"), queueId: 11, timestamp: 200, result: "SUCCESS" };
+      tracker.observeBuildIdentity(notice, false);
+      const claim = await tracker.claimPanelCompletion({ notice, subscribersOnly });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(claim.disposition).toBe("tracker");
+      expect(getBuildDetails).not.toHaveBeenCalled();
+      expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+      expect(window.showWarningMessage).not.toHaveBeenCalled();
+      expect(store.list()).toEqual([]);
+      tracker.dispose();
+    }
+  );
+
+  it("coalesces a confirmed restored queue and an early live follow into one stoppable subscription", async () => {
+    const { store, create, getQueueItem } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    await store.replace([], { id: "queue", environment, queueId: 11, jobUrl, inQueueSince: 50 });
+    getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl }, inQueueSince: 50 });
+    const tracker = create();
+    await tracker.restore();
+    tracker.followQueueItem({ ...queueItem(11), taskUrl: jobUrl, inQueueSince: 50 });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(tracker.count).toBe(1);
+    expect(store.list()).toHaveLength(1);
+    tracker.stopFollowingQueueItem(environment, 11);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(store.list()).toEqual([]);
+    expect(window.showInformationMessage).not.toHaveBeenCalled();
+    tracker.dispose();
+  });
+
+  it.each(["expired", "reused"])(
+    "rejects a queue from a different enqueue time (%s)",
+    async (mode) => {
+      const { store, create, getQueueItem, getBuildsForJob, getBuildDetails } = savedHarness();
+      const jobUrl = `${environment.url}job/app/`;
+      const old = create();
+      old.followQueueItem({ ...queueItem(11), taskUrl: jobUrl, inQueueSince: 200 });
+      old.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.list()).toMatchObject([{ queueId: 11, inQueueSince: 200 }]);
+      const run = { number: 12, url: `${jobUrl}12/`, queueId: 11, timestamp: 100 };
+      if (mode === "expired") getQueueItem.mockRejectedValue(new JenkinsRequestError("gone", 404));
+      else
+        getQueueItem.mockResolvedValue({
+          id: 11,
+          inQueueSince: 99,
+          task: { url: jobUrl },
+          executable: run
+        });
+      getBuildsForJob.mockResolvedValue([run]);
+      getBuildDetails.mockResolvedValue({ ...run, building: false, result: "SUCCESS" });
+      const tracker = create();
+      await tracker.restore();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(getBuildDetails).not.toHaveBeenCalled();
+      expect(window.showInformationMessage).not.toHaveBeenCalled();
+      tracker.dispose();
+    }
+  );
+
+  it.each([
+    "running",
+    "completed",
+    "restored completion",
+    "stopped",
+    "missing timestamp",
+    "running without timestamp"
+  ])("preserves a later enqueue at the same URL after an earlier %s observation", async (mode) => {
+    const { store, create, getQueueItem, getBuildDetails } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    const build = {
+      ...createBuild(12, "app"),
+      timestamp: mode.includes("timestamp") ? undefined : 100,
+      queueId: 11
+    };
+    const run = {
+      number: 12,
+      url: build.buildUrl,
+      queueId: 11,
+      building: false,
+      result: "SUCCESS"
+    };
+    const pending = { id: 11, task: { url: jobUrl }, inQueueSince: 200 };
+    const live = mode === "restored completion" || mode === "stopped";
+    if (live) {
+      await store.replace([], { ...build, id: "old" });
+      getBuildDetails.mockResolvedValueOnce({
+        ...run,
+        building: mode === "stopped",
+        timestamp: 100
+      });
+    } else {
+      await store.replace([], {
+        id: "queue",
+        environment,
+        queueId: 11,
+        jobUrl,
+        inQueueSince: 200
+      });
+    }
+    getQueueItem.mockResolvedValue(pending);
+    getBuildDetails.mockResolvedValue({ ...run, timestamp: 300 });
+    const tracker = create();
+    await tracker.restore();
+    if (live) tracker.followQueueItem({ ...queueItem(11), taskUrl: jobUrl, inQueueSince: 200 });
+    await vi.advanceTimersByTimeAsync(1100);
+    if (mode === "stopped") tracker.stopFollowingObservedBuild(build);
+    else if (mode === "completed" || mode === "missing timestamp") {
+      const notice = { ...build, result: "SUCCESS" };
+      const decision = await tracker.claimPanelCompletion({ notice });
+      expect(decision.disposition).toBe("panel");
+      tracker.recordPanelCompletion(notice, decision);
+    } else if (!live) {
+      tracker.observeRunningBuild(build, true);
+      expect(tracker.getObservedBuildState(build)).toBe("conflict");
+      tracker.stopFollowingObservedBuild(build);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.list()).toMatchObject([{ jobUrl, queueId: 11, inQueueSince: 200 }]);
+    const next = mode.includes("timestamp")
+      ? { number: 13, url: `${jobUrl}13/` }
+      : { number: 12, url: run.url };
+    getBuildDetails.mockResolvedValue({ ...run, ...next, timestamp: 300 });
+    getQueueItem.mockResolvedValue({ ...pending, executable: next });
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(
+      mode === "restored completion" ? 2 : 1
+    );
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it.each([
+    "build",
+    "expired",
+    "queue",
+    "different timestamp",
+    "different result",
+    "anonymous",
+    "anonymous expired",
+    "different anonymous timestamp",
+    "different anonymous result",
+    "different expired timestamp",
+    "different expired result",
+    "different expired anonymous timestamp",
+    "different expired anonymous result"
+  ])("corroborates a committed delivery while the queue is private (%s)", async (mode) => {
+    const { store, create, getQueueItem, getBuildsForJob, getBuildDetails } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    const run = { number: 12, url: `${jobUrl}12/`, queueId: 11, timestamp: 100 };
+    const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+    await store.replace([], { id: "queue", environment, queueId: 11, jobUrl });
+    if (mode === "build") await store.replace([], { ...build, id: "run" });
+    if (mode.includes("expired") || mode === "build")
+      getQueueItem.mockRejectedValue(new JenkinsRequestError("gone", 404));
+    else getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl }, executable: run });
+    getBuildsForJob.mockResolvedValue([run]);
+    getBuildDetails.mockResolvedValue({ ...run, building: false, result: "SUCCESS" });
+    const tracker = create();
+    await tracker.restore();
+    if (mode !== "build") {
+      const notice = {
+        ...build,
+        queueId: mode.includes("anonymous") ? undefined : 11,
+        result: mode.endsWith("result") ? "FAILURE" : "SUCCESS",
+        timestamp: mode.endsWith("timestamp") ? 200 : 100
+      };
+      const decision = await tracker.claimPanelCompletion({ notice });
+      expect(decision.disposition).toBe("panel");
+      tracker.recordPanelCompletion(notice, decision);
+    }
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(
+      mode === "build" || mode.startsWith("different") ? 1 : 0
+    );
+    expect(store.list()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it("checks the restored timestamp before merging a reused queue and URL", async () => {
+    const { store, create, getQueueItem, getBuildDetails } = savedHarness();
+    const jobUrl = `${environment.url}job/app/`;
+    const run = { number: 12, url: `${jobUrl}12/`, queueId: 11, timestamp: 100 };
+    const build = { ...createBuild(12, "app"), queueId: 11, timestamp: 100 };
+    await store.replace([], { ...build, id: "old" });
+    getQueueItem.mockResolvedValue({ id: 11, task: { url: jobUrl }, executable: run });
+    getBuildDetails
+      .mockResolvedValueOnce({ ...run, building: true })
+      .mockResolvedValue({ ...run, timestamp: 200, building: false, result: "SUCCESS" });
+    const tracker = create();
+    await tracker.restore();
+    await vi.advanceTimersByTimeAsync(1100);
+    tracker.followQueueItem({ ...queueItem(11), taskUrl: jobUrl });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(window.showInformationMessage).toHaveBeenCalledTimes(1);
+    expect(store.list().map((r) => r.id)).toEqual(["old"]);
+    tracker.dispose();
+  });
+
+  it("prevents a late history response from resurrecting an explicitly stopped queue", async () => {
+    const { create, store, getQueueItem, getBuildDetails, getBuildsForJob } = savedHarness();
+    const first = create();
+    first.followQueueItem(queueItem(18));
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    let release!: (page: Awaited<ReturnType<typeof getBuildsForJob>>) => void;
+    getQueueItem.mockRejectedValue(new JenkinsRequestError("Expired", 404));
+    getBuildsForJob.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    const second = create();
+    await second.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getBuildsForJob).toHaveBeenCalledTimes(1);
+    // An expired queue with no verified public alias is managed in Show Followed Builds.
+    const stop = second.showFollowedBuilds(true);
+    picker.select(0);
+    await stop;
+    release([{ number: 5, queueId: 18, url: "https://jenkins.example/job/team/job/app/5/" }]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(store.list()).toEqual([]);
+    expect(getBuildDetails).not.toHaveBeenCalled();
+    expect(second.count).toBe(0);
+    second.dispose();
+  });
+});

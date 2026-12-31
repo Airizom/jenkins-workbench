@@ -2,10 +2,18 @@ import * as vscode from "vscode";
 import { formatCompletionStatus } from "../../formatters/CompletionFormatters";
 import { formatActionError } from "../../formatters/ErrorFormatters";
 import { displayEnvironment } from "../../jenkins/EnvironmentLabels";
+import {
+  EnvironmentSignInRequiredError,
+  JenkinsActionError,
+  JenkinsRequestError
+} from "../../jenkins/errors";
 import type { JenkinsDataService } from "../../jenkins/JenkinsDataService";
 import type { JenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import { toJenkinsEnvironmentRef } from "../../jenkins/JenkinsEnvironmentRef";
+import { corroboratesBuildUrl } from "../../jenkins/ReportedBuildUrl";
 import type { JenkinsBuildDetails, JenkinsQueueItem } from "../../jenkins/types";
 import {
+  comparisonJobIdentity,
   formatQueueTaskUrlLabel,
   type JenkinsBuildUrlSource,
   normalizeJenkinsUrlForComparison,
@@ -14,14 +22,18 @@ import {
 import {
   buildResultsCompatible,
   isBuildQueueId,
+  isBuildTimestamp,
   requestStartedAfterNotice
 } from "../../shared/build/BuildCompletionEvidence";
+import { runWithConcurrency } from "../../shared/concurrency";
+import type { SavedFollow } from "../../storage/JenkinsFollowStore";
 import { withActionErrorMessage } from "../../ui/ActionErrorMessage";
 import { createPollBackoff, isNotFoundError, isTerminalClientError } from "../polling/Polling";
 import {
   type EndpointConsumer,
   type FollowEntry,
   type FollowTarget,
+  needsQueueReceipt,
   type PreviousCompletion,
   type PriorResult,
   type QueueCancellationWatch,
@@ -30,6 +42,14 @@ import {
   rememberRunEndpoint,
   type TerminalObservation
 } from "./BuildFollowEntry";
+import {
+  type BuildFollowPersistence,
+  matchesSavedJob,
+  matchesSavedRun,
+  recoverExpiredQueue,
+  restoredTarget,
+  snapshotFollow
+} from "./BuildFollowPersistence";
 import {
   BuildFollowRegistry,
   buildKey,
@@ -40,7 +60,7 @@ import {
 
 export type { QueueCancellationWatch } from "./BuildFollowEntry";
 
-import { nextBuildObservationOrder } from "./BuildFollowObservationOrder";
+import { nextBuildObservationOrder, rememberRunReceipt } from "./BuildFollowObservationOrder";
 import type {
   FollowBuildResult,
   FollowedBuild,
@@ -77,6 +97,7 @@ export interface BuildCompletionTrackerActions extends FollowedBuildActions {
 }
 
 export interface BuildCompletionTrackerOptions {
+  persistence?: BuildFollowPersistence;
   initialPollMs?: number;
   maxPollMs?: number;
   maxConsecutiveErrors?: number;
@@ -95,6 +116,47 @@ interface RunningObservation {
   building: true;
   queueId?: number;
   requestOrder: number;
+}
+
+function hasConflictingTimestamp(
+  target: FollowEntry["target"],
+  saved: SavedFollow,
+  completed: FollowedBuildCompletion
+) {
+  return (
+    "buildUrl" in target &&
+    saved.timestamp &&
+    isBuildTimestamp(completed.timestamp) &&
+    saved.timestamp !== completed.timestamp
+  );
+}
+
+function canRetryFollow(entry: FollowEntry) {
+  return entry.paused === "Restoring" || entry.paused === "Unavailable — retrying";
+}
+
+function matchesSavedCompletion(
+  target: FollowEntry["target"],
+  saved: SavedFollow,
+  completed: FollowedBuildCompletion
+) {
+  return "buildUrl" in target
+    ? matchesSavedRun(saved, target, panelObservation(completed))
+    : !saved.controllerChanged && matchesSavedJob(target, completed, saved.jobUrl);
+}
+
+interface PanelOwners {
+  direct?: FollowEntry;
+  identified?: FollowEntry;
+}
+
+function panelObservation(completed: FollowedBuildCompletion) {
+  return {
+    number: completed.buildNumber,
+    url: completed.buildUrl,
+    queueId: completed.queueId,
+    timestamp: completed.timestamp
+  };
 }
 
 interface QueueAssignment {
@@ -135,14 +197,46 @@ function startQueueRead(): QueueIdentityRead {
   return { waiters: new Set(), settled, settle };
 }
 
+function pruneQueueReceipts(entry: FollowEntry, requestUrl: string, requestOrder: number) {
+  // An undated panel result at this endpoint cannot describe a Run
+  // Jenkins still reported running on a subsequent request.
+  if (entry.queueReceipts) {
+    const key = buildKey(entry.target.environment, requestUrl);
+    const retained = entry.queueReceipts
+      .get(key)
+      ?.filter(
+        (receipt) =>
+          isBuildTimestamp(receipt.timestamp) ||
+          !requestStartedAfterNotice(requestOrder, receipt.noticeOrder)
+      );
+    if (retained?.length) entry.queueReceipts.set(key, retained);
+    else entry.queueReceipts.delete(key);
+  }
+}
+
+function requiresSignIn(error: unknown) {
+  return (
+    error instanceof EnvironmentSignInRequiredError ||
+    ((error instanceof JenkinsRequestError || error instanceof JenkinsActionError) &&
+      (error.statusCode === 401 || error.statusCode === 403))
+  );
+}
+
 function rememberRunStatus(
   entry: FollowEntry,
   requestUrl: string,
   details: Pick<JenkinsBuildDetails, "queueId" | "building"> & { requestOrder?: number }
 ): void {
   rememberRunEndpoint(entry, requestUrl, details.queueId, details.requestOrder);
-  if (details.building === true && details.requestOrder !== undefined)
+  if (details.building === true && details.requestOrder !== undefined) {
     entry.latestRunningOrder = Math.max(entry.latestRunningOrder, details.requestOrder);
+    pruneQueueReceipts(entry, requestUrl, details.requestOrder);
+    if (
+      entry.restored &&
+      requestStartedAfterNotice(details.requestOrder, entry.announcedAtUrl?.noticeOrder)
+    )
+      entry.announcedAtUrl = undefined;
+  }
   if (
     details.building === true &&
     requestStartedAfterNotice(details.requestOrder, entry.deliveredPanelNotice?.noticeOrder)
@@ -300,8 +394,11 @@ function matchingNumberedNotice(
 function previousCompletionNotice(entry: FollowEntry, terminal: TerminalObservation, id?: number) {
   const priorQueue = noticeForQueue(entry, id);
   const panelNotice = entry.deliveredPanelNotice;
+  const timestamp =
+    terminal.build.timestamp ?? ("buildUrl" in entry.target ? entry.target.timestamp : undefined);
   const matchingPanelNotice =
     panelNotice?.result === terminal.result &&
+    (!panelNotice?.timestamp || !timestamp || panelNotice.timestamp === timestamp) &&
     !requestStartedAfterNotice(entry.latestRunningOrder, panelNotice?.noticeOrder)
       ? panelNotice
       : undefined;
@@ -333,6 +430,8 @@ function buildActionTarget(
     ...build,
     ...(isBuildQueueId(queueId) && { queueId }),
     ...(isBuildQueueId(status.queueId) && { requireQueueId: true }),
+    ...(!isBuildQueueId(queueId) &&
+      isBuildTimestamp(build.timestamp) && { requireTimestamp: true }),
     ...(status.building === false && { completion: { result: status.result } })
   };
 }
@@ -347,6 +446,7 @@ function matchesCompletionSelection(
   if (status?.number !== build.buildNumber || consumer.statusConflictOrder !== undefined)
     return false;
   if (current?.runQueueId !== undefined && current.runQueueId !== build.queueId) return false;
+  if (build.timestamp && status.timestamp !== build.timestamp) return false;
   if (isBuildQueueId(status.queueId)) return status.queueId === build.queueId;
   return (
     !consumer.requireQueueId && !current && status.building === false && status.result === result
@@ -386,6 +486,12 @@ function canReuseStartedSubscription(
 ): boolean {
   return (
     !prior.statusRequest &&
+    !(
+      prior.restored &&
+      prior.saved?.timestamp &&
+      target.timestamp &&
+      prior.saved.timestamp !== target.timestamp
+    ) &&
     prior.runQueueId === expectedId &&
     (expectedId !== undefined ||
       ("buildUrl" in prior.target && prior.target.buildUrl === target.buildUrl))
@@ -417,7 +523,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
   // Only the panel decision whose notice is displayed can commit an uncertain outcome.
   private readonly pendingPanelPresentations = new WeakMap<
     PanelCompletionDecision,
-    { entry: FollowEntry; requestOrder: number; result?: string }
+    { entry: FollowEntry; requestOrder: number; result?: string; timestamp?: number }
   >();
   private readonly openEndpointActions = new Set<{ consumer: EndpointConsumer }>();
   private readonly queueSubmissions = new Map<string, QueueSubmissions>();
@@ -432,18 +538,190 @@ export class BuildCompletionTracker implements vscode.Disposable {
   private readonly maxConsecutiveErrors: number;
   private statusBarItem: vscode.StatusBarItem | undefined;
   private disposed = false;
+  private readonly persistence?: BuildFollowPersistence;
+  private readonly lifecycleSubscription?: vscode.Disposable;
+  private restoreTimer?: ReturnType<typeof setTimeout>;
+  private generation = 0;
+  private persistenceEnabled: boolean;
+  // An optimistic in-memory snapshot can differ from the last durable owner(s).
+  private readonly failedSaves = new WeakMap<SavedFollow, SavedFollow[]>();
+  private readonly writes = new Set<Promise<boolean>>();
 
   constructor(
-    private readonly dataService: Pick<JenkinsDataService, "getBuildDetails" | "getQueueItem">,
+    private readonly dataService: Pick<JenkinsDataService, "getBuildDetails" | "getQueueItem"> &
+      Partial<Pick<JenkinsDataService, "getBuildsForJob">>,
     private readonly actions: BuildCompletionTrackerActions,
     options?: BuildCompletionTrackerOptions
   ) {
+    this.persistence = options?.persistence;
+    this.persistenceEnabled = this.persistence?.enabled() ?? false;
+    this.lifecycleSubscription = this.persistence?.store.onDidChangeEnvironmentRecords(() =>
+      this.pruneChangedControllers()
+    );
     this.initialPollMs = Math.max(0, options?.initialPollMs ?? DEFAULT_INITIAL_POLL_MS);
     this.maxPollMs = Math.max(this.initialPollMs, options?.maxPollMs ?? DEFAULT_MAX_POLL_MS);
     this.maxConsecutiveErrors = Math.max(
       1,
       options?.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS
     );
+  }
+
+  /** Reserve identities immediately. Only the delayed, bounded reconciliation touches Jenkins. */
+  async restore(): Promise<void> {
+    const persistence = this.persistence;
+    if (!persistence || this.disposed) return;
+    if (!persistence.enabled()) {
+      await persistence.store.clear();
+      return;
+    }
+    const generation = ++this.generation;
+    if (this.writes.size) await Promise.all(this.writes);
+    if (this.disposed || generation !== this.generation) return;
+    const records = persistence.store.list();
+    const savedById = new Map(records.map((saved) => [saved.id, saved]));
+    this.reconcileSavedOwners(savedById);
+    // Both queue numbers and build URLs can be reused while VS Code is
+    // closed. Reserve only the saved record until Jenkins confirms it.
+    for (const saved of savedById.values()) {
+      const target = restoredTarget(saved);
+      if (target)
+        this.add(`unverified:${saved.id}`, target, undefined, undefined, undefined, saved);
+    }
+    this.scheduleReconciliation(persistence, generation);
+  }
+
+  private reconcileSavedOwners(savedById: Map<string, SavedFollow>) {
+    for (const entry of this.registry.active()) {
+      if (!entry.saved) continue;
+      const saved = savedById.get(entry.saved.id);
+      if (
+        !saved &&
+        this.failedSaves.get(entry.saved)?.length === 0 &&
+        this.actions.isCurrentController(entry.target.environment)
+      )
+        continue;
+      if (!saved || !sameController(entry.target.environment, saved.environment)) {
+        // The participant already removed or repointed the record. Never delete its new owner.
+        entry.saved = undefined;
+        this.remove(entry);
+      } else savedById.delete(saved.id);
+    }
+  }
+
+  private scheduleReconciliation(persistence: BuildFollowPersistence, generation: number): void {
+    clearTimeout(this.restoreTimer);
+    const pending = [...this.registry.active()].filter((entry) => entry.paused);
+    if (!pending.length) return;
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = undefined;
+      void this.resumeEntries(persistence, pending, generation).catch(() => {
+        if (!this.disposed) console.warn("Could not restore followed Jenkins builds.");
+      });
+    }, 1000);
+  }
+
+  private async resumeEntries(
+    persistence: BuildFollowPersistence,
+    entries: FollowEntry[],
+    generation: number
+  ): Promise<void> {
+    const environments = (await persistence.environments.listEnvironmentsWithScope()).map(
+      toJenkinsEnvironmentRef
+    );
+    await runWithConcurrency(entries, 3, async (entry) => {
+      const current = () =>
+        generation === this.generation &&
+        this.registry.isActive(entry) &&
+        entry.paused !== undefined;
+      if (!current()) return;
+      const environment = environments.find((ref) => sameController(ref, entry.target.environment));
+      if (!environment || !this.actions.isCurrentController(environment)) {
+        this.pause(entry, "Environment unavailable");
+        return;
+      }
+      if (entry.saved?.controllerChanged && !entry.saved.timestamp) {
+        this.pause(entry, "Controller changed — cannot verify the original run");
+        return;
+      }
+      const requirement = await persistence.environments
+        .getSignInRequirement(environment.scope, environment.environmentId)
+        .catch(() => "credentials");
+      if (!current()) return;
+      if (requirement !== "none") {
+        this.pause(entry, "Sign in required");
+        return;
+      }
+      clearEntryTimer(entry);
+      entry.target = { ...entry.target, environment };
+      entry.paused = undefined;
+      this.publish();
+      await this.poll(entry);
+    });
+  }
+
+  updatePersistence(): void {
+    if (!this.persistence || this.disposed) return;
+    if (this.persistence.enabled() === this.persistenceEnabled) return;
+    this.persistenceEnabled = !this.persistenceEnabled;
+    if (!this.persistenceEnabled) {
+      void this.persistence.store.clear().catch(() => this.storageWarning());
+      return;
+    }
+    for (const entry of this.registry.active()) {
+      const next = snapshotFollow(entry, entry.saved);
+      if (!next) continue;
+      if (entry.saved?.controllerChanged) next.controllerChanged = true;
+      entry.saved = next;
+      this.write([], next);
+    }
+  }
+
+  private storageWarning(): void {
+    if (!this.disposed)
+      void vscode.window.showWarningMessage(
+        "Unable to save followed Jenkins builds. Check workspace storage."
+      );
+  }
+
+  private write(previous: SavedFollow[], next?: SavedFollow): Promise<boolean> | undefined {
+    if (!this.persistence?.enabled() || (!previous.length && !next)) return;
+    const { store } = this.persistence;
+    // Keep the compare-and-replace guard even after a failed handoff. Retry only
+    // against snapshots this owner actually persisted, never against a new owner.
+    const durable = () => previous.flatMap((record) => this.failedSaves.get(record) ?? [record]);
+    const operation = store
+      .replace(previous, next)
+      .then((written) => {
+        if (written || !previous.some((record) => this.failedSaves.has(record))) return written;
+        const expected = durable();
+        return !next && !expected.length ? true : store.replace(expected, next);
+      })
+      .catch(() => {
+        this.storageWarning();
+        if (next) this.failedSaves.set(next, durable());
+        return !next;
+      });
+    this.writes.add(operation);
+    void operation.then(() => this.writes.delete(operation));
+    return operation;
+  }
+
+  private save(owner: FollowEntry, merged: readonly FollowEntry[] = []): void {
+    if (!this.persistence?.enabled() && !owner.restored) return;
+    const previous = [owner, ...merged].flatMap((entry) => (entry.saved ? [entry.saved] : []));
+    const next = snapshotFollow(owner, previous[0]);
+    if (!next) return;
+    if (previous.some((record) => record.controllerChanged)) next.controllerChanged = true;
+    owner.saved = next;
+    this.write(previous, next);
+  }
+
+  private pause(entry: FollowEntry, reason: string): void {
+    clearEntryTimer(entry);
+    if (entry.restored && !("buildUrl" in entry.target)) this.registry.isolateRestored(entry);
+    if (entry.paused === reason) return;
+    entry.paused = reason;
+    this.publish();
   }
 
   get count(): number {
@@ -463,28 +741,103 @@ export class BuildCompletionTracker implements vscode.Disposable {
     return this.registry.lookup(key) !== undefined;
   }
 
+  private restoringBuild(key: string, build: FollowedBuild, allowMissingQueue = false) {
+    for (const entry of this.registry.active()) {
+      if (
+        !entry.key.startsWith("unverified:") ||
+        !entry.saved ||
+        !("buildUrl" in entry.target) ||
+        buildKey(entry.target.environment, entry.target.buildUrl) !== key
+      )
+        continue;
+      if (
+        matchesSavedRun(entry.saved, entry.target, {
+          number: build.buildNumber,
+          url: build.buildUrl,
+          timestamp: build.timestamp,
+          queueId:
+            allowMissingQueue && !isBuildQueueId(build.queueId)
+              ? entry.saved.queueId
+              : build.queueId
+        })
+      )
+        return entry;
+    }
+    return undefined;
+  }
+
   /** Compare a cached panel observation without changing a newer subscription at a reused URL. */
   getObservedBuildState(build: FollowedBuild): "following" | "available" | "conflict" {
+    const owner = this.observedOwner(build);
+    return typeof owner === "string" ? owner : "following";
+  }
+
+  private observedOwner(build: FollowedBuild): FollowEntry | "available" | "conflict" {
     const target = this.resolveTarget(build, "configured");
     if (!target) return "conflict";
     const key = buildKey(target.environment, target.buildUrl);
     const direct = this.registry.lookup(key);
-    if (!isBuildQueueId(build.queueId)) return direct ? "following" : "available";
-    const queued = this.registry.lookup(queueKey(build.environment, build.queueId));
+    if (!direct) {
+      const restoring = this.restoringBuild(key, build);
+      if (restoring) return restoring;
+      if (this.hasConflictingRestore(key, build)) return "conflict";
+    }
+    const savedTimestamp = direct?.saved?.timestamp;
+    if (savedTimestamp && isBuildTimestamp(build.timestamp) && savedTimestamp !== build.timestamp)
+      return "conflict";
+    if (!isBuildQueueId(build.queueId)) return direct ?? "available";
+    if (direct?.restored && direct.saved && "buildUrl" in direct.target) {
+      return matchesSavedRun(direct.saved, direct.target, {
+        number: target.buildNumber,
+        url: target.buildUrl,
+        timestamp: target.timestamp,
+        queueId: build.queueId
+      })
+        ? direct
+        : "conflict";
+    }
+    return this.observedQueueOwner(target, key, build.queueId, direct);
+  }
+
+  private hasConflictingRestore(key: string, build: FollowedBuild) {
+    if (isBuildQueueId(build.queueId) || !isBuildTimestamp(build.timestamp)) return false;
+    for (const entry of this.registry.active()) {
+      if (
+        entry.key.startsWith("unverified:") &&
+        entry.saved?.timestamp &&
+        "buildUrl" in entry.target &&
+        buildKey(entry.target.environment, entry.target.buildUrl) === key &&
+        build.timestamp !== entry.saved.timestamp
+      )
+        return true;
+    }
+    return false;
+  }
+
+  private observedQueueOwner(
+    target: FollowedBuild,
+    key: string,
+    id: number,
+    direct: FollowEntry | undefined
+  ): FollowEntry | "available" | "conflict" {
+    const queued = this.registry.lookup(queueKey(target.environment, id));
+    if (queued && this.distinctRestoredRun(queued, target)) return "conflict";
     if (queued && this.registry.isRetired(queued, key)) return "conflict";
     if (queued && "buildUrl" in queued.target)
-      return queued.target.buildNumber === build.buildNumber ? "following" : "conflict";
-    if (queued && !queued.endedBuilds?.has(key)) return "following";
+      return queued.target.buildNumber === target.buildNumber ? queued : "conflict";
+    if (queued && !queued.endedBuilds?.has(key)) return queued;
     return direct ? "conflict" : "available";
   }
 
   followObservedBuild(build: FollowedBuild): FollowBuildResult {
-    const state = this.getObservedBuildState(build);
-    if (state === "conflict") return "unidentified";
-    const outcome = state === "following" ? "already-following" : this.follow(build, "configured");
+    const owner = this.observedOwner(build);
+    if (owner === "conflict") return "unidentified";
+    const outcome = owner === "available" ? this.follow(build, "configured") : "already-following";
     if (isBuildQueueId(build.queueId))
       rememberRunEndpoint(
-        this.registry.lookup(queueKey(build.environment, build.queueId)),
+        owner === "available"
+          ? this.registry.lookup(queueKey(build.environment, build.queueId))
+          : owner,
         build.observedUrl ?? build.buildUrl,
         build.queueId,
         build.requestOrder
@@ -493,12 +846,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
   }
 
   stopFollowingObservedBuild(build: FollowedBuild): void {
-    if (this.getObservedBuildState(build) !== "following") return;
-    const direct = this.registry.lookup(buildKey(build.environment, build.buildUrl));
-    const queue = isBuildQueueId(build.queueId)
-      ? this.registry.lookup(queueKey(build.environment, build.queueId))
-      : undefined;
-    this.remove(queue ?? direct, "user-stop");
+    const owner = this.observedOwner(build);
+    if (typeof owner !== "string") this.remove(owner, "user-stop");
   }
 
   /** Fresh identity from the literal panel request is independent of notification ownership. */
@@ -542,6 +891,9 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (!target) return;
     const key = buildKey(target.environment, target.buildUrl);
     const direct = this.registry.lookup(key);
+    // The delayed restore will verify this Run. Its panel must not redirect
+    // the live queue item now using the same ID.
+    if (!direct && this.restoringBuild(key, build)) return;
     const observation: RunningObservation | undefined =
       requestOrder === undefined
         ? undefined
@@ -614,7 +966,11 @@ export class BuildCompletionTracker implements vscode.Disposable {
       source
     );
     return identity?.buildNumber === build.buildNumber
-      ? { environment: build.environment, ...identity }
+      ? {
+          environment: build.environment,
+          ...identity,
+          ...(isBuildTimestamp(build.timestamp) && { timestamp: build.timestamp })
+        }
       : undefined;
   }
 
@@ -628,7 +984,12 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (entry) return this.matchRunningEntry(entry, target, id, observation);
     const queue = this.registry.lookup(queueKey(target.environment, id));
     if (!queue) return undefined;
-    if (!this.canUseEntry(queue) || this.registry.isRetired(queue, key)) return "unidentified";
+    if (
+      !this.canUseEntry(queue) ||
+      this.registry.isRetired(queue, key) ||
+      this.distinctRestoredRun(queue, target)
+    )
+      return "unidentified";
     if ("buildUrl" in queue.target && queue.target.buildNumber !== target.buildNumber)
       return "unidentified";
     if (observation) rememberRunStatus(queue, observation.url, observation);
@@ -646,6 +1007,12 @@ export class BuildCompletionTracker implements vscode.Disposable {
     id: number,
     observation?: RunningObservation
   ): FollowBuildResult {
+    if (
+      entry.paused &&
+      entry.runQueueId === id &&
+      this.registry.matchesRun(entry, target.buildNumber, id)
+    )
+      return "already-following";
     if (!this.canUseEntry(entry) || !this.registry.matchesRun(entry, target.buildNumber, id))
       return "unidentified";
     if (observation) rememberRunStatus(entry, observation.url, observation);
@@ -682,6 +1049,10 @@ export class BuildCompletionTracker implements vscode.Disposable {
       return "unidentified";
     }
     const id = isBuildQueueId(build.queueId) ? build.queueId : undefined;
+    if (
+      this.restoringBuild(buildKey(target.environment, target.buildUrl), { ...target, queueId: id })
+    )
+      return "already-following";
     if (id !== undefined) {
       const match = this.matchRunningBuild(target, id);
       if (match) return match;
@@ -913,6 +1284,13 @@ export class BuildCompletionTracker implements vscode.Disposable {
     statusId: number | undefined
   ): details is RunStatus {
     if (!details || details.number !== target.buildNumber) return false;
+    if (
+      prior.restored &&
+      target.timestamp &&
+      prior.saved?.timestamp !== target.timestamp &&
+      details.timestamp !== target.timestamp
+    )
+      return false;
     if (expectedId !== undefined) {
       if (statusId !== undefined) return statusId === expectedId;
       if (current || this.registry.identifiesDifferentQueue(prior, expectedId)) return false;
@@ -933,17 +1311,30 @@ export class BuildCompletionTracker implements vscode.Disposable {
     id: number | undefined,
     previousCompletion: PreviousCompletion | undefined
   ): FollowBuildResult {
-    if (current?.runQueueId !== undefined && id !== undefined && current.runQueueId !== id) {
+    const isolated = current && this.isolateConflictingRun(current, details);
+    const verified = isBuildTimestamp(details.timestamp)
+      ? { ...target, timestamp: details.timestamp }
+      : target;
+    if (
+      !isolated &&
+      current?.runQueueId !== undefined &&
+      id !== undefined &&
+      current.runQueueId !== id
+    ) {
       this.verifyRunAtUrl(key, current, details.number, id);
       const afterRelease = this.registry.lookup(key);
       if (afterRelease && afterRelease !== current && afterRelease.runQueueId !== id)
         return "unidentified";
     }
-    const outcome = this.subscribeBuild({ ...build, queueId: id }, source, previousCompletion);
+    const outcome = this.subscribeBuild(
+      { ...build, queueId: id, timestamp: verified.timestamp },
+      source,
+      previousCompletion
+    );
     const owner = this.registry.lookup(key);
     if (owner && (outcome === "following" || outcome === "already-following")) {
-      if (owner.key === key && "buildUrl" in owner.target) owner.target = target;
-      this.applyFollowedStatus(owner, target, details);
+      if (owner.key === key && "buildUrl" in owner.target) owner.target = verified;
+      this.applyFollowedStatus(owner, verified, details);
       if (this.registry.current(owner).completion) return "following";
     }
     return outcome;
@@ -985,7 +1376,9 @@ export class BuildCompletionTracker implements vscode.Disposable {
       const settled = new Promise<void>((resolve) => {
         settle = resolve;
       });
-      const followed = this.registry.lookup(key);
+      const candidate = this.registry.lookup(key);
+      // Historical queue evidence must never select a new submission's endpoint.
+      const followed = candidate?.restored ? undefined : candidate;
       const evidence =
         followed?.queueEvidence ?? new QueueItemEvidence({ environment, queueId: id, label: "" });
       if (followed && "buildUrl" in followed.target && followed.runQueueId === id) {
@@ -1042,7 +1435,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
           });
         } else if (outcome?.kind === "cancelled") {
           const entry = this.registry.pendingQueue(key);
-          if (entry && !("buildUrl" in entry.target) && this.canUseEntry(entry))
+          if (entry && !entry.restored && !("buildUrl" in entry.target) && this.canUseEntry(entry))
             this.cancelQueueFollow(entry, entry.target);
         }
         if (submissions.observers.size === 0) {
@@ -1102,7 +1495,11 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (!submissions || !this.actions.isCurrentController(build.environment)) return;
     const target = this.resolveTarget(build, "configured");
     if (!target) return;
-    const owner = this.registry.lookup(buildKey(target.environment, target.buildUrl));
+    const runKey = buildKey(target.environment, target.buildUrl);
+    const owner = this.registry.lookup(runKey);
+    const queue = this.registry.lookup(key);
+    if (queue && this.distinctRestoredRun(queue, target)) return;
+    if (owner?.restored || this.restoringBuild(runKey, { ...target, queueId: id })) return;
     if (
       !Array.from(submissions.observers.values()).includes(true) &&
       !this.registry.pendingQueue(key) &&
@@ -1110,17 +1507,24 @@ export class BuildCompletionTracker implements vscode.Disposable {
       !owner?.competingStatuses?.size
     )
       return;
-    if (owner && servesLiteral(owner, target)) {
-      const latest = owner.observedRunIds?.get(
-        normalizeJenkinsUrlForComparison(target.buildUrl, target.environment.url)
-      );
-      if (
-        requestOrder < latestIdentityOrder(owner) ||
-        (latest && requestOrder < latest.requestOrder && latest.queueId !== id)
-      )
-        return;
-    }
+    if (owner && this.isStaleSubmission(owner, target, id, requestOrder)) return;
     submissions.evidence.recordOutcome({ kind: "started", build: target }, true);
+  }
+
+  private isStaleSubmission(
+    owner: FollowEntry,
+    target: FollowedBuild,
+    id: number,
+    requestOrder: number
+  ) {
+    if (!servesLiteral(owner, target)) return false;
+    const latest = owner.observedRunIds?.get(
+      normalizeJenkinsUrlForComparison(target.buildUrl, target.environment.url)
+    );
+    return (
+      requestOrder < latestIdentityOrder(owner) ||
+      (!!latest && requestOrder < latest.requestOrder && latest.queueId !== id)
+    );
   }
 
   private cancelQueueFollow(entry: FollowEntry, queue: FollowedQueueItem): void {
@@ -1148,7 +1552,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     )
       return;
     const pending = this.registry.lookup(queueKey(build.environment, queueId));
-    if (!pending || !this.canUseEntry(pending)) return;
+    if (!pending || !this.canUseEntry(pending) || pending.restored) return;
     if ("buildUrl" in pending.target) {
       // Discovery may have proved the alternate before the handed-off run's first poll.
       // Any outstanding poll shares the verification and will make the same transition.
@@ -1185,7 +1589,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
     target: FollowTarget,
     runQueueId?: number,
     pending?: FollowEntry,
-    previousCompletion?: PreviousCompletion
+    previousCompletion?: PreviousCompletion,
+    saved?: SavedFollow
   ): boolean {
     if (this.disposed || this.registry.lookup(key)) {
       return false;
@@ -1193,13 +1598,16 @@ export class BuildCompletionTracker implements vscode.Disposable {
     const entry: FollowEntry = {
       key,
       target,
+      saved,
+      restored: !!saved || pending?.restored,
+      paused: saved ? "Restoring" : undefined,
       backoff: createPollBackoff(this.initialPollMs, this.maxPollMs),
       consecutiveErrors: 0,
       latestRunningOrder: nextBuildObservationOrder(),
       previousCompletion,
       runQueueId
     };
-    if (!("buildUrl" in target)) {
+    if (!("buildUrl" in target) && !saved?.controllerChanged) {
       let settle!: () => void;
       const settled = new Promise<void>((resolve) => {
         settle = resolve;
@@ -1214,6 +1622,10 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (!binding) {
       releasePolling(entry);
       return false;
+    }
+    if (saved) {
+      this.publish();
+      return true;
     }
     // Queue items expire soon after starting. Check immediately on subscription.
     this.schedule(entry, pending || !("buildUrl" in target) ? 0 : undefined);
@@ -1238,11 +1650,17 @@ export class BuildCompletionTracker implements vscode.Disposable {
     for (const entry of this.registry.active()) {
       this.stopIfControllerChanged(entry);
     }
+    if (this.persistence?.enabled()) void this.restore();
+    else if (this.persistence) this.scheduleReconciliation(this.persistence, ++this.generation);
   }
 
   private stopIfControllerChanged(entry: FollowEntry): boolean {
     if (this.actions.isCurrentController(entry.target.environment)) {
       return false;
+    }
+    if (entry.saved && this.persistence?.enabled()) {
+      this.pause(entry, "Environment unavailable");
+      return true;
     }
     this.remove(entry);
     void vscode.window.showInformationMessage(
@@ -1267,6 +1685,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
           : "Select a followed build",
         items: Array.from(this.registry.active(), (entry) => ({
           label: followLabel(entry.target),
+          detail: entry.paused,
           description: stopOnly
             ? displayEnvironment(entry.target.environment)
             : (entry.target.environment.name ?? entry.target.environment.url),
@@ -1281,13 +1700,13 @@ export class BuildCompletionTracker implements vscode.Disposable {
 
     if (stopOnly) {
       const current = this.registry.current(selected);
-      if (this.canUseEntry(current)) this.remove(current, "user-stop");
+      this.remove(current, "user-stop");
       return;
     }
     const action = await this.pickWhileFollowing(() => {
       const entry = this.registry.current(selected);
       const labels =
-        "buildUrl" in entry.target
+        !entry.paused && "buildUrl" in entry.target
           ? [OPEN_BUILD_DETAILS_ACTION, STOP_FOLLOWING_ACTION]
           : [STOP_FOLLOWING_ACTION];
       return {
@@ -1296,12 +1715,12 @@ export class BuildCompletionTracker implements vscode.Disposable {
       };
     });
     const current = this.registry.current(selected);
-    if (!action || !this.canUseEntry(current)) {
+    if (!action || !this.registry.isActive(current)) {
       return;
     }
     if (action === STOP_FOLLOWING_ACTION) {
       this.remove(current, "user-stop");
-    } else if ("buildUrl" in current.target) {
+    } else if ("buildUrl" in current.target && this.canUseEntry(current)) {
       const build = current.target;
       const endpoint = this.actionEndpoint(
         build,
@@ -1374,6 +1793,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     if (
       !status ||
       !this.registry.matchesRun(owner, status.number, status.queueId) ||
+      (owner.restored && owner.saved && !matchesSavedRun(owner.saved, build, status)) ||
       staleRunStatus(owner, build.buildNumber, startingQueueId, status) ||
       (endpoint.statusConflictOrder !== undefined &&
         !isExactTerminal(owner, build.buildNumber, status)) ||
@@ -1448,6 +1868,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
       return;
     }
     this.disposed = true;
+    this.lifecycleSubscription?.dispose();
+    clearTimeout(this.restoreTimer);
     for (const entry of this.registry.releaseAll()) {
       entry.deferredCompletion?.resolvePanelClaim?.(alreadyHandled);
       releasePolling(entry);
@@ -1470,27 +1892,127 @@ export class BuildCompletionTracker implements vscode.Disposable {
     clearEntryTimer(entry);
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
+      if (entry.paused === "Unavailable — retrying") {
+        entry.paused = undefined;
+        this.publish();
+      }
       void this.poll(entry);
     }, delay);
   }
 
   private canUseEntry(entry: FollowEntry): boolean {
-    return this.registry.isActive(entry) && !this.stopIfControllerChanged(entry);
+    return !entry.paused && this.registry.isActive(entry) && !this.stopIfControllerChanged(entry);
   }
 
   private poll(entry: FollowEntry, locatedBuild?: QueueExecutable): Promise<void> {
     if (!this.canUseEntry(entry)) return Promise.resolve();
+    entry.pollGeneration = this.generation;
     const { target } = entry;
+    if ("buildUrl" in target && entry.saved && entry.key.startsWith("unverified:"))
+      return this.verifyRestoredRun(entry, target, entry.saved);
     return "buildUrl" in target
       ? this.pollRun(entry, target)
       : this.pollQueue(entry, target, locatedBuild);
   }
 
+  private async verifyRestoredRun(
+    entry: FollowEntry,
+    target: FollowedBuild,
+    saved: SavedFollow
+  ): Promise<void> {
+    // Keep this lookup independent of the live registry until the original identity
+    // is corroborated. An old controller's queue ID or URL must not claim a new run.
+    try {
+      const requestOrder = nextBuildObservationOrder();
+      const status = await this.dataService.getBuildDetails(target.environment, target.buildUrl, {
+        statusOnly: true,
+        bypassCache: true
+      });
+      if (!this.canUseEntry(entry) || !entry.key.startsWith("unverified:")) return;
+      if (!matchesSavedRun(saved, target, status)) {
+        this.pause(entry, "Jenkins could not confirm the original build");
+        return;
+      }
+      if (!this.registry.activateRestored(entry)) {
+        this.reconcileRestoredRun(entry, target, status, requestOrder);
+        return;
+      }
+      this.applyPolledRun(entry, target, { ...status, requestOrder }, undefined);
+    } catch (error) {
+      if (this.canUseEntry(entry)) this.handlePollError(entry, error);
+    }
+  }
+
+  private reconcileRestoredRun(
+    entry: FollowEntry,
+    target: FollowedBuild,
+    status: JenkinsBuildDetails,
+    requestOrder: number
+  ) {
+    // A newer Run can occupy this URL while the original read is in
+    // flight. Only coalesce owners when the response verifies both.
+    const key = buildKey(target.environment, target.buildUrl);
+    const incumbent = this.registry.lookup(key);
+    const timestamp = isBuildTimestamp(status.timestamp) ? status.timestamp : target.timestamp;
+    const same =
+      incumbent?.saved &&
+      "buildUrl" in incumbent.target &&
+      matchesSavedRun(incumbent.saved, incumbent.target, { ...status, timestamp });
+    if (status.building === false) {
+      this.finishVerifiedRun(
+        entry,
+        {
+          ...target,
+          timestamp,
+          queueId: status.queueId,
+          result: status.result,
+          requestOrder
+        },
+        false,
+        same ? [incumbent] : []
+      );
+    } else if (same) this.remove(entry);
+    else this.schedule(entry);
+  }
+
+  /** The response already verified this saved Run. Do not look it up
+   * again through a public URL or queue alias that another Run may own. */
+  private finishVerifiedRun(
+    entry: FollowEntry,
+    completed: FollowedBuildCompletion,
+    previouslyDelivered: boolean,
+    aliases: FollowEntry[] = []
+  ): PanelCompletionDecision {
+    const id = isBuildQueueId(completed.queueId) ? completed.queueId : undefined;
+    if ("buildUrl" in entry.target)
+      entry.target = {
+        ...entry.target,
+        timestamp: completed.timestamp ?? entry.target.timestamp,
+        queueId: id
+      };
+    const terminal = this.captureTerminalObservation(
+      entry,
+      completed,
+      completed.result,
+      id,
+      previouslyDelivered ? "previously-notified" : "requested",
+      completed.requestOrder
+    );
+    return this.deliverFollowCompletion(
+      entry,
+      aliases,
+      completed,
+      terminal,
+      buildKey(completed.environment, completed.buildUrl)
+    );
+  }
+
   private async pollQueue(
     entry: FollowEntry,
-    target: FollowedQueueItem,
+    queue: FollowedQueueItem,
     locatedBuild?: QueueExecutable
   ): Promise<void> {
+    const target = queue;
     const read = startQueueRead();
     entry.queueRead = read;
     try {
@@ -1499,7 +2021,34 @@ export class BuildCompletionTracker implements vscode.Disposable {
         await this.acceptQueueExecutable(entry, target, known, read);
         return;
       }
-      const { item, outcome } = await this.readQueueObservation(target, read, entry);
+      const observed = await this.readQueueObservation(target, read, entry).catch(async (error) => {
+        if (!isNotFoundError(error) || !this.dataService.getBuildsForJob || !entry.saved)
+          throw error;
+        const original = { ...target, taskUrl: entry.saved.jobUrl };
+        const build = await recoverExpiredQueue(
+          this.dataService.getBuildsForJob.bind(this.dataService),
+          original,
+          () => this.canUseEntry(entry)
+        );
+        if (!build || !this.canUseEntry(entry)) throw error;
+        if (entry.endedBuilds?.has(buildKey(build.environment, build.buildUrl))) {
+          this.remove(entry);
+          return undefined;
+        }
+        // History belongs to this job. Verify the numbered candidate directly,
+        // independent of any live queue item with the same ID.
+        entry.restored = true;
+        this.registry.isolateRestored(entry);
+        releasePolling(entry);
+        entry.queueEvidence = undefined;
+        entry.target = build;
+        this.save(entry);
+        this.publish();
+        await this.poll(entry);
+        return undefined;
+      });
+      if (!observed) return;
+      const { item, outcome } = observed;
       const executable =
         outcome?.kind === "started"
           ? outcome.build
@@ -1516,6 +2065,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
         return;
       }
       this.updateQueueTask(entry, target, item);
+      if (!this.canUseEntry(entry)) return;
       entry.consecutiveErrors = 0;
       this.schedule(entry);
     } catch (error) {
@@ -1530,11 +2080,45 @@ export class BuildCompletionTracker implements vscode.Disposable {
     target: FollowedQueueItem,
     item?: JenkinsQueueItem
   ): void {
-    const taskUrl = item?.task?.url;
-    if (!taskUrl || taskUrl === target.taskUrl) return;
+    const reported = item?.task?.url;
+    const inQueueSince = isBuildTimestamp(item?.inQueueSince)
+      ? item.inQueueSince
+      : target.inQueueSince;
+    const taskUrl =
+      entry.restored && reported
+        ? comparisonJobIdentity(target.environment.url, reported)
+        : reported;
+    if (taskUrl && item?.id === target.queueId && entry.key.startsWith("unverified:")) {
+      if (this.hasLiveQueueTask(target, taskUrl, inQueueSince)) {
+        // A follow chosen from the live row while restoration was in flight
+        // already tracks this confirmed task. Keep a single stoppable owner.
+        this.remove(entry);
+        return;
+      }
+      if (this.registry.activateRestored(entry)) this.publish();
+    }
+    if ((!taskUrl || taskUrl === target.taskUrl) && inQueueSince === target.inQueueSince) return;
     // A later number-only response can use the task URL from this same queue item.
-    entry.target = describeQueueTask({ ...target, taskUrl });
+    entry.target = describeQueueTask({
+      ...target,
+      taskUrl: taskUrl ?? target.taskUrl,
+      inQueueSince
+    });
+    this.save(entry);
     if (entry.target.label !== target.label) this.publish();
+  }
+
+  private hasLiveQueueTask(target: FollowedQueueItem, taskUrl: string, inQueueSince?: number) {
+    const current = this.registry.pendingQueue(queueKey(target.environment, target.queueId));
+    return (
+      current &&
+      !("buildUrl" in current.target) &&
+      current.target.taskUrl &&
+      comparisonJobIdentity(target.environment.url, current.target.taskUrl) === taskUrl &&
+      (!current.target.inQueueSince ||
+        !inQueueSince ||
+        current.target.inQueueSince === inQueueSince)
+    );
   }
 
   private endQueuePoll(
@@ -1984,6 +2568,20 @@ export class BuildCompletionTracker implements vscode.Disposable {
     });
   }
 
+  /** Check fresh Run evidence before any path can merge or persist a new queue alias. */
+  private isolateConflictingRun(entry: FollowEntry, details: RunStatus): boolean {
+    if (
+      !entry.restored ||
+      !entry.saved ||
+      !("buildUrl" in entry.target) ||
+      matchesSavedRun(entry.saved, entry.target, details)
+    )
+      return false;
+    this.registry.isolateRestored(entry);
+    this.pause(entry, "Jenkins could not confirm the original build");
+    return true;
+  }
+
   private applyFollowedStatus(
     entry: FollowEntry,
     target: FollowedBuild,
@@ -1995,13 +2593,26 @@ export class BuildCompletionTracker implements vscode.Disposable {
       !isExactTerminal(entry, target.buildNumber, details)
     )
       return entry;
+    if (this.isolateConflictingRun(entry, details)) return;
+    if (
+      "buildUrl" in entry.target &&
+      isBuildTimestamp(details.timestamp) &&
+      !entry.target.timestamp &&
+      (this.persistence?.enabled() || entry.restored || entry.queueReceipts)
+    ) {
+      entry.target = { ...entry.target, timestamp: details.timestamp };
+      if (details.building) this.save(entry);
+    }
     rememberRunStatus(entry, target.buildUrl, details);
     if (!this.reconcileTerminalStatus(entry, details) || entry.deferredCompletion) return undefined;
-    const owner = this.bindStatusIdentity(entry, target, details, earlierCompletions);
+    const observed = isBuildTimestamp(details.timestamp)
+      ? { ...target, timestamp: details.timestamp }
+      : target;
+    const owner = this.bindStatusIdentity(entry, observed, details, earlierCompletions);
     if (!owner) return undefined;
     if (details.building === false) {
       this.finishFollow(
-        target,
+        observed,
         details.result,
         owner.runQueueId,
         "requested",
@@ -2059,6 +2670,28 @@ export class BuildCompletionTracker implements vscode.Disposable {
     const requested = this.dataService.getQueueItem(queue.environment, queue.queueId).then(
       async (item) => {
         const submissions = this.queueSubmissions.get(key);
+        if (
+          queue.inQueueSince &&
+          isBuildTimestamp(item.inQueueSince) &&
+          queue.inQueueSince !== item.inQueueSince
+        ) {
+          if (this.canUseEntry(entry)) {
+            entry.restored = true;
+            this.pauseQueueVerification(entry, "Jenkins reused this queue item number");
+          }
+          return { item, outcome: undefined };
+        }
+        if (
+          entry.restored &&
+          queue.taskUrl &&
+          item.task?.url &&
+          comparisonJobIdentity(queue.environment.url, item.task.url) !==
+            comparisonJobIdentity(queue.environment.url, queue.taskUrl, "configured")
+        ) {
+          if (this.canUseEntry(entry))
+            this.pauseQueueVerification(entry, "Queue item belongs to a different job");
+          return { item, outcome: undefined };
+        }
         const outcome = this.canUseEntry(entry)
           ? entry.queueEvidence?.observe(item)
           : resolveFollowedQueueItem(queue, item, entry.queueEvidence?.submittedJobUrl);
@@ -2244,17 +2877,95 @@ export class BuildCompletionTracker implements vscode.Disposable {
     read: QueueIdentityRead | undefined
   ): Promise<void> {
     if (this.disposed || !read) return;
+    if (entry.restored && !this.matchesQueueJob(target, executable)) {
+      this.pauseQueueVerification(entry, "Queue item belongs to a different job");
+      return;
+    }
     let assignment: QueueAssignment = { build: executable };
     if (executable.fallbackUrl) {
       const selected = await this.selectAssignedExecutable(entry, target, executable);
       if (!selected) return;
       assignment = selected;
     }
+    if (entry.restored && !this.confirmedAssignment(entry, target, assignment.build)) {
+      this.pauseQueueVerification(entry);
+      return;
+    }
+    if (entry.key.startsWith("unverified:") && !this.registry.activateRestored(entry)) {
+      if (!this.canUseEntry(entry)) return;
+      // A live subscription already owns the queue key. Verify this
+      // corroborated executable by its numbered endpoint independently.
+      releasePolling(entry);
+      entry.queueEvidence = undefined;
+      entry.target = {
+        ...assignment.build,
+        queueId: target.queueId,
+        timestamp: assignment.build.queueStatus?.timestamp ?? assignment.build.timestamp
+      };
+      this.save(entry);
+      this.publish();
+      await this.poll(entry);
+      return;
+    }
     const owner = this.registry.current(entry);
     if (this.registry.isActive(owner)) {
       return this.adoptQueueExecutable(entry, owner, target.queueId, assignment, read);
     }
     return this.reconcileCompletedExecutable(owner, target, assignment.build, read);
+  }
+
+  private confirmedAssignment(
+    entry: FollowEntry,
+    target: FollowedQueueItem,
+    build: QueueExecutable
+  ) {
+    return (
+      matchesSavedJob(target, build) &&
+      (!build.queueStatus ||
+        this.confirmedQueueRun(entry, build, target.queueId, build.queueStatus))
+    );
+  }
+
+  private matchesQueueJob(target: FollowedQueueItem, executable: QueueExecutable) {
+    if (matchesSavedJob(target, executable)) return true;
+    if (!executable.fallbackUrl) return false;
+    const job = comparisonJobIdentity(
+      target.environment.url,
+      new URL("../", executable.buildUrl).href,
+      "configured"
+    );
+    return !job && matchesSavedJob(target, { ...executable, buildUrl: executable.fallbackUrl });
+  }
+
+  private pauseQueueVerification(
+    entry: FollowEntry,
+    reason = "Jenkins could not confirm the queue item's build"
+  ) {
+    if ("buildUrl" in entry.target || !this.canUseEntry(entry)) return;
+    // The route selector retains its last successful response. A contradictory
+    // response must not be reused after a credential or environment change.
+    this.registry.isolateRestored(entry);
+    entry.queueEvidence = new QueueItemEvidence(entry.target);
+    entry.queueEvidence.observe({ id: entry.target.queueId, task: { url: entry.target.taskUrl } });
+    entry.queueExecutable = undefined;
+    entry.disputedBuild = undefined;
+    this.pause(entry, reason);
+  }
+
+  private confirmedQueueRun(
+    entry: FollowEntry,
+    build: FollowedBuild,
+    id: number,
+    status: RunStatus
+  ) {
+    const since =
+      "buildUrl" in entry.target ? entry.saved?.inQueueSince : entry.target.inQueueSince;
+    if (since && (!isBuildTimestamp(status.timestamp) || status.timestamp < since)) return false;
+    return (
+      status.number === build.buildNumber &&
+      status.queueId === id &&
+      corroboratesBuildUrl(build.environment.url, build, status.url)
+    );
   }
 
   private async selectAssignedExecutable(
@@ -2279,8 +2990,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
         active
       );
     } catch (error) {
-      if (active())
-        this.retryQueueConfirmation(entry, formatActionError(error), isTerminalClientError(error));
+      if (active()) this.handleAssignmentError(entry, error);
       return undefined;
     }
     if (!active()) return undefined;
@@ -2309,15 +3019,9 @@ export class BuildCompletionTracker implements vscode.Disposable {
     const previousResultAtUrl = () =>
       read.priorResults?.get(build.buildNumber)?.get(key) ?? entry.unverifiedResults?.get(key);
     let priorResult = previousResultAtUrl();
-    if (entry.endedBuilds?.has(key)) {
-      if (owner === entry) this.remove(entry);
-      return;
-    }
-    // A terminal queue observation already identifies its run. The last read only
-    // decides whether that result was announced at another numbered endpoint.
-    if (owner === entry && entry.deferredCompletion && !priorResult) return;
-    if (this.claimTerminalAssignment(owner, build, id, routeOwner)) return;
+    if (this.skipQueueAssignment(entry, owner, key, priorResult)) return;
     const incumbent = this.registry.lookup(key);
+    if (!incumbent?.restored && this.claimTerminalAssignment(owner, build, id, routeOwner)) return;
     let confirmed = build.queueStatus;
     if (this.needsAssignmentConfirmation(entry, owner, key, id, priorResult, incumbent)) {
       const verification =
@@ -2336,6 +3040,21 @@ export class BuildCompletionTracker implements vscode.Disposable {
       ({ owner, priorResult } = current);
     }
     this.applyQueueAssignment(entry, owner, build, id, key, incumbent, confirmed, priorResult);
+  }
+
+  private skipQueueAssignment(
+    entry: FollowEntry,
+    owner: FollowEntry,
+    key: string,
+    priorResult: PriorResult | undefined
+  ) {
+    if (entry.endedBuilds?.has(key)) {
+      if (owner === entry) this.remove(entry);
+      return true;
+    }
+    // A terminal queue observation already identifies its run. The last read only
+    // decides whether that result was announced at another numbered endpoint.
+    return owner === entry && !!entry.deferredCompletion && !priorResult;
   }
 
   private reconcileVerifiedAssignment(
@@ -2369,7 +3088,13 @@ export class BuildCompletionTracker implements vscode.Disposable {
     rememberRunStatus(owner, build.buildUrl, status);
     if (routeOwner || status.building !== false || status.queueId !== id) return false;
     void this.claimPanelCompletion({
-      notice: { ...build, queueId: id, result: status.result, requestOrder: status.requestOrder },
+      notice: {
+        ...build,
+        timestamp: status.timestamp ?? build.timestamp,
+        queueId: id,
+        result: status.result,
+        requestOrder: status.requestOrder
+      },
       subscribersOnly: true
     });
     return true;
@@ -2387,7 +3112,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
       prior ||
         entry.disputedBuild ||
         this.registry.isRetired(owner, key) ||
-        (incumbent && incumbent !== owner && incumbent.runQueueId !== id)
+        (incumbent && incumbent !== owner && (incumbent.runQueueId !== id || incumbent.restored))
     );
   }
 
@@ -2430,7 +3155,10 @@ export class BuildCompletionTracker implements vscode.Disposable {
     ) {
       if (!this.releaseAnnouncedAssignment(owner, build, id, key, confirmed, priorResult)) return;
     } else if (owner === entry) {
-      this.handoff(entry, build);
+      const assigned = isBuildTimestamp(confirmed?.timestamp)
+        ? { ...build, timestamp: confirmed.timestamp }
+        : build;
+      this.handoff(entry, assigned, true);
       // The initial checked read already observed the run. Resume on the normal backoff.
       const started = this.registry.lookup(key);
       if (!incumbent && confirmed?.building && started && this.registry.isActive(started))
@@ -2592,6 +3320,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
       details.number !== build.buildNumber
     )
       return;
+    if (this.isolateConflictingRun(entry, details)) return;
     rememberRunStatus(entry, observed.buildUrl, details);
     if (!this.reconcileTerminalStatus(entry, details)) return;
     const announced = this.alreadyAnnounced(entry, id, details);
@@ -2625,7 +3354,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
       // The URL could still have belonged to a different run before Jenkins assigned it.
       details = verification?.status ?? (await this.readBuildStatus(build, id));
     } catch (error) {
-      this.retryQueueConfirmation(entry, formatActionError(error), isTerminalClientError(error));
+      this.handleAssignmentError(entry, error);
       return undefined;
     }
     if (
@@ -2635,6 +3364,10 @@ export class BuildCompletionTracker implements vscode.Disposable {
     ) {
       const conflict = this.settleStatusConflict(incumbent, details);
       if (conflict) await conflict;
+    }
+    if (entry.restored && !this.confirmedQueueRun(entry, build, id, details)) {
+      if (this.canUseEntry(entry)) this.pauseQueueVerification(entry);
+      return;
     }
     await this.waitForNumberedStatusConflict(entry, observed, build, details);
     return this.applyQueueConfirmation(entry, build, id, observed, dispute, details);
@@ -2717,11 +3450,12 @@ export class BuildCompletionTracker implements vscode.Disposable {
     id: number,
     details: RunStatus
   ): void {
-    if (current && current !== owner && !this.registry.matchesRun(current, build.buildNumber, id)) {
-      this.verifyRunAtUrl(key, current, details.number, id);
+    if (current && current !== owner && !this.isolateConflictingRun(current, details)) {
+      if (!this.registry.matchesRun(current, build.buildNumber, id))
+        this.verifyRunAtUrl(key, current, details.number, id);
+      if (this.registry.lookup(key) === current)
+        rememberRunStatus(current, build.buildUrl, details);
     }
-    if (current && current !== owner && this.registry.isActive(current))
-      rememberRunStatus(current, build.buildUrl, details);
     rememberRunStatus(owner, build.buildUrl, details);
   }
 
@@ -2771,6 +3505,12 @@ export class BuildCompletionTracker implements vscode.Disposable {
     });
   }
 
+  private handleAssignmentError(entry: FollowEntry, error: unknown) {
+    if (!this.canUseEntry(entry)) return;
+    if (entry.saved) this.handlePollError(entry, error);
+    else this.retryQueueConfirmation(entry, formatActionError(error), isTerminalClientError(error));
+  }
+
   private retryQueueConfirmation(entry: FollowEntry, reason: string, terminal = false): void {
     // A late alias for a run already tracked at its own verified URL is optional.
     if (!this.canUseEntry(entry) || "buildUrl" in entry.target || entry.deferredCompletion) return;
@@ -2807,7 +3547,63 @@ export class BuildCompletionTracker implements vscode.Disposable {
     return false;
   }
 
-  private bindRunQueue(entry: FollowEntry, build: FollowedBuild, queueId: number): FollowEntry {
+  /** Live plugin routes can share queue evidence. Across restarts a reused
+   * queue number alone cannot correlate different tasks, URLs or timestamps. */
+  private distinctRestoredRun(
+    entry: FollowEntry,
+    build: FollowedBuild,
+    otherRestored = false
+  ): boolean {
+    const target = entry.target;
+    if (!entry.restored && !otherRestored) {
+      return (
+        !("buildUrl" in target) &&
+        !!target.inQueueSince &&
+        isBuildTimestamp(build.timestamp) &&
+        build.timestamp < target.inQueueSince
+      );
+    }
+    if (!("buildUrl" in target)) {
+      // A panel observation cannot stand in for the queue's executable
+      // unless it also corroborates the saved enqueue time.
+      return (
+        otherRestored ||
+        (!!target.inQueueSince && !isBuildTimestamp(build.timestamp)) ||
+        !matchesSavedJob(target, build, entry.saved?.jobUrl)
+      );
+    }
+    if (target.timestamp && build.timestamp && target.timestamp !== build.timestamp) return true;
+    const key = buildKey(build.environment, build.buildUrl);
+    return (
+      key !== buildKey(target.environment, target.buildUrl) && this.registry.lookup(key) !== entry
+    );
+  }
+
+  private bindRunQueue(
+    entry: FollowEntry,
+    build: FollowedBuild,
+    queueId: number,
+    assignment?: FollowEntry
+  ): FollowEntry {
+    const key = queueKey(build.environment, queueId);
+    const other = this.registry.lookup(key);
+    const pending = this.registry.pendingQueue(key);
+    // A verified restored build owns its numbered URL. Keep the queue ID as
+    // corroboration without claiming a live queue alias for an unrelated job.
+    if (
+      (entry.restored && (!pending || assignment !== pending)) ||
+      (other &&
+        other !== entry &&
+        other !== assignment &&
+        this.distinctRestoredRun(other, build, entry.restored))
+    ) {
+      if (entry.runQueueId === undefined) {
+        entry.runQueueId = queueId;
+        if (entry.saved?.queueId !== queueId) this.save(entry);
+      }
+      return entry;
+    }
+    if (pending?.paused) return entry;
     const binding = this.registry.bindQueue(entry, build, queueId);
     if (binding) this.applyBinding(binding);
     return binding?.owner ?? entry;
@@ -2822,6 +3618,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
   }
 
   private applyBinding({ owner, merged }: FollowBinding): void {
+    if (merged.some((entry) => entry.restored)) owner.restored = true;
+    this.save(owner, merged);
     for (const previous of merged) {
       releasePolling(previous);
       const terminal = previous.deferredCompletion;
@@ -2841,14 +3639,17 @@ export class BuildCompletionTracker implements vscode.Disposable {
     owner.deferredCompletion = terminal;
   }
 
-  private handoff(queue: FollowEntry, build: FollowedBuild): void {
-    if ("buildUrl" in queue.target) return;
+  private handoff(queue: FollowEntry, build: FollowedBuild, assignedByQueue = false): void {
+    if ("buildUrl" in queue.target || queue.paused) return;
+    // Only the queue's own response can invalidate its task. A panel for
+    // another job may simply be reporting a reused queue number.
+    if (!assignedByQueue && this.distinctRestoredRun(queue, build)) return;
     const queueId = queue.target.queueId;
     const key = buildKey(build.environment, build.buildUrl);
     const existing = this.registry.lookup(key);
     if (existing) {
       if (!this.registry.matchesRun(existing, build.buildNumber, queueId)) return;
-      this.bindRunQueue(existing, build, queueId);
+      this.bindRunQueue(existing, build, queueId, queue);
       return;
     }
     if (queue.endedBuilds?.has(key)) {
@@ -2859,25 +3660,46 @@ export class BuildCompletionTracker implements vscode.Disposable {
   }
 
   private handlePollError(entry: FollowEntry, error: unknown): void {
+    // A credential edit may finish reconciliation before an old client
+    // rejects its request. Retry with the current client before pausing.
+    if (entry.saved && entry.pollGeneration !== this.generation) {
+      this.schedule(entry, 1000);
+      return;
+    }
     const queued = !("buildUrl" in entry.target);
     entry.consecutiveErrors += 1;
+    if (entry.saved && !isNotFoundError(error)) {
+      if (requiresSignIn(error)) {
+        this.pause(entry, "Sign in required");
+        return;
+      }
+      if (entry.consecutiveErrors >= this.maxConsecutiveErrors) {
+        this.pause(entry, "Unavailable — retrying");
+        this.schedule(entry, this.maxPollMs);
+        return;
+      }
+    }
     if (
       isNotFoundError(error) ||
       (queued && isTerminalClientError(error)) ||
       entry.consecutiveErrors >= this.maxConsecutiveErrors
     ) {
-      const reason = isNotFoundError(error)
-        ? queued
-          ? "the queue item disappeared before Jenkins identified its build."
-          : "the build no longer exists."
-        : formatActionError(error);
-      this.remove(entry);
-      void vscode.window.showWarningMessage(
-        `Stopped following ${followLabel(entry.target)}: ${reason}`
-      );
+      this.stopAfterPollError(entry, error, queued);
       return;
     }
     this.schedule(entry);
+  }
+
+  private stopAfterPollError(entry: FollowEntry, error: unknown, queued: boolean) {
+    const reason = isNotFoundError(error)
+      ? queued
+        ? "the queue item disappeared before Jenkins identified its build."
+        : "the build no longer exists."
+      : formatActionError(error);
+    this.remove(entry);
+    void vscode.window.showWarningMessage(
+      `Stopped following ${followLabel(entry.target)}: ${reason}`
+    );
   }
 
   /** Let an outstanding started notification see results delivered by Build Details itself. */
@@ -2887,7 +3709,10 @@ export class BuildCompletionTracker implements vscode.Disposable {
     const noticeOrder = build.noticeOrder ?? nextBuildObservationOrder();
     if (!isBuildQueueId(queueId)) {
       const key = buildKey(build.environment, build.buildUrl);
-      this.registry.rememberEndedBuild(build.environment, key, undefined, { result, noticeOrder });
+      this.registry.rememberEndedBuild(build.environment, key, undefined, {
+        ...build,
+        noticeOrder
+      });
       this.rememberResultDuringQueueReads(build, key, { result, noticeOrder });
       if (decision) this.commitUnverifiedResult(decision, result, noticeOrder);
     }
@@ -2895,18 +3720,15 @@ export class BuildCompletionTracker implements vscode.Disposable {
   }
 
   /** A panel result is authoritative for its own queue ID; its numbered URL may have been reused. */
-  async claimPanelCompletion({
-    notice: completed,
-    previouslyDelivered = false,
-    subscribersOnly = false
-  }: PanelCompletionRequest): Promise<PanelCompletionDecision> {
-    const { result, queueId } = completed;
+  async claimPanelCompletion(request: PanelCompletionRequest): Promise<PanelCompletionDecision> {
     if (this.disposed) return alreadyHandled;
-    const key = buildKey(completed.environment, completed.buildUrl);
-    const direct = this.registry.lookup(key);
-    const identified = this.findPanelQueueSubscriber(completed);
-    if (subscribersOnly && !this.hasCompletionSubscriber(completed, direct, identified))
-      return alreadyHandled;
+    const { notice: completed, previouslyDelivered = false } = request;
+    const { result, queueId } = completed;
+    const owners = this.resolvePanelOwners(request);
+    if ("disposition" in owners) return owners;
+    const verified = this.verifyPanelOwners(request, owners);
+    if ("disposition" in verified) return verified;
+    const { direct, identified } = verified;
     if (
       direct &&
       "buildUrl" in direct.target &&
@@ -2931,6 +3753,127 @@ export class BuildCompletionTracker implements vscode.Disposable {
       previouslyDelivered ? "previously-notified" : "requested"
     );
     return previouslyDelivered ? alreadyHandled : this.panelDecisionFor(claim);
+  }
+
+  private resolvePanelOwners(
+    request: PanelCompletionRequest
+  ): PanelOwners | PanelCompletionDecision {
+    const { notice: completed, previouslyDelivered = false } = request;
+    const key = buildKey(completed.environment, completed.buildUrl);
+    const direct = this.registry.lookup(key);
+    const pendingRun = this.restoringBuild(key, completed);
+    if (pendingRun && direct && this.actions.isCurrentController(completed.environment)) {
+      const same =
+        direct.saved &&
+        "buildUrl" in direct.target &&
+        matchesSavedRun(direct.saved, direct.target, panelObservation(completed));
+      return this.finishVerifiedRun(
+        pendingRun,
+        completed,
+        previouslyDelivered,
+        same ? [direct] : []
+      );
+    }
+    let identified = this.findPanelQueueSubscriber(completed);
+    if (
+      identified &&
+      this.distinctRestoredRun(identified, completed, Boolean(pendingRun || direct?.restored))
+    )
+      identified = undefined;
+    if (direct || identified) return { direct, identified };
+    const pending = pendingRun ?? this.restoringBuild(key, completed, true);
+    if (!pending?.saved || !("buildUrl" in pending.target)) return {};
+    return this.activatePanelOwner(pending, pending.saved, pending.target, request);
+  }
+
+  private activatePanelOwner(
+    pending: FollowEntry,
+    saved: SavedFollow,
+    target: FollowedBuild,
+    { notice: completed, previouslyDelivered, subscribersOnly }: PanelCompletionRequest
+  ): PanelOwners | PanelCompletionDecision {
+    if (!matchesSavedRun(saved, target, panelObservation(completed))) {
+      if (previouslyDelivered || subscribersOnly) return alreadyHandled;
+      return this.unverifiedPanelDelivery(pending, completed, completed.result);
+    }
+    if (!this.registry.activateRestored(pending)) return {};
+    pending.paused = undefined;
+    return { direct: pending };
+  }
+
+  private verifyPanelOwners(
+    request: PanelCompletionRequest,
+    { direct, identified }: PanelOwners
+  ): PanelOwners | PanelCompletionDecision {
+    const { notice: completed, subscribersOnly } = request;
+    const restored = identified ?? direct;
+    const verifySaved =
+      restored?.restored ||
+      restored?.paused === "Unavailable — retrying" ||
+      restored?.paused === "Sign in required";
+    if (restored?.saved) {
+      const decision = this.checkSavedCompletion(request, restored, restored.saved, !!verifySaved);
+      if (decision) return decision;
+      if (
+        verifySaved &&
+        !identified &&
+        direct &&
+        "buildUrl" in restored.target &&
+        isBuildQueueId(completed.queueId)
+      ) {
+        identified = this.bindRunQueue(direct, restored.target, completed.queueId);
+      }
+    }
+    if (subscribersOnly && !this.hasCompletionSubscriber(completed, direct, identified))
+      return alreadyHandled;
+    if (verifySaved && restored?.saved) restored.paused = undefined;
+    return { direct, identified };
+  }
+
+  private checkSavedCompletion(
+    request: PanelCompletionRequest,
+    restored: FollowEntry,
+    saved: SavedFollow,
+    verifySaved: boolean
+  ): PanelCompletionDecision | undefined {
+    const { notice: completed, previouslyDelivered = false, subscribersOnly } = request;
+    const target = restored.target;
+    const fallback = subscribersOnly || previouslyDelivered ? alreadyHandled : panelDelivery;
+    // A second report for a retired run must not settle its replacement.
+    if (hasConflictingTimestamp(target, saved, completed)) return fallback;
+    if (!verifySaved) return undefined;
+    // A successful panel read may arrive before credential reconciliation.
+    // Keep partial evidence until verification without restarting a paused poll.
+    const awaitingCredentials = restored.paused === "Sign in required";
+    if (restored.paused && !awaitingCredentials && !canRetryFollow(restored))
+      return subscribersOnly ? alreadyHandled : panelDelivery;
+    if (!matchesSavedCompletion(target, saved, completed))
+      return this.unmatchedPanelResult(request, restored, saved);
+    if (awaitingCredentials) {
+      if ("buildUrl" in target && this.actions.isCurrentController(completed.environment))
+        return this.finishVerifiedRun(restored, completed, previouslyDelivered);
+      return fallback;
+    }
+    return undefined;
+  }
+
+  private unmatchedPanelResult(
+    { notice: completed, subscribersOnly, previouslyDelivered }: PanelCompletionRequest,
+    restored: FollowEntry,
+    saved: SavedFollow
+  ): PanelCompletionDecision {
+    const { target } = restored;
+    const { queueId, result } = completed;
+    if (
+      !subscribersOnly &&
+      !previouslyDelivered &&
+      !isBuildQueueId(queueId) &&
+      "buildUrl" in target &&
+      saved.queueId &&
+      matchesSavedRun(saved, target, { ...panelObservation(completed), queueId: saved.queueId })
+    )
+      return this.unverifiedPanelDelivery(restored, completed, result);
+    return subscribersOnly ? alreadyHandled : panelDelivery;
   }
 
   private findPanelQueueSubscriber(completed: FollowedBuildCompletion): FollowEntry | undefined {
@@ -3028,6 +3971,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     this.pendingPanelPresentations.set(decision, {
       entry,
       result,
+      timestamp: build.timestamp,
       requestOrder: build.requestOrder ?? nextBuildObservationOrder()
     });
     return decision;
@@ -3048,7 +3992,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
       owner.latestRunningOrder <= pending.requestOrder &&
       noticeOrder > (owner.deliveredPanelNotice?.noticeOrder ?? 0)
     )
-      owner.deliveredPanelNotice = { result, noticeOrder };
+      owner.deliveredPanelNotice = { result, noticeOrder, timestamp: pending.timestamp };
   }
 
   /** A panel result without a queue ID cannot take the identity of the run now at its URL. */
@@ -3137,16 +4081,30 @@ export class BuildCompletionTracker implements vscode.Disposable {
     completed: FollowedBuild,
     terminal: TerminalObservation,
     key: string
-  ): CompletionClaim {
+  ): PanelCompletionDecision {
     const { queueId: id } = terminal;
     const { environment } = completed;
     const build = "buildUrl" in entry.target ? entry.target : completed;
     const action = actionEvidence(entry, build, id);
-    const previous = previousCompletionNotice(entry, terminal, id);
+    const priorDelivery = entry.queueReceipts
+      ?.get(key)
+      ?.find(
+        (receipt) =>
+          (isBuildQueueId(receipt.queueId)
+            ? receipt.queueId === id
+            : isBuildTimestamp(receipt.timestamp) && receipt.timestamp === build.timestamp) &&
+          (!receipt.timestamp || !build.timestamp || receipt.timestamp === build.timestamp) &&
+          buildResultsCompatible(receipt.result, terminal.result)
+      );
+    const previous = priorDelivery ?? previousCompletionNotice(entry, terminal, id);
     const alreadyNotified = terminal.previouslyDelivered || Boolean(previous);
     const noticeOrder = previous?.noticeOrder ?? nextBuildObservationOrder();
     if (id === undefined)
-      this.rememberResultDuringQueueReads(build, key, { result: terminal.result, noticeOrder });
+      this.rememberResultDuringQueueReads(
+        { ...build, queueId: id, scopedToRun: entry.restored },
+        key,
+        { result: terminal.result, noticeOrder }
+      );
     const actionOwner = this.registry.lookup(buildKey(environment, build.buildUrl));
     const disputedAction = actionOwner && actionOwner !== entry && actionOwner.runQueueId !== id;
     this.publishCompletionIdentity(
@@ -3161,16 +4119,28 @@ export class BuildCompletionTracker implements vscode.Disposable {
     );
     const decision = alreadyNotified ? alreadyHandled : trackerDelivery;
     resolvePanelClaim(terminal, decision);
-    this.remove(entry);
-    for (const alias of aliases) this.remove(alias);
-    if (!alreadyNotified)
-      this.notifyCompletion(
-        build,
-        terminal.result,
-        action.queueId,
-        Boolean(disputedAction) || action.requireQueueId,
-        entry
-      );
+    const records: SavedFollow[] = [];
+    for (const owner of new Set([entry, ...aliases])) {
+      if (owner.saved) records.push(owner.saved);
+      owner.saved = undefined;
+      this.remove(owner);
+    }
+    const retired = this.write(records);
+    if (!alreadyNotified) {
+      const notify = () =>
+        this.notifyCompletion(
+          build,
+          terminal.result,
+          action.queueId,
+          Boolean(disputedAction) || action.requireQueueId,
+          entry
+        );
+      if (retired) {
+        void retired.then((removed) => {
+          if (removed && !this.disposed && this.actions.isCurrentController(environment)) notify();
+        });
+      } else notify();
+    }
     return decision;
   }
 
@@ -3262,13 +4232,18 @@ export class BuildCompletionTracker implements vscode.Disposable {
   }
 
   private rememberResultDuringQueueReads(
-    build: FollowedBuild,
+    build: FollowedBuildCompletion,
     key: string,
     receipt: PriorResult
   ): void {
     for (const entry of this.registry.active()) {
       const read = entry.queueRead;
-      if (!read?.waiters || !sameController(entry.target.environment, build.environment)) continue;
+      if (
+        !read?.waiters ||
+        !sameController(entry.target.environment, build.environment) ||
+        needsQueueReceipt(entry, build)
+      )
+        continue;
       if ("buildUrl" in entry.target && entry.target.buildNumber !== build.buildNumber) continue;
       read.priorResults ??= new Map();
       const urls = read.priorResults.get(build.buildNumber) ?? new Map<string, PriorResult>();
@@ -3277,7 +4252,44 @@ export class BuildCompletionTracker implements vscode.Disposable {
     }
   }
 
-  private emitCompletion(notice: FollowedBuildCompletion): void {
+  private sharesRestoredQueue(notice: FollowedBuildCompletion): boolean {
+    if (!isBuildQueueId(notice.queueId)) return false;
+    for (const entry of this.registry.active()) {
+      if (!entry.restored || !sameController(entry.target.environment, notice.environment))
+        continue;
+      const id = entry.runQueueId ?? entry.saved?.queueId;
+      if (
+        id === notice.queueId ||
+        (!id && "buildUrl" in entry.target && entry.target.buildNumber === notice.buildNumber)
+      )
+        return true;
+    }
+    return false;
+  }
+
+  private emitCompletion(completion: FollowedBuildCompletion): void {
+    // A live result can collide with an open panel for a restored Run, too.
+    const notice =
+      !completion.scopedToRun && this.sharesRestoredQueue(completion)
+        ? { ...completion, scopedToRun: true }
+        : completion;
+    for (const entry of this.registry.active()) {
+      const target = entry.target;
+      if (
+        "buildUrl" in target ||
+        !needsQueueReceipt(entry, notice) ||
+        (isBuildQueueId(notice.queueId) && target.queueId !== notice.queueId) ||
+        !sameController(target.environment, notice.environment) ||
+        !matchesSavedJob(target, notice, entry.saved?.jobUrl)
+      )
+        continue;
+      entry.queueReceipts ??= new Map();
+      rememberRunReceipt(
+        entry.queueReceipts,
+        buildKey(notice.environment, notice.buildUrl),
+        notice
+      );
+    }
     if (isBuildQueueId(notice.queueId) && notice.noticeOrder !== undefined) {
       this.rememberNumberedNotice(notice, notice.queueId, notice.noticeOrder);
       this.correlateQueueNotices(notice, notice.queueId, notice.noticeOrder);
@@ -3293,6 +4305,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
         direct.runQueueId !== undefined ||
         !("buildUrl" in direct.target) ||
         direct.target.buildNumber !== notice.buildNumber ||
+        this.distinctRestoredRun(direct, notice, notice.scopedToRun) ||
         (direct.announcedAtUrl?.noticeOrder ?? 0) > order
       )
         continue;
@@ -3309,7 +4322,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
       if (
         !sameController(candidate.target.environment, notice.environment) ||
         !("buildUrl" in candidate.target) ||
-        candidate.target.buildNumber !== notice.buildNumber
+        candidate.target.buildNumber !== notice.buildNumber ||
+        this.distinctRestoredRun(candidate, notice, notice.scopedToRun)
       )
         continue;
       const previous = candidate.completedQueues?.get(id);
@@ -3335,7 +4349,14 @@ export class BuildCompletionTracker implements vscode.Disposable {
     urls.delete(build.buildUrl);
     // A later read may verify another URL for an already announced run. The panel
     // still needs that identity so it can recognize the result on its own endpoint.
-    const notice = { ...build, queueId, result, aliases: [...urls], noticeOrder };
+    const notice = {
+      ...build,
+      queueId,
+      result,
+      aliases: [...urls],
+      noticeOrder,
+      ...(entries.some((entry) => entry.restored) && { scopedToRun: true })
+    };
     for (const owner of owners) owner.completion = notice;
     this.emitCompletion(notice);
   }
@@ -3349,13 +4370,27 @@ export class BuildCompletionTracker implements vscode.Disposable {
     direct?: FollowEntry
   ): FollowEntry[] {
     const key = queueKey(completed.environment, id);
+    const queued = this.registry.lookup(key);
+    if (
+      queued &&
+      queued !== direct &&
+      this.distinctRestoredRun(queued, completed, direct?.restored)
+    )
+      return [];
     const pending = this.registry.pendingQueue(key);
     const occupant = this.registry.lookup(completedKey);
     if (pending && (!occupant || occupant === direct) && this.canUseEntry(pending))
       this.handoff(pending, completed);
-    const owner = this.registry.lookup(key);
+    // Restored Runs deliberately release the public queue alias. Follow
+    // the handoff itself so this terminal observation settles its new owner.
+    const assigned = pending?.restored ? this.registry.current(pending) : undefined;
+    const owner =
+      assigned && assigned !== pending && this.registry.isActive(assigned)
+        ? assigned
+        : this.registry.lookup(key);
     this.markCompletionCandidates(completed, id, result, owner?.queueRead, direct);
     return owner &&
+      !owner.paused &&
       (!("buildUrl" in owner.target) || owner.target.buildNumber === completed.buildNumber)
       ? [owner]
       : [];
@@ -3375,7 +4410,8 @@ export class BuildCompletionTracker implements vscode.Disposable {
         entry.runQueueId !== undefined ||
         !("buildUrl" in target) ||
         target.buildNumber !== completed.buildNumber ||
-        !sameController(target.environment, completed.environment)
+        !sameController(target.environment, completed.environment) ||
+        this.distinctRestoredRun(entry, completed, direct?.restored)
       )
         continue;
       entry.completedQueues ??= new Map();
@@ -3504,6 +4540,7 @@ export class BuildCompletionTracker implements vscode.Disposable {
     }
     if (cause === "user-stop") this.userStops.fire(entry);
     if (!this.registry.release(entry, cause)) return;
+    if (entry.saved) this.write([entry.saved]);
     releasePolling(entry);
     entry.deferredCompletion?.resolvePanelClaim?.(alreadyHandled);
     this.publish();

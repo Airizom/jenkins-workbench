@@ -444,12 +444,13 @@ describe("TriggeredBuildLocator cause origin", () => {
       let inRequest: number | undefined;
       const getDetails = vi.fn(async () => {
         inRequest = nextBuildObservationOrder();
-        return { ...build(number, [replayCause(12)]), building };
+        return { ...build(number, [replayCause(12)]), building, timestamp: 123 };
       });
       const location = await createLocator(getDetails).locate(causeOrigin());
       assert.equal(location.kind, "started");
       assert.ok(location.causeObservation && inRequest !== undefined);
       assert.equal(location.causeObservation.building, building);
+      assert.equal(location.timestamp, 123);
       assert.ok(
         before < location.causeObservation.requestOrder &&
           location.causeObservation.requestOrder < inRequest
