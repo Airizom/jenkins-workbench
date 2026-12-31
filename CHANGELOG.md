@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.80.0] - 2026-12-30
+
 ### Added
 
 - feat(search): find builds by full or abbreviated Git SHA across a job, multibranch pipeline or environment. Inspect checkout, pull request, merge and changelog evidence as results arrive.
